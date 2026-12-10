@@ -22,6 +22,7 @@ class Canvas:
     short: object = True                                        # how numbers are shortened: True, False or "always" (see NumberFormat)
     documentation: dict = None
     kinds: dict = None
+    on_grid: bool = False                                       # in a dashboard's grid, where the card cannot grow
     # set by the panel step
     in_panel: bool = False
     show_x_axis: bool = True

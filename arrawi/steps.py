@@ -97,7 +97,8 @@ def write(card):
         card.log.append(record)
         card.title, card.subtitle, card.text = (str(reply.get(k) or "").strip() for k in ("title", "subtitle", "text"))
         card.title, card.subtitle, card.text = (_unmarked(t) for t in (card.title, card.subtitle, card.text))
-        card.highlight, card.unit = _text_or_none(reply.get("highlight")), _text_or_none(reply.get("unit"))
+        card.title, card.subtitle, card.text = (_with_separators(t, card.result) for t in (card.title, card.subtitle, card.text))
+        card.highlight, card.unit = None, _text_or_none(reply.get("unit"))   # nothing is highlighted unless you ask: redraw(highlight=...)
         problems = word_problems(card)
         if not problems:
             break
@@ -168,6 +169,50 @@ def _is_text(values):
 def _text_or_none(value):
     """A form's text, or None when it is empty: the forms write "nothing here" as an empty text."""
     return None if value is None or not str(value).strip() else str(value)
+
+
+def _whole_values(result):
+    """The whole numbers in the result's number columns, as the card's tables write them with separators."""
+    values = set()
+    if result is None:
+        return values
+    for column in result.columns:
+        if pd.api.types.is_numeric_dtype(result[column]) and not pd.api.types.is_bool_dtype(result[column]):
+            for v in result[column].dropna().head(5000):
+                try:
+                    if float(v) == int(v) and abs(int(v)) >= 1000:
+                        values.add(abs(int(v)))
+                except (OverflowError, ValueError):
+                    continue
+    return values
+
+
+YEAR_WORDS = {"in", "since", "from", "to", "until", "year", "of", "during", "by", "في", "عام", "سنة", "منذ", "حتى"}
+MONTH_WORDS = {m for names in (["January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
+                                "November", "December"], ["Jan", "Feb", "Mar", "Apr", "Jun", "Jul", "Aug", "Sep", "Sept", "Oct", "Nov", "Dec"],
+                               ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"])
+               for m in names}
+
+
+def _with_separators(text, result):
+    """A number from the result written by the model without separators (2673) gets them (2,673), as in the table
+    beside it. Only numbers that are in the result, and never one that reads as a year ("in 2026", "August 2026")."""
+    if not text:
+        return text
+    values = _whole_values(result)
+    if not values:
+        return text
+
+    def better(match):
+        number = int(match.group(0))
+        if number not in values:
+            return match.group(0)
+        before = text[:match.start()].split()
+        word = before[-1].lower().strip("(,") if before else ""
+        if 1900 <= number <= 2100 and (word in YEAR_WORDS or word.capitalize() in MONTH_WORDS):
+            return match.group(0)                            # "in 2026", "August 2026": a year, left as written
+        return f"{number:,}"
+    return re.sub(r"(?<![\d.,٫٬])\d{4,}(?![\d]|[.,٫]\d)", better, text)
 
 
 def _unmarked(text):

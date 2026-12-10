@@ -102,7 +102,8 @@ def draw(table, chart_type=None, *, task=None, size=(2, 1), lang="en", documenta
 class Chart:
     """One chart: the table, the plan and the picture. Change it with redraw(); nothing is drawn by a model."""
 
-    def __init__(self, table, plan, kinds=None, documentation=None, style=None, title="", subtitle="", colours=None):
+    def __init__(self, table, plan, kinds=None, documentation=None, style=None, title="", subtitle="", colours=None, on_grid=False):
+        self.on_grid = on_grid                                   # placed in a dashboard's fixed grid: a table shows the rows that fit
         self.table = table
         self.kinds = kinds or column_types(table, documentation)
         self.documentation = documentation
@@ -121,7 +122,7 @@ class Chart:
         width, height = chart_space(self.style, self.plan.size, self.title, self.subtitle, key_rows=key_rows, note_lines=note_lines)
         return Canvas(style=self.style, lang=self.plan.lang, direction=Direction(self.plan.lang, self.style.mirror_numbers),
                       width=width, height=height, size=self.plan.size, documentation=self.documentation, kinds=self.kinds,
-                      colours=self._named, short=self._short())
+                      colours=self._named, short=self._short(), on_grid=self.on_grid)
 
     def _short(self):
         """compact=True writes numbers short from 1,000 up, compact=False writes them in full; left out, the style file decides."""
@@ -255,17 +256,39 @@ class Chart:
         values["given"] = given
         plan = Plan.from_dict(values)
         check_fits(plan.chart_type, {k: v for k, v in options.items() if k != "chart_type"})
-        chart = Chart(self.table, plan, kinds=self.kinds, documentation=self.documentation, style=self.style_path or self.base_style,
-                      title=self.title, subtitle=self.subtitle, colours=self.colours)
+        try:
+            chart = Chart(self.table, plan, kinds=self.kinds, documentation=self.documentation, style=self.style_path or self.base_style,
+                          title=self.title, subtitle=self.subtitle, colours=self.colours)
+        except ChartProblem:
+            # An option kept from the chart before (such as a highlight Arrawi chose) never stops the chart you asked for:
+            # if the chart works without the options you did not set in this call, they are left out and the note says so.
+            carried = [n for n in given if n not in options and n not in ROLES and n not in ("x", "y", "size", "lang")]
+            if not carried:
+                raise
+            chart = None
+            for dropped in [[n] for n in carried] + [carried]:          # leave out as little as possible
+                trial = {**values, **{n: Plan.__dataclass_fields__[n].default for n in dropped}, "given": [g for g in given if g not in dropped]}
+                try:
+                    chart = Chart(self.table, Plan.from_dict(trial), kinds=self.kinds, documentation=self.documentation,
+                                  style=self.style_path or self.base_style, title=self.title, subtitle=self.subtitle, colours=self.colours)
+                    break
+                except ChartProblem:
+                    continue
+            if chart is None:
+                raise
+            left = ", ".join(f"{n}={getattr(self.plan, n)!r}" for n in dropped)
+            chart.plan.notes.append(f"Left out from the chart before, because it does not fit a {chart.plan.chart_type.replace('_', ' ')} chart: {left}."
+                                    if chart.plan.lang != "ar" else language.shown(f"تُرك من الرسم السابق لأنه لا يناسب هذا الرسم: {left}."))
         chart.check_colours(options)
         return chart
 
-    def copy(self, title=None, subtitle=None, **plan_changes):
+    def copy(self, title=None, subtitle=None, on_grid=None, **plan_changes):
         """The same chart drawn again with a few plan values changed (size=, lang=), keeping its style, colours and words.
         No checks of options here: use redraw() for anything a person asks for."""
         return Chart(self.table, self.plan.changed(notes=[], **plan_changes), kinds=self.kinds, documentation=self.documentation,
                      style=self.style_path or self.base_style, title=self.title if title is None else title,
-                     subtitle=self.subtitle if subtitle is None else subtitle, colours=self.colours)
+                     subtitle=self.subtitle if subtitle is None else subtitle, colours=self.colours,
+                     on_grid=self.on_grid if on_grid is None else on_grid)
 
     def coloured(self, colour=None, highlight_colour=None, colours=None):
         """The same chart in a page's colours. The chart's own colours win; a colour that does not fit this chart is left out."""

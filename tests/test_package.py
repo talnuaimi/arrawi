@@ -163,7 +163,7 @@ def test_ask_gives_a_card_and_retries_a_wrong_number(table, recorded):
     assert card.status == "answered" and card.answer_in == "en"
     assert "420" in card.text and "450" not in card.text and not card.checks
     assert recorded.calls[f"writer|{Q_TOP}|en"] == 2                     # the first answer had a number not in the result
-    assert card.chart.plan.chart_type == "bar" and card.chart.plan.highlight == "Al Waha"
+    assert card.chart.plan.chart_type == "bar" and card.chart.plan.highlight is None      # nothing highlighted unless asked
     assert card.facts["rows_used"] == 2031 and [r["step"] for r in card.log] == ["analyst", "writer", "writer"]
     assert "Rows used: 2,031" in card.facts_line() and "How this was worked out" in card._repr_html_()
 
@@ -627,7 +627,7 @@ def test_problem_shows_as_one_sentence_in_a_notebook():
 
 
 def test_colours_on_a_card_a_dashboard_and_a_narrative(table, tmp_path):
-    card = arrawi.ask(table, Q_TOP)
+    card = arrawi.ask(table, Q_TOP).redraw(highlight="Al Waha")         # nothing is highlighted unless asked
     teal = card.redraw(highlight_colour="teal")
     assert "#008080" in teal.html() and "#E8553A" not in teal.html() and "highlight_colour='#008080'" in teal.chart.code
     loaded = arrawi.Card.load(teal.save(str(tmp_path / "teal.json")))
@@ -657,7 +657,7 @@ def test_a_page_is_saved_as_a_web_page_only(table, tmp_path):
 
 
 def test_a_redraw_prompt_can_choose_colours(table):
-    card = arrawi.ask(table, Q_TOP)
+    card = arrawi.ask(table, Q_TOP).redraw(highlight="Al Waha")         # nothing is highlighted unless asked
     replies = {"make the bars light grey and the highlight navy": {"possible": True, "colour": "light grey", "highlight_colour": "navy"},
                "Al Waha in teal": {"possible": True, "group_colours": [{"name": "Al Waha", "colour": "teal"}]},
                "make it banana": {"possible": True, "colour": "banana"}}

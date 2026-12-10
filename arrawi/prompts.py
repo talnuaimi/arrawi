@@ -86,7 +86,6 @@ Rules:
 - A period or group with no row in the result has no data. Never call it zero.
 - If the question guesses a number, give the result's number. Do not repeat a guess the result does not show.
 - Do not mention SQL, queries, tables, columns or "the data shows". Write for someone who has not seen the result.
-- highlight: the one name in the result that the text points to, written exactly as in the result, or an empty string.
 - unit: how the main numbers are written in the chart, with {{}} where the number goes, such as "AED {{}}" or "{{}}%", or an empty string.
 - Arabic answers are in Modern Standard Arabic, whatever the dialect of the question."""
 
@@ -98,10 +97,9 @@ def writer_form():
             "title": {"type": "string"},
             "subtitle": {"type": "string"},
             "text": {"type": "string"},
-            "highlight": {"type": "string", "description": "a name from the result, or empty"},
             "unit": {"type": "string", "description": "such as 'AED {}' or '{}%', or empty"},
         },
-        "required": ["title", "subtitle", "text", "highlight", "unit"],
+        "required": ["title", "subtitle", "text", "unit"],
         "additionalProperties": False,
     }
 

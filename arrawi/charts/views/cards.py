@@ -131,10 +131,29 @@ def _sorted(plan, table, kinds):
         else table.iloc[keys.reset_index(drop=True).sort_values(ascending=ascending, kind="stable", na_position="last").index]
 
 
+def _together(table, kinds):
+    """Rows that share a first name stay together, and the second names come in one order in every group
+    (Off-plan before Ready each time, if Off-plan came first), whatever order the query left them in."""
+    names = [c for c in table.columns[:2] if kinds.get(c) not in ("N", "T")]
+    if len(names) < 2 or len(table) < 3:
+        return table
+    first, second = (table[c].map(lambda v: str(label_text(v))) for c in names)
+    rank1 = {v: i for i, v in enumerate(dict.fromkeys(first))}
+    rank2 = {v: i for i, v in enumerate(dict.fromkeys(second))}
+    keys = sorted(range(len(table)), key=lambda i: (rank1[first.iloc[i]], rank2[second.iloc[i]], i))
+    return table.iloc[keys]
+
+SMALL_TABLE = 12                                         # rows a table always shows in full, however small the card
+
+
 def _table(plan, table, canvas):
     rows = max(1, int((canvas.height - 30) // 26))
+    if len(table) <= SMALL_TABLE and not canvas.on_grid:
+        rows = max(rows, len(table))                     # a small table is always shown whole: the card grows to hold it
     kinds = canvas.kinds
     shown = _sorted(plan, table, kinds)
+    if plan.sort is None:
+        shown = _together(shown, kinds)
     if plan.top is not None:
         shown = shown.head(int(plan.top))
     if len(shown) > rows:

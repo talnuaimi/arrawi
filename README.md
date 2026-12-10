@@ -148,6 +148,8 @@ or line only). An option that does not fit the chart is refused in one sentence.
 
 ## Colours
 
+Nothing is highlighted unless you ask: not in the words, the chart or the table. `highlight=` picks the one that stands out.
+
 Choose colours as you please, with a name such as `"teal"` or a code such as `"#0072B2"`:
 
 ```python

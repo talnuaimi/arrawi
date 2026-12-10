@@ -185,11 +185,14 @@ class Dashboard:
         left, top, across, down = self.boxes[letter]
         item = self.cards[letter]
         if isinstance(item, Card):
-            fragment = item.html(size=(across, down))
+            chart = item._resized((across, down)) if item.chart is not None else None
+            chart = chart.copy(on_grid=True) if chart is not None and chart.plan.chart_type == "table" else chart
+            fragment = item.html(size=(across, down), chart=chart)
         elif isinstance(item, TextCard):
             fragment = item.html(size=(across, down))
         else:
             chart = item if tuple(item.plan.size) == (across, down) else item.copy(size=(across, down))
+            chart = chart.copy(on_grid=True) if chart.plan.chart_type == "table" else chart
             fragment = chart.html()
         place = f"grid-column:{left + 1} / span {across};grid-row:{top + 1} / span {down};"   # on an Arabic page column 1 is on the right
         return re.sub(r"style='", f"style='{place}", fragment, count=1)

@@ -63,6 +63,7 @@ def choose(table, kinds, task=None, documentation=None, lang="en", size=(2, 1)):
         plan.notes.append(f"Chosen from task {task}.")
         _roles_from_task(plan, extra, table, kinds, task)
         _check_pie(plan, table, kinds, task)
+        plan = _check_pivot(plan, table, kinds, task)
         _check_date_columns(plan, table, kinds, size)
         return plan
     plan = _from_shape(table, kinds)
@@ -93,6 +94,24 @@ def _roles_from_task(plan, extra, table, kinds, task):
         plan.labels = True
     if plan.chart_type in ("heatmap",) and measures:
         plan.value = measures[-1]
+
+
+def _check_pivot(plan, table, kinds, task):
+    """Exact numbers for each pair of two names (a pivot table in the chooser, not drawn yet) become grouped bars with
+    every number written on them, when the groups are few enough to tell apart. Otherwise the table."""
+    if plan.chart_type != "table" or views_for_task(task)[0] != FROM_CHOOSER["pivot"] or task_row(task).get("view") != "pivot":
+        return plan
+    names, measures = _columns(table, kinds, "C"), _columns(table, kinds, "N")
+    if len(names) != 2 or len(measures) != 1 or len(table.columns) != 3:
+        return plan
+    if table[names[1]].nunique() > 6 or table[names[0]].nunique() > 12:
+        return plan
+    shaped = _from_shape(table, kinds)
+    if not shaped.chart_type.startswith("grouped"):
+        return plan
+    shaped.labels = True
+    shaped.notes.append(f"Chosen from task {task}: grouped bars with every number written, instead of a table.")
+    return shaped
 
 
 def _check_pie(plan, table, kinds, task):
