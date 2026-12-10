@@ -338,13 +338,17 @@ def _empty_slots(frame, plan, canvas):
     missing = [d for d in every if d not in set(when)]
     if not missing:
         return frame
+    shown = dict(zip(pd.to_datetime(frame["_when"]), frame["cat"]))
+    day_only = grain == "day" and all(str(v).strip().isdigit() for v in shown.values())   # labels written as the day alone
     year = when.dt.year.nunique() == 1
     names = [language.date_text(d, grain, canvas.lang, with_year=not year) for d in missing]
     if not year or grain not in ("day", "week", "month"):
         names = [language.date_text(d, grain, canvas.lang) for d in missing]
+    if day_only:
+        names = [str(d.day) for d in missing]
     empty = pd.DataFrame({"cat": names, "value": float("nan"), "_when": missing})
     frame = pd.concat([frame, empty], ignore_index=True).sort_values("_when", kind="stable")
-    listed = ", ".join(language.plain(n) for n in names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
+    listed = ", ".join(language.plain(language.date_text(d, grain, canvas.lang, with_year=not year)) for d in missing[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
     plan.notes.append(f"No data for {listed}: left empty, not zero." if canvas.lang != "ar"
                       else language.shown(f"لا بيانات لـ {listed}: تُرك فارغًا، لا صفرًا."))
     return frame
@@ -361,7 +365,13 @@ def _short_dates(names, dates, plan, canvas):
         return names
     one_month = grain in ("day", "week") and known.dt.to_period("M").nunique() == 1
     first = known.iloc[0]
-    texts = [language.date_text(d, grain, canvas.lang, with_year=False) if pd.notna(d) else n for d, n in zip(dates, names)]
+    periods = len(pd.date_range(known.min(), known.max(), freq=language.FREQUENCY[grain])) if grain in language.FREQUENCY else len(known)
+    room = (canvas.width - 40) / max(1, periods)               # the width each column gets, empty slots counted
+    month_fits = room >= 3 * canvas.style.px("axis_label_size") * 0.62 + 8
+    if one_month and grain == "day" and not month_fits:
+        texts = [str(pd.Timestamp(d).day) if pd.notna(d) else n for d, n in zip(dates, names)]   # the month is in the note
+    else:
+        texts = [language.date_text(d, grain, canvas.lang, with_year=False) if pd.notna(d) else n for d, n in zip(dates, names)]
     period = f"{language.MONTHS['ar' if canvas.lang == 'ar' else 'en'][first.month - 1]} {first.year}" if one_month else str(first.year)
     plan.notes.append(f"All in {period}." if canvas.lang != "ar" else language.shown(f"كلها في {period}."))
     return pd.Series(texts, index=names.index)

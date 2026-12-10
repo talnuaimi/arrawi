@@ -19,9 +19,14 @@ def month_of_days(days=30, skip=9):
 
 def test_a_month_of_days_has_whole_labels():
     """The day over the month ("12" over "Aug"), never cut with an ellipsis; the year is said once in a note."""
-    chart = draw(month_of_days(), "column", top=30)
+    chart = draw(month_of_days(days=20).iloc[:20], "column")
     assert "All in August 2026." in chart.plan.notes and "…" not in chart.svg
     assert re.search(r">17<", chart.svg) and re.search(r">Aug<", chart.svg) and "Aug 2026" not in chart.svg
+
+
+def test_a_whole_month_of_days_writes_the_day_alone_so_labels_never_touch():
+    chart = draw(month_of_days(), "column")
+    assert "All in August 2026." in chart.plan.notes and not re.search(r">Aug<", chart.svg) and re.search(r">31<", chart.svg)
 
 
 def test_days_in_arabic_name_the_month_once():
