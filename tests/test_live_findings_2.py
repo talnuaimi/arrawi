@@ -67,3 +67,69 @@ def test_counts_for_two_names_are_drawn_as_grouped_bars_with_their_numbers():
 def test_the_writer_is_not_asked_for_a_highlight():
     from arrawi.prompts import WRITER, writer_form
     assert "highlight" not in writer_form()["properties"] and "highlight:" not in WRITER
+
+
+# From the real-data test on 18 datasets (bugs-for-0.1.3)
+
+def test_years_never_get_commas():
+    years = pd.DataFrame({"year": [1955, 1980, 2005], "n": [1500, 2673, 1980]})
+    assert _with_separators("rose between 1955 and 2005, peak 2673", years) == "rose between 1955 and 2005, peak 2,673"
+    plain = pd.DataFrame({"n": [2017, 2018, 2019, 1927, 2673]})
+    assert _with_separators("من 2017 إلى 2019 و2018", plain) == "من 2017 إلى 2019 و2018"
+    assert _with_separators("2017, 2018 and 2019. 1927 off-plan", plain) == "2017, 2018 and 2019. 1,927 off-plan"
+
+
+def test_the_writer_sees_the_newest_rows_of_a_long_result():
+    import arrawi
+    seen = {}
+
+    def model(system, message, form, step=None):
+        if step == "analyst":
+            return {"possible": True, "reason": "", "missing_columns": [], "nearest_columns": [], "outline": ["x"],
+                    "sql": "SELECT y, COUNT(*) AS n FROM t GROUP BY y ORDER BY y", "task": ""}
+        seen["message"] = message
+        return {"title": "Books per year", "subtitle": "Count", "text": "Counted each year.", "unit": ""}
+    arrawi.use(model=model)
+    frame = pd.DataFrame({"y": [1900 + i for i in range(65) for _ in range(2)]})
+    table = arrawi.Table(frame, name="t")
+    table.ask("How many books each year?")
+    assert "1964" in seen["message"] and "1900" in seen["message"] and "rows in between left out" in seen["message"]
+
+
+def test_a_mistyped_old_date_is_left_out_not_a_crash():
+    import datetime
+    frames = [pd.DataFrame({"year": [datetime.date(67, 1, 1)] + [datetime.date(y, 1, 1) for y in range(1990, 2026)], "n": range(37)})]
+    try:                                                  # pandas 2.1 and later can hold such a date itself
+        frames.append(pd.DataFrame({"year": pd.to_datetime(["0067-01-01"] + [f"{y}-01-01" for y in range(1990, 2026)], format="%Y-%m-%d"),
+                                    "n": range(37)}))
+    except (OverflowError, ValueError):
+        pass
+    for d in frames:
+        for kind in (None, "line", "column"):
+            chart = draw(d, kind)
+            assert any("outside the years 1678 to 2262" in n for n in chart.plan.notes), kind
+
+
+def test_a_date_column_with_an_empty_cell_stays_dates():
+    import datetime
+    e = pd.DataFrame({"w": [datetime.date(2024, 10, 1), datetime.date(2024, 10, 8), None, datetime.date(2024, 10, 22)], "n": [1, 2, 3, 4]})
+    chart = draw(e)
+    assert "1 row with no date left out." in chart.plan.notes and "Missing" not in chart.svg
+
+
+def test_a_line_through_thousands_of_names_is_refused_in_one_sentence():
+    d = pd.DataFrame({"author": [f"Author {i}" for i in range(4005)], "books": range(4005)})
+    for kind in ("line", "area"):
+        with pytest.raises(ChartProblem, match="cannot be read"):
+            draw(d, chart_type=kind)
+
+
+def test_long_names_under_columns_are_slanted_not_cut():
+    d = pd.DataFrame({"area": ["AREA NORTH ZONE ONE", "AREA NORTH ZONE TWO", "AREA SOUTH", "Jumeirah Village Circle"], "n": [4, 3, 2, 1]})
+    chart = draw(d, "column")
+    assert "AREA NORTH ZONE ONE" in chart.svg and "AREA NORTH ZONE TWO" in chart.svg and "…" not in chart.svg
+
+
+def test_one_number_redrawn_says_what_to_do():
+    with pytest.raises(ChartProblem, match="single number"):
+        draw(pd.DataFrame({"value": [5]})).redraw(chart_type="bar")

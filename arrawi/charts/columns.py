@@ -92,6 +92,46 @@ def as_numbers(values):
     return pd.to_numeric(values, errors="coerce").astype(float)
 
 
+EARLIEST, LATEST = pd.Timestamp("1678-01-01"), pd.Timestamp("2262-04-11")
+
+
+def clean_dates(table):
+    """Date columns as Arrawi can draw them. A date column that came back as plain objects (a DATE with an empty cell)
+    becomes dates again, and a date outside the years 1678 to 2262 (such as a mistyped 0067) becomes empty, so it is
+    left out with a note instead of breaking the chart. Returns the table and how many dates were outside."""
+    import datetime
+    outside, changed = 0, {}
+    for column in table.columns:
+        values = table[column]
+        if pd.api.types.is_datetime64_any_dtype(values):
+            fixed = values.dt.tz_localize(None) if getattr(values.dt, "tz", None) is not None else values
+        elif values.dtype == object:
+            known = values.dropna()
+            if known.empty or not all(isinstance(v, (datetime.date, pd.Timestamp)) for v in known):
+                continue
+            plain = [None if v is None or (isinstance(v, float) and pd.isna(v)) else
+                     (v.isoformat() if isinstance(v, datetime.date) else str(v)) for v in values]
+            fixed = pd.to_datetime(pd.Series(plain, index=values.index, dtype=object), errors="coerce", format="ISO8601")
+            outside += int(fixed.isna().sum() - values.isna().sum())
+            changed[column] = fixed
+            values = fixed
+        else:
+            continue
+        try:
+            far = (fixed < EARLIEST) | (fixed > LATEST)
+        except (OverflowError, ValueError, TypeError):
+            continue
+        if far.any():
+            outside += int(far.sum())
+            changed[column] = fixed.mask(far)
+    if not changed:
+        return table, 0
+    table = table.copy()
+    for column, fixed in changed.items():
+        table[column] = fixed
+    return table, outside
+
+
 def as_dates(column, values):
     """A time column as timestamps. Whole years become 1 January of that year."""
     if pd.api.types.is_numeric_dtype(values):

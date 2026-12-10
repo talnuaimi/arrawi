@@ -118,6 +118,9 @@ def in_list_test(field, values):
 # ----------------------------------------------------------------------------------------------------------------------
 def need_column(table, column, option):
     if column is None:
+        if len(table) == 1 and len(table.columns) == 1:
+            raise ChartProblem("this result is a single number, so there is nothing to compare in a chart. "
+                               "To see it split up, ask again with card.requery(prompt=\"... by area\") (or by month, by type).")
         raise ChartProblem(f"this chart needs {option}=, the name of a column. The columns are {', '.join(map(str, table.columns))}.")
     if column not in table.columns:
         close = difflib.get_close_matches(str(column), [str(c) for c in table.columns], n=1)

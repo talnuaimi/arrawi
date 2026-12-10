@@ -73,11 +73,18 @@ def write(card):
     words = card.words
     system = WRITER.format(language=LANGUAGE_NAMES[card.answer_in], title_words=words["title"],
                            subtitle_words=words["subtitle"], text_words=words["text"])
-    shown = card.result.head(ROWS_TO_WRITER).copy()
+    total = len(card.result)
+    long = total > ROWS_TO_WRITER
+    half = ROWS_TO_WRITER // 2                          # a long result: its first and its last rows, so the newest periods
+    shown = (pd.concat([card.result.head(half), card.result.tail(half)]) if long else card.result).copy()   # are never cut
     for column in shown.columns:                       # one long cell cannot make the model call cost more
         if _is_text(shown[column]):
             shown[column] = shown[column].map(lambda v: clip(v, LONGEST_CELL) if isinstance(v, str) else v)
     table_text = shown.to_csv(index=False, float_format=number_for_model)
+    if long:
+        lines = table_text.splitlines()
+        table_text = "\n".join(lines[:half + 1] + [f"... {total - 2 * half} rows in between left out here: they are in the result ..."]
+                               + lines[half + 1:])
     documented = []
     if card.source is not None and card.context.get("documentation", True):
         for column in card.result.columns:
@@ -87,7 +94,7 @@ def write(card):
     message = (f"Question: {card.question}\nAnswer in: {LANGUAGE_NAMES[card.answer_in]}\n\nPlan:\n"
                + "\n".join(f"- {line}" for line in card.outline)
                + f"\n\nQuery:\n{card.sql}\n\nResult ({len(card.result):,} rows"
-               + (f", the first {ROWS_TO_WRITER} shown" if len(card.result) > ROWS_TO_WRITER else "")
+               + (f", the first {half} and the last {half} shown" if long else "")
                + f"):\n{table_text}\n" + facts_for_writer(card)
                + ("\nWhat the result's columns mean:\n" + "\n".join(documented) + "\n" if documented else ""))
     card.context["sent"] = {**card.context.get("sent", {}), "writer": sent_to("writer", card, described=bool(documented))}
@@ -171,23 +178,36 @@ def _text_or_none(value):
     return None if value is None or not str(value).strip() else str(value)
 
 
+YEAR_NAME = re.compile(r"(year|yr|سنة|السنة|عام|العام)", re.IGNORECASE)
+
+
 def _whole_values(result):
-    """The whole numbers in the result's number columns, as the card's tables write them with separators."""
-    values = set()
+    """The whole numbers in the result's number columns, as the card's tables write them with separators, and whether
+    the result holds years (a date column, or a number column named for years), whose values are never given commas."""
+    values, has_years = set(), False
     if result is None:
-        return values
+        return values, has_years
     for column in result.columns:
-        if pd.api.types.is_numeric_dtype(result[column]) and not pd.api.types.is_bool_dtype(result[column]):
-            for v in result[column].dropna().head(5000):
+        series = result[column]
+        if pd.api.types.is_datetime64_any_dtype(series) or (series.dtype == object and len(series.dropna())
+                                                             and all(hasattr(v, "year") for v in series.dropna().head(50))):
+            has_years = True
+            continue
+        if pd.api.types.is_numeric_dtype(series) and not pd.api.types.is_bool_dtype(series):
+            if YEAR_NAME.search(str(column)):
+                has_years = True
+                continue
+            for v in series.dropna().head(5000):
                 try:
                     if float(v) == int(v) and abs(int(v)) >= 1000:
                         values.add(abs(int(v)))
                 except (OverflowError, ValueError):
                     continue
-    return values
+    return values, has_years
 
 
-YEAR_WORDS = {"in", "since", "from", "to", "until", "year", "of", "during", "by", "في", "عام", "سنة", "منذ", "حتى"}
+YEAR_WORDS = {"in", "since", "from", "to", "until", "year", "years", "of", "during", "by", "between", "and", "or", "before", "after",
+              "في", "عام", "سنة", "منذ", "حتى", "بين", "إلى", "الى", "من", "و", "قبل", "بعد", "العام"}
 MONTH_WORDS = {m for names in (["January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
                                 "November", "December"], ["Jan", "Feb", "Mar", "Apr", "Jun", "Jul", "Aug", "Sep", "Sept", "Oct", "Nov", "Dec"],
                                ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"])
@@ -196,10 +216,12 @@ MONTH_WORDS = {m for names in (["January", "February", "March", "April", "May", 
 
 def _with_separators(text, result):
     """A number from the result written by the model without separators (2673) gets them (2,673), as in the table
-    beside it. Only numbers that are in the result, and never one that reads as a year ("in 2026", "August 2026")."""
+    beside it. Only numbers that are in the result, and never one that may be a year: when the result holds years
+    (a date column, or a column named for years) no number from 1000 to 2100 is touched; otherwise one after a
+    word such as "in", "between", "August" or "و" is left as written."""
     if not text:
         return text
-    values = _whole_values(result)
+    values, has_years = _whole_values(result)
     if not values:
         return text
 
@@ -207,10 +229,18 @@ def _with_separators(text, result):
         number = int(match.group(0))
         if number not in values:
             return match.group(0)
-        before = text[:match.start()].split()
-        word = before[-1].lower().strip("(,") if before else ""
-        if 1900 <= number <= 2100 and (word in YEAR_WORDS or word.capitalize() in MONTH_WORDS):
-            return match.group(0)                            # "in 2026", "August 2026": a year, left as written
+        if 1000 <= number <= 2100:
+            if has_years:
+                return match.group(0)
+            before = text[:match.start()]
+            glued = before[-1:] in ("و", "ب", "ل") and (len(before) < 2 or not before[-2].isalpha())
+            words = before.split()
+            word = words[-1].lower().strip("(,") if words else ""
+            after = re.match(r"[ ,]*(?:and |or |و|to |إلى )?(\d{4})(?!\d)", text[match.end():])
+            if after and 1000 <= int(after.group(1)) <= 2100:
+                return match.group(0)                        # "2017, 2018 and 2019": a list of years
+            if glued or word in YEAR_WORDS or word.capitalize() in MONTH_WORDS or re.fullmatch(r"\d{4},?", word):
+                return match.group(0)                        # "in 2026", "between 1955 and 2005", "و2018": a year, left as written
         return f"{number:,}"
     return re.sub(r"(?<![\d.,٫٬])\d{4,}(?![\d]|[.,٫]\d)", better, text)
 

@@ -16,6 +16,7 @@ from .common import (categories, check_highlight, check_unique, default_order, d
                      period_names)
 
 NAMES = ["line", "area"]
+MOST_NAMES = 100                                             # names along a line, when x is names and not dates
 PANELS = True
 MOST_LINES = 6                      # more than this and the lines cannot be told apart by colour
 
@@ -57,6 +58,10 @@ def prepare(plan, table, kinds, canvas):
         frame["when"] = as_dates(plan.x, table[plan.x])
     else:
         frame["when"] = categories(table, plan.x, kinds, canvas.lang)[0]
+        names = frame["when"].nunique()
+        if names > MOST_NAMES:
+            raise ChartProblem(f"a {plan.chart_type} chart through {names:,} names cannot be read: it is for dates or a short run of names in order "
+                               f"(up to {MOST_NAMES}). Use chart_type=\"bar\", which shows the largest with a note.")
     if plan.breakdown:
         frame["group"] = categories(table, plan.breakdown, kinds, canvas.lang)[0]
     if plan.panels:
@@ -74,7 +79,7 @@ def prepare(plan, table, kinds, canvas):
     undated = int(frame["when"].isna().sum())
     frame = frame.dropna(subset=["when"])
     if undated:
-        plan.notes.append(("{n} rows with no date left out." if canvas.lang != "ar" else "تُرك {n} صف بلا تاريخ.").format(n=undated))
+        plan.notes.append(("{n:,} row{s} with no date left out." if canvas.lang != "ar" else "تُرك {n:,} صف بلا تاريخ.").format(n=undated, s="" if undated == 1 else "s"))
     if frame["value"].notna().sum() == 0:
         raise ChartProblem(f"{measures[0]!r} has no values to draw: every cell is empty.")
     if "group" not in frame:
@@ -215,6 +220,9 @@ def _x_encoding(plan, frame, canvas):
     order = frame.attrs["x_order"]
     axis = {"title": plan.x_title, "grid": False, "labelAngle": 0, "labelOverlap": "greedy", "labelPadding": 6,
             "labelLimit": round(max(40, canvas.width / max(1, len(order)) * 1.8))}
+    size = canvas.style.px("axis_label_size")
+    if max((len(language.plain(n)) for n in order), default=0) * size * 0.56 > axis["labelLimit"]:
+        axis.update({"labelAngle": -40, "labelAlign": "right", "labelBaseline": "middle", "labelLimit": 170})   # whole names on a slant
     if not canvas.show_x_axis:
         axis["labels"] = False
     return {"field": "when", "type": "ordinal", "sort": list(reversed(order)) if d.reverse_categories else order,

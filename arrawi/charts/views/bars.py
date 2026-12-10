@@ -41,6 +41,8 @@ def fill(plan, table, kinds):
     if number is None and measures:
         number = measures[0]
     if plan.chart_type in ("bar", "column") and plan.breakdown:
+        plan.notes.append(f"Grouped {plan.chart_type}s: breakdown={plan.breakdown!r} gives each name one {plan.chart_type} per group. "
+                          f"For a stacked {plan.chart_type} use chart_type=\"stacked_{plan.chart_type}\".")
         plan.chart_type = "grouped_" + plan.chart_type
     if plan.chart_type.startswith(("grouped", "stacked")) and plan.breakdown is None:
         others = [c for c in names if c != category]
@@ -78,6 +80,14 @@ def prepare(plan, table, kinds, canvas):
     words = canvas.words
     frame = pd.DataFrame(index=table.index)
     frame["cat"], dates = categories(table, category, kinds, canvas.lang)
+    if dates is not None and dates.isna().any():           # a row with no date has no place on a time axis: left out, said
+        undated = int(dates.isna().sum())
+        keep = dates.notna()
+        table, frame, dates = table[keep], frame[keep], dates[keep]
+        plan.notes.append(f"{undated:,} row{'' if undated == 1 else 's'} with no date left out." if canvas.lang != "ar"
+                          else language.shown(f"تُرك {undated:,} صف بلا تاريخ."))
+        if frame.empty:
+            raise ChartProblem(f"{category!r} has no dates to draw: every cell is empty.")
     if dates is not None:
         frame["cat"] = _short_dates(frame["cat"], dates, plan, canvas)
     frame["value"] = numbers(table, number)
@@ -242,7 +252,14 @@ def spec(plan, frame, canvas):
     else:
         step = (canvas.width - 40) / max(1, len(present))
         name_axis.update({"orient": "bottom", "labelAngle": 0, "labelLimit": round(max(30, step - 4)), "labelOverlap": False, "labelSeparation": 4})
-        name_axis["labelExpr"] = _wrapped_names(present, step, style.px("axis_label_size"))
+        if _names_too_long(present, step, style.px("axis_label_size")):
+            # names that two lines cannot hold are written on a slant, whole up to 26 characters, instead of cut short
+            slant = -40
+            name_axis.update({"labelAngle": slant, "labelAlign": "right" if slant < 0 else "left", "labelBaseline": "middle",
+                              "labelLimit": 170, "labelOverlap": "parity" if step < style.px("axis_label_size") + 2 else False})
+            name_axis["labelExpr"] = "length(datum.label) > 26 ? slice(datum.label, 0, 25) + '…' : datum.label"
+        else:
+            name_axis["labelExpr"] = _wrapped_names(present, step, style.px("axis_label_size"))
         if not canvas.show_x_axis:
             name_axis.update({"labels": False})
     date_axis = frame.attrs.get("date_axis") if not flat and canvas.show_x_axis and not canvas.in_panel else None
@@ -484,6 +501,23 @@ def _period_layers(date_axis, axis_order, step, canvas, axis):
             "encoding": {"x": {"field": "cat", "type": "nominal", "sort": axis_order, "bandPosition": edge, "axis": axis},
                          "y": {"value": {"expr": "height + 4"}}, "y2": {"value": {"expr": f"height + {top + size + 2}"}}}})
     return layers
+
+
+def _names_too_long(names, step, size):
+    """True when some name would be cut short on two lines under its column."""
+    per_line = max(3, int((step - 4) / (size * 0.56)))
+    for name in names:
+        words, lines, line = language.plain(name).split(), [], ""
+        for word in words:
+            if not line or len(line) + 1 + len(word) <= per_line:
+                line = f"{line} {word}".strip()
+            else:
+                lines.append(line)
+                line = word
+        lines.append(line)
+        if len(lines) > 2 or any(len(l) > per_line for l in lines):
+            return True
+    return False
 
 
 def _wrapped_names(names, step, size):

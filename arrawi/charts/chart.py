@@ -8,7 +8,7 @@ import pandas as pd
 
 from . import language, render
 from .colours import chosen_style, colour_choice, same
-from .columns import column_types
+from .columns import clean_dates, column_types
 from .direction import Direction
 from .layout import card_size, chart_space
 from .saved import documentation_of, table_from_saved, table_to_saved
@@ -104,6 +104,7 @@ class Chart:
 
     def __init__(self, table, plan, kinds=None, documentation=None, style=None, title="", subtitle="", colours=None, on_grid=False):
         self.on_grid = on_grid                                   # placed in a dashboard's fixed grid: a table shows the rows that fit
+        table, outside = clean_dates(table)                      # dates as dates; a date before 1678 or after 2262 left empty
         self.table = table
         self.kinds = kinds or column_types(table, documentation)
         self.documentation = documentation
@@ -116,6 +117,9 @@ class Chart:
         self.plan = plan
         self.key, self.specification, self.svg, self.body, self.content = [], None, None, None, None
         self._draw()
+        if outside:
+            self.plan.notes.append(f"{outside:,} date{'' if outside == 1 else 's'} outside the years 1678 to 2262 left out: probably mistyped."
+                                   if self.plan.lang != "ar" else language.shown(f"تُرك {outside:,} تاريخ خارج السنوات 1678 إلى 2262: على الأرجح خطأ في الكتابة."))
 
     # ------------------------------------------------------------------------------------------------------------------
     def _canvas(self, note_lines=1, key_rows=0):
