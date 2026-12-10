@@ -71,14 +71,15 @@ def form(chart):
 
     No field can be null: the model's service allows only a few fields that can take two types, so "keep it as it is"
     is written as an empty value of the field's own type instead."""
-    columns = [str(c) for c in chart.table.columns]
-    column = {"type": "string", "enum": columns + [KEEP]}
+    from ..prompts import choices
+    columns = choices(chart.table.columns)
+    column = {"type": "string", "enum": choices(columns + [KEEP])}
     text = {"type": "string"}
     properties = {
         "possible": {"type": "boolean", "description": "false when the request needs a chart or a column that is not available"},
         "reason": {"type": "string", "description": "when possible is false: one plain sentence saying why, and what comes closest"},
         "missing_columns": {"type": "array", "items": {"type": "string"}, "description": "columns the request needs that the result does not have"},
-        "chart_type": {"type": "string", "enum": CHART_TYPES + [KEEP]},
+        "chart_type": {"type": "string", "enum": choices(CHART_TYPES + [KEEP])},
         "y": column,
         "y_list": {"type": "array", "items": {"type": "string", "enum": columns}, "description": "several number columns, one line each"},
         "top": {"type": "integer", "description": "keep only the largest N; 0 keeps it as it is"},

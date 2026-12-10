@@ -2,7 +2,7 @@
 
 Data narratives in Arabic and English. Ask a question about a table; get a card with the answer, a chart and the workings.
 
-**Early release (0.1.1).** The tests run on recorded sample replies, without a key. Runs against a live model are only
+**Early release (0.1.2).** The tests run on recorded sample replies, without a key. Runs against a live model are only
 starting, so expect rough edges and please report them as issues.
 
 ## Install
@@ -95,13 +95,20 @@ gives no error, only wrong totals, so check the row count before you ask anythin
    words against the chart.
 4. **Chart (code).** Picked from the chart rule, the same way every time. The model never draws.
 
+**Your own SQL.** `table.ask("Average price by sale type", sql="SELECT sale_type, AVG(price_aed) AS price FROM sales GROUP BY 1")`
+skips step 1: the model only writes the words for your result. `card.requery(sql="...")` does the same for a card you have.
+`card.query_by` says who wrote the query, `"model"` or `"you"`.
+
+**When a step fails after the query has run** (the words or the chart), `ask` still gives back the card, with the SQL and
+its result on it and a note saying which step failed (`card.failed_step`). `card.requery(sql=card.sql)` tries again.
+
 `card.outline`, `card.sql`, `card.result`, `card.chart.plan`, `card.checks` and `card.log` (every prompt and reply) are the
 workings. In a notebook they are one click away under the card. `card.save("card.json")` keeps everything;
 `arrawi.Card.load("card.json", table=table)` brings it back.
 
 ## Ask settings
 
-`answer_in="ar"` (default: the question's language), `asked_in=`, `documentation=False`, `stats=False`, `chart_type=`,
+`sql="SELECT ..."` (your own query), `answer_in="ar"` (default: the question's language), `asked_in=`, `documentation=False`, `stats=False`, `chart_type=`,
 `size=(2, 1)`, `max_words=40` (or `{"title": 12, "subtitle": 15, "text": 40}`).
 
 What the two switches mean, at every step and every retry:

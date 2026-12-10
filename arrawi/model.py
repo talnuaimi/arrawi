@@ -16,6 +16,7 @@ import os
 import re
 import time
 
+from .forms import form_problems
 from .problem import ArrawiProblem
 
 SETTINGS = {"model": "claude-haiku-5-5", "provider": "anthropic", "key": "ANTHROPIC_API_KEY", "effort": "low"}
@@ -93,6 +94,8 @@ def _anthropic(system, message, schema, max_tokens):
         raise ArrawiProblem(f"the model did not accept the request: {getattr(problem, 'message', problem)}") from problem
     except anthropic.APIStatusError as problem:
         raise ArrawiProblem(f"the model's service had a problem ({problem.status_code}). Wait a minute and ask again.") from problem
+    except anthropic.APITimeoutError as problem:
+        raise ArrawiProblem("the model took too long to answer. Wait a minute and ask again.") from problem
     except anthropic.APIConnectionError as problem:
         raise ArrawiProblem("Arrawi could not reach the model. Check the internet connection.") from problem
     if response.stop_reason == "refusal":
@@ -123,6 +126,10 @@ def call(step, system, message, schema, max_tokens=MAX_TOKENS, function=None):
     function   a stand-in for the model for this one call (else the one set with arrawi.use)
     A stand-in function is called as function(system, message, schema), with step=step as well if it takes step.
     """
+    problems = form_problems(schema)
+    if problems:
+        raise ArrawiProblem(f"Arrawi built a form for the {step} step that the model's service would refuse: {problems[0]}. "
+                            "This is a fault in Arrawi; please report it.")
     started = time.time()
     function = function or SETTINGS.get("function")
     if function is not None:

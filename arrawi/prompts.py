@@ -19,6 +19,20 @@ def task_ids():
     return [row["task"] for case in rules()["cases"] for row in case.get("tasks", [])]
 
 
+def choices(values):
+    """An enum for a form: each value as text, once, in the order given. The model's service takes text values only
+    under a text field, and a value twice is a mistake."""
+    seen = []
+    for value in values:
+        value = str(value)
+        if value not in seen:
+            seen.append(value)
+    return seen
+
+
+NONE = ""   # "nothing here" in a form: an empty text. The forms have no null fields (see analyst_form).
+
+
 ANALYST = """You are the analyst in Arrawi, a library that answers questions about one table of data.
 A person asks a question or makes a request ("show me ..."). You plan the answer and write one DuckDB query. Code runs it.
 
@@ -33,6 +47,7 @@ Rules:
 - Write text values exactly as they appear in the data (the listed values show the spelling and capitals).
 - A single number is one row. Time goes in time order; other groups largest first.
 - task: the chart rule that fits the result, from the list below. Put the result columns in the order the task gives.
+- When possible is false, sql and task are empty strings. When possible is true, reason is an empty string.
 - reason and outline are in {language}.
 
 Chart rules (task: what it is for, and the result it expects):
@@ -40,16 +55,19 @@ Chart rules (task: what it is for, and the result it expects):
 
 
 def analyst_form():
+    """No field can be null. The model's service refuses a field that takes two types together with a list of values
+    ("type": ["string", "null"] with "enum"), and counts every two-type field against a small limit. So "nothing here"
+    is an empty text, and code reads an empty text as nothing."""
     return {
         "type": "object",
         "properties": {
             "possible": {"type": "boolean"},
-            "reason": {"type": ["string", "null"], "description": "when possible is false: one plain sentence saying why"},
+            "reason": {"type": "string", "description": "when possible is false: one plain sentence saying why; else empty"},
             "missing_columns": {"type": "array", "items": {"type": "string"}},
             "nearest_columns": {"type": "array", "items": {"type": "string"}},
             "outline": {"type": "array", "items": {"type": "string"}},
-            "sql": {"type": ["string", "null"]},
-            "task": {"type": ["string", "null"], "enum": task_ids() + [None]},
+            "sql": {"type": "string", "description": "one SELECT; empty when possible is false"},
+            "task": {"type": "string", "enum": choices(task_ids() + [NONE]), "description": "a chart rule; empty when possible is false"},
         },
         "required": ["possible", "reason", "missing_columns", "nearest_columns", "outline", "sql", "task"],
         "additionalProperties": False,
@@ -68,8 +86,8 @@ Rules:
 - If the result answers only part of the question, say what it shows and what it does not.
 - If the question guesses a number, give the result's number. Do not repeat a guess the result does not show.
 - Do not mention SQL, queries, tables, columns or "the data shows". Write for someone who has not seen the result.
-- highlight: the one name in the result that the text points to, written exactly as in the result, or null.
-- unit: how the main numbers are written in the chart, with {{}} where the number goes, such as "AED {{}}" or "{{}}%", or null.
+- highlight: the one name in the result that the text points to, written exactly as in the result, or an empty string.
+- unit: how the main numbers are written in the chart, with {{}} where the number goes, such as "AED {{}}" or "{{}}%", or an empty string.
 - Arabic answers are in Modern Standard Arabic, whatever the dialect of the question."""
 
 
@@ -80,8 +98,8 @@ def writer_form():
             "title": {"type": "string"},
             "subtitle": {"type": "string"},
             "text": {"type": "string"},
-            "highlight": {"type": ["string", "null"]},
-            "unit": {"type": ["string", "null"]},
+            "highlight": {"type": "string", "description": "a name from the result, or empty"},
+            "unit": {"type": "string", "description": "such as 'AED {}' or '{}%', or empty"},
         },
         "required": ["title", "subtitle", "text", "highlight", "unit"],
         "additionalProperties": False,
@@ -108,7 +126,7 @@ def documenter_form(columns):
                 "items": {
                     "type": "object",
                     "properties": {
-                        "column_name": {"type": "string", "enum": list(columns)},
+                        "column_name": {"type": "string", "enum": choices(columns)},
                         "description": {"type": "string"},
                         "dataType": {"type": "string", "enum": ["number", "text", "date", "identifier", "category"]},
                         "notes": {"type": "string"},

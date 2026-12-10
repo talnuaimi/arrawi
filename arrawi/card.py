@@ -11,6 +11,7 @@ import copy
 import html
 import json
 import os
+import re
 import time
 
 import pandas as pd
@@ -61,7 +62,7 @@ def _whole(value):
     return number
 
 
-def ask(table, question, *, answer_in=None, asked_in=None, documentation=True, stats=True, chart_type=None, size=(2, 1),
+def ask(table, question, *, sql=None, answer_in=None, asked_in=None, documentation=True, stats=True, chart_type=None, size=(2, 1),
         max_words=None):
     """Ask a question about a table, or ask for something ("show me ..."). One ask gives one card.
 
@@ -72,20 +73,51 @@ def ask(table, question, *, answer_in=None, asked_in=None, documentation=True, s
     chart_type      a chart name, when you already know the chart you want
     size            the card's size on the three-unit grid, such as (2, 1); a dashboard redraws it at its own size
     max_words       the most words in the text (40), or {"title": 12, "subtitle": 15, "text": 40}
+    sql             your own query: the model does not write one, it only writes the words for your result.
+                    table.ask("Average price by sale type", sql="SELECT sale_type, AVG(price_aed) AS price FROM sales GROUP BY 1")
+
+    When the query has run but a later step fails (the words or the chart), ask still gives back the card, with the
+    query and its result on it and card.reason saying which step failed. card.requery(sql=card.sql) tries again.
     """
     if not str(question or "").strip():
         raise ArrawiProblem("ask() needs a question or a request, such as \"Which areas sold the most flats?\".")
+    if _looks_like_sql(question):
+        raise ArrawiProblem("this looks like SQL. Write the question in words and put the query in sql=, for example "
+                            "table.ask(\"Average price by sale type\", sql=\"SELECT ...\").")
+    if sql is not None and not str(sql).strip():
+        raise ArrawiProblem("sql= is empty. Give a SELECT query, or leave sql= out and the model writes one.")
     asked = _language(asked_in) or language_of(question, list(table.columns) + table.known_names()) or "en"
     card = Card(question=str(question).strip(), table=table, asked_in=asked, answer_in=_language(answer_in) or asked,
                 asked_in_given=asked_in is not None, answer_in_given=answer_in is not None, size=card_size(size),
                 words=_words(max_words), context={"documentation": bool(documentation) and bool(table.documentation),
                                                   "stats": bool(stats)})
-    card._analyse()
+    if sql is not None:
+        card._run_own_query(str(sql))
+    else:
+        card._analyse()
     if card.status == "answered":
-        card._write()
-        card._draw(chart_type=chart_type)
+        _finish(card, chart_type=chart_type)
     return card
 
+
+def _looks_like_sql(question):
+    """A question that starts like a query: SELECT ... FROM, or WITH ... AS."""
+    text = str(question).strip().lower()
+    return bool(re.match(r"select\s.+\sfrom\s", text, re.S) or re.match(r"with\s+\w+\s+as\s*\(", text))
+
+
+def _finish(card, chart_type=None):
+    """Words and chart for a card whose query has run. If one of them fails, the card is still given back, with the
+    query and its result on it, so the work is not lost; card.reason says which step failed."""
+    for name, step in (("words", lambda: card._write()), ("chart", lambda: card._draw(chart_type=chart_type))):
+        try:
+            step()
+        except ArrawiProblem as problem:
+            card.status, card.failed_step = "failed", name
+            card.reason = (f"The query ran, but the {name} could not be {'written' if name == 'words' else 'drawn'}: "
+                           f"{str(problem).rstrip('.')}. The SQL and its result are on the card; "
+                           "card.requery(sql=card.sql) tries again.")
+            return
 
 class Card:
     """One answer: title, subtitle, text and chart, with everything that made it (question, plan, query, result, log)."""
@@ -102,6 +134,8 @@ class Card:
         self.status, self.reason = "new", ""
         self.missing_columns, self.nearest_columns = [], []
         self.outline, self.sql, self.task = [], None, None
+        self.query_by = None                 # who wrote the query: "model" or "you"
+        self.failed_step = None              # "words" or "chart" when the query ran but a later step failed
         self.result, self.facts = None, {}
         self.title = self.subtitle = self.text = ""
         self.highlight = self.unit = None
@@ -178,13 +212,23 @@ class Card:
             self.checks.append("The data is not the data the earlier card was made from"
                                + (f" ({before.get('named_source') or before.get('source')}, as of {before.get('as_of')})." if before.get("source") else "."))
 
+    def _run_own_query(self, sql):
+        """Your own query in place of the model's: no plan, no chart rule; the chart is picked from the result."""
+        self.outline, self.task, self.query_by = [], None, "you"
+        self.context["sent"] = {k: v for k, v in self.context.get("sent", {}).items() if k != "analyst"}   # no model wrote this query
+        try:
+            self.result, warnings, self.facts = guard.run(sql, self.source)
+            self.sql, self.status, self.checks = sql, "answered", warnings + self.checks
+        except guard.QueryProblem as problem:
+            self.status, self.reason, self.sql = "failed", str(problem), sql
+
     def requery(self, prompt=None, sql=None):
         """A new query for the same question: in words (prompt=, 2 model calls) or your own SQL (sql=, 1 model call)."""
         if (prompt is None) == (sql is None):
             raise ArrawiProblem("requery takes one of prompt= (a correction in words) or sql= (your own query).")
         self._need_table("requery")
         card = self._next({"requery": {"prompt": prompt} if prompt is not None else {"sql": sql}})
-        card.checks = []
+        card.checks, card.failed_step = [], None
         card.result, card.chart, card.reason, card.missing_columns, card.nearest_columns = None, None, "", [], []
         card.title = card.subtitle = card.text = ""         # the old words described the old result
         card.highlight = card.unit = None
@@ -192,16 +236,9 @@ class Card:
         if prompt is not None:
             card._analyse(correction=prompt)
         else:
-            card.outline, card.task = [], None              # the old plan described the old query
-            card.context["sent"] = {k: v for k, v in card.context.get("sent", {}).items() if k != "analyst"}   # no model wrote this query
-            try:
-                card.result, warnings, card.facts = guard.run(sql, self.source)
-                card.sql, card.status, card.checks = sql, "answered", warnings + card.checks
-            except guard.QueryProblem as problem:
-                card.status, card.reason, card.sql = "failed", str(problem), sql
+            card._run_own_query(sql)
         if card.status == "answered":
-            card._write()
-            card._draw()
+            _finish(card)
         return card
 
     def redraw(self, prompt=None, size=None, **options):
@@ -280,7 +317,8 @@ class Card:
                 "language_given": self.language_given, "status": self.status, "reason": self.reason,
                 "missing_columns": self.missing_columns, "nearest_columns": self.nearest_columns,
                 "title": self.title, "subtitle": self.subtitle, "text": self.text, "highlight": self.highlight, "unit": self.unit,
-                "outline": self.outline, "sql": self.sql, "task": self.task, "facts": self.facts, "result": result,
+                "outline": self.outline, "sql": self.sql, "task": self.task, "query_by": self.query_by,
+                "failed_step": self.failed_step, "facts": self.facts, "result": result,
                 "chart": self.chart.plan.to_dict() if self.chart is not None else None,
                 "chart_style": self.chart.style_changes() if self.chart is not None else {},
                 "chart_colours": self.chart.colours if self.chart is not None else None,
@@ -336,7 +374,8 @@ class Card:
         card = cls(saved["question"], table=table, asked_in=saved["asked_in"], answer_in=saved["answer_in"],
                    size=tuple(saved.get("size", (2, 1))), words=saved.get("words"), context=saved.get("context"))
         for name in ("language_given", "status", "reason", "missing_columns", "nearest_columns", "title", "subtitle", "text",
-                     "highlight", "unit", "outline", "sql", "task", "facts", "checks", "changes", "settings", "data", "log", "made"):
+                     "highlight", "unit", "outline", "sql", "task", "query_by", "failed_step", "facts", "checks", "changes",
+                     "settings", "data", "log", "made"):
             if name in saved:
                 setattr(card, name, saved[name])
         if saved.get("result"):

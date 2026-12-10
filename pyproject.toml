@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "arrawi"
-version = "0.1.1"
+version = "0.1.2"
 description = "Arrawi: data narratives in Arabic and English"
 readme = "README.md"
 license = "MIT AND OFL-1.1"

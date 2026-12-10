@@ -43,6 +43,7 @@ def analyse(card, correction=None):
             card.outline = list(reply.get("outline") or [])
             return
         card.outline, card.sql, card.task = list(reply.get("outline") or []), reply.get("sql"), reply.get("task")
+        card.query_by = "model"
         try:
             result, warnings, facts = guard.run(card.sql, card.source)
         except guard.QueryProblem as found:
@@ -93,7 +94,7 @@ def write(card):
         reply, record = call("writer", system, message, writer_form())
         card.log.append(record)
         card.title, card.subtitle, card.text = (str(reply.get(k) or "").strip() for k in ("title", "subtitle", "text"))
-        card.highlight, card.unit = reply.get("highlight"), reply.get("unit")
+        card.highlight, card.unit = _text_or_none(reply.get("highlight")), _text_or_none(reply.get("unit"))
         problems = word_problems(card)
         if not problems:
             break
@@ -162,7 +163,18 @@ def _is_text(values):
 
 
 def _text_or_none(value):
-    return None if value is None else str(value)
+    """A form's text, or None when it is empty: the forms write "nothing here" as an empty text."""
+    return None if value is None or not str(value).strip() else str(value)
+
+
+def _known_task(value):
+    """The task as the chart rules spell it. The service keeps to the form's list but may change a capital letter."""
+    value = _text_or_none(value)
+    if value is None:
+        return None
+    from .prompts import task_ids
+    found = [t for t in task_ids() if t.lower() == value.strip().lower()]
+    return found[0] if found else value
 
 
 def _texts(value):
@@ -176,7 +188,7 @@ def _yes(value):
 def _analyst_reply(reply):
     """The analyst's form with every field of the type the code expects. The model's service keeps to the form;
     a stand-in function may not."""
-    return {**reply, "possible": _yes(reply.get("possible")), "reason": str(reply.get("reason") or ""), "sql": _text_or_none(reply.get("sql")), "task": _text_or_none(reply.get("task")),
+    return {**reply, "possible": _yes(reply.get("possible")), "reason": str(reply.get("reason") or ""), "sql": _text_or_none(reply.get("sql")), "task": _known_task(reply.get("task")),
             "outline": _texts(reply.get("outline")), "missing_columns": _texts(reply.get("missing_columns")),
             "nearest_columns": _texts(reply.get("nearest_columns"))}
 

@@ -8,7 +8,7 @@
     arrawi.Dashboard(title="...", layout="A B B", cards={"A": arrawi.TextCard("..."), "B": card}, file="page.html")
     arrawi.Narrative(title="...", cards=[arrawi.TextCard("..."), card], file="story.html")
 """
-__version__ = "0.1.1"
+__version__ = "0.1.2"
 
 from . import charts  # noqa: E402
 from .card import Card, ask  # noqa: E402

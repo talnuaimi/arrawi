@@ -25,7 +25,13 @@ def draft_documentation(table, language="en", file=None):
     reply, record = call("documenter", DOCUMENTER.format(language=LANGUAGE_NAMES[language]), message,
                          documenter_form(table.columns))
     listed = reply.get("columns") if isinstance(reply.get("columns"), list) else []
-    by_name = {row["column_name"]: row for row in listed if isinstance(row, dict) and row.get("column_name") in table.types}
+    spelled = {str(c).lower(): c for c in table.columns}          # the service may change a capital letter in a name
+    by_name = {}
+    for row in listed:
+        if isinstance(row, dict) and row.get("column_name") is not None:
+            name = row["column_name"] if row["column_name"] in table.types else spelled.get(str(row["column_name"]).lower())
+            if name is not None:
+                by_name.setdefault(name, row)
     rows = []
     for column in table.columns:
         row = by_name.get(column, {"description": "", "dataType": "", "notes": "Not described by the model; please fill in."})

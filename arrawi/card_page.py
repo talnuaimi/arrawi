@@ -38,6 +38,9 @@ def card_html(card, size=None, chart=None):
             body += f"<p class='ar-text'><strong>{labels['missing']}:</strong> {html.escape(', '.join(card.missing_columns))}</p>"
         if card.nearest_columns:
             body += f"<p class='ar-text'><strong>{labels['nearest']}:</strong> {html.escape(', '.join(card.nearest_columns))}</p>"
+        if card.status == "failed" and card.sql:
+            body += (f"<pre dir='ltr' style='white-space:pre-wrap;font-size:12px;background:#f4f4f4;padding:8px;margin:8px 0 0'>"
+                     f"{html.escape(card.sql)}</pre>")
         return (f"<section class='ar-card ar-answer' dir='{direction}' lang='{card.lang}' style='--across:{size[0]};--down:{size[1]}'>"
                 f"<h2 class='ar-title'>{html.escape(title)}</h2><p class='ar-subtitle'>{html.escape(card.question)}</p>{body}</section>")
     title = f"<h2 class='ar-title'>{markup.inline(card.title, card.lang)}</h2>" if card.title else ""
@@ -142,6 +145,8 @@ def card_text(card):
             lines.append("Not in the data: " + ", ".join(card.missing_columns))
         if card.nearest_columns:
             lines.append("Nearest columns: " + ", ".join(card.nearest_columns))
+        if card.status == "failed" and card.sql:
+            lines.append("SQL:\n" + card.sql)
         return "\n".join(l for l in lines if l)
     lines = [markup.plain(card.title), markup.plain(card.subtitle), "", markup.plain(card.text), ""]
     if card.chart is not None:
