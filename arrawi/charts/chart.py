@@ -327,8 +327,8 @@ class Chart:
         return page_html([self], title=self.title or "Chart", lang=self.plan.lang)
 
     def _repr_html_(self):
-        from .page import css
-        return f"<style>{css(self.style)}</style><div class='ar-grid'>{self.html()}</div>"
+        from .page import css, for_notebook
+        return for_notebook(f"<style>{css(self.style)}</style><div class='ar-grid'>{self.html()}</div>", self.style["font"])
 
     def __repr__(self):
         return f"<Chart: {self.plan.chart_type}, {self.plan.size[0]} x {self.plan.size[1]}, {'Arabic' if self.plan.lang == 'ar' else 'English'}>\n{self.plan}"

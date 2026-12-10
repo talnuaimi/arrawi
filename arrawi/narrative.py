@@ -180,7 +180,8 @@ class Narrative:
         return file
 
     def _repr_html_(self):
-        return f"<style>{self._css()}</style>{self.html()}"
+        from .charts.page import for_notebook
+        return for_notebook(f"<style>{self._css()}</style>{self.html()}", self.style["font"])
 
     def __repr__(self):
         lines = [f"<Narrative: {self.title or 'no title'}>"]

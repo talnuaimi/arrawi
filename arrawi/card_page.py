@@ -5,7 +5,7 @@ import json
 from . import markup
 from .card_chart import resized
 from .charts.layout import card_size
-from .charts.page import css as chart_css
+from .charts.page import css as chart_css, for_notebook
 
 LABELS = {
     "en": {"workings": "How this was worked out", "question": "Question", "plan": "Plan", "query": "Query", "checks": "Checks",
@@ -134,8 +134,8 @@ def repr_html(card):
     style = card_style(card)
     across = card.size[0]
     width = across * (float(style["canvas_width"]) - 2 * float(style["gap"])) / 3 + (across - 1) * float(style["gap"])
-    return (f"<style>{chart_css(style)}{card_css(style)}</style><div class='ar-grid'>{card_html(card)}</div>"
-            f"<div style='max-width:{width:.0f}px'>{workings_html(card)}</div>")
+    return for_notebook(f"<style>{chart_css(style)}{card_css(style)}</style><div class='ar-grid'>{card_html(card)}</div>"
+                        f"<div style='max-width:{width:.0f}px'>{workings_html(card)}</div>", style["font"])
 
 
 def card_text(card):

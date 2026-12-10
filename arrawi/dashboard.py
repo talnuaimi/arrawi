@@ -225,7 +225,8 @@ class Dashboard:
         return file
 
     def _repr_html_(self):
-        return f"<style>{self._css()}</style>{self.html()}"
+        from .charts.page import for_notebook
+        return for_notebook(f"<style>{self._css()}</style>{self.html()}", self.style["font"])
 
     def __repr__(self):
         drawing = "\n".join("  " + " ".join(row) for row in self.rows)

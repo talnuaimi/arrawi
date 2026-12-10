@@ -8,7 +8,7 @@ import pandas as pd
 from .. import language
 from ..colours import fixed_colour, group_colours
 from ..language import NumberFormat
-from ..layout import most_columns, most_flat_bars
+from ..layout import most_columns, most_date_columns, most_flat_bars
 from ..plan import ChartProblem
 from .common import (apply_sort, categories, check_highlight, check_other_is_honest, check_unique, default_order, js, label_layers,
                      need_column, need_kind, number_axis, numbers)
@@ -77,6 +77,8 @@ def prepare(plan, table, kinds, canvas):
     words = canvas.words
     frame = pd.DataFrame(index=table.index)
     frame["cat"], dates = categories(table, category, kinds, canvas.lang)
+    if dates is not None:
+        frame["cat"] = _short_dates(frame["cat"], dates, plan, canvas)
     frame["value"] = numbers(table, number)
     if dates is not None:
         frame["_when"] = dates
@@ -115,6 +117,8 @@ def prepare(plan, table, kinds, canvas):
 
     # Too many bars for the card: keep the largest (or the latest periods) and say so
     limit = _limit(plan, canvas, max(1, len(groups)))
+    if dates is not None and plan.chart_type not in FLAT and not grouped:
+        limit = max(limit, most_date_columns(canvas.width - 40))       # dates are never trimmed while thin columns still fit
     keep = plan.top if plan.top is not None else (limit if len(order) > limit else None)
     if keep is not None and keep < 1:
         raise ChartProblem("top= needs a whole number of 1 or more.")
@@ -316,6 +320,23 @@ def _label_layers(plan, frame, canvas, encoding, flat, grouped, stacked, groups,
             layer["transform"] = [{"filter": test}] + layer.get("transform", [])
             layers.append(layer)
     return layers
+
+
+def _short_dates(names, dates, plan, canvas):
+    """Dates under columns without the year when all are in one year ("12 Aug", the day over the month), so no label
+    has to be cut. The year, or the month and year, is said once in a note ("All in August 2026.")."""
+    known = dates.dropna()
+    if known.empty or len(names) != len(dates):
+        return names
+    grain = language.grain_of(known)
+    if grain not in ("day", "week", "month") or known.dt.year.nunique() != 1:
+        return names
+    one_month = grain in ("day", "week") and known.dt.to_period("M").nunique() == 1
+    first = known.iloc[0]
+    texts = [language.date_text(d, grain, canvas.lang, with_year=False) if pd.notna(d) else n for d, n in zip(dates, names)]
+    period = f"{language.MONTHS['ar' if canvas.lang == 'ar' else 'en'][first.month - 1]} {first.year}" if one_month else str(first.year)
+    plan.notes.append(f"All in {period}." if canvas.lang != "ar" else language.shown(f"كلها في {period}."))
+    return pd.Series(texts, index=names.index)
 
 
 def _wrapped_names(names, step, size):

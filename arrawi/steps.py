@@ -1,6 +1,8 @@
 """The two model steps of an ask. The analyst writes the plan and the query; code checks and runs the query.
 The writer writes the title, subtitle and text from the result; code checks every number and the length.
 Each step changes the card it is given. Card.requery and Card.reword call them again."""
+import re
+
 import pandas as pd
 
 from . import guard, markup
@@ -94,6 +96,7 @@ def write(card):
         reply, record = call("writer", system, message, writer_form())
         card.log.append(record)
         card.title, card.subtitle, card.text = (str(reply.get(k) or "").strip() for k in ("title", "subtitle", "text"))
+        card.title, card.subtitle, card.text = (_unmarked(t) for t in (card.title, card.subtitle, card.text))
         card.highlight, card.unit = _text_or_none(reply.get("highlight")), _text_or_none(reply.get("unit"))
         problems = word_problems(card)
         if not problems:
@@ -165,6 +168,11 @@ def _is_text(values):
 def _text_or_none(value):
     """A form's text, or None when it is empty: the forms write "nothing here" as an empty text."""
     return None if value is None or not str(value).strip() else str(value)
+
+
+def _unmarked(text):
+    """The model's words without highlight marks: highlighted words are the author's choice, made with reword(text=...)."""
+    return re.sub(r"==(.*?)==", r"\1", text).replace("==", "")
 
 
 def _known_task(value):

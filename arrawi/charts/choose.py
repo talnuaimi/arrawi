@@ -63,8 +63,24 @@ def choose(table, kinds, task=None, documentation=None, lang="en", size=(2, 1)):
         plan.notes.append(f"Chosen from task {task}.")
         _roles_from_task(plan, extra, table, kinds, task)
         _check_pie(plan, table, kinds, task)
+        _check_date_columns(plan, table, kinds, size)
         return plan
-    return _from_shape(table, kinds)
+    plan = _from_shape(table, kinds)
+    _check_date_columns(plan, table, kinds, size)
+    return plan
+
+
+def _check_date_columns(plan, table, kinds, size):
+    """Columns over dates show every period. When there are too many periods to fit as columns, a line instead."""
+    if plan.chart_type != "column" or plan.breakdown or plan.panels or not _columns(table, kinds, "T") or not _columns(table, kinds, "N"):
+        return
+    from .layout import card_pixels, most_date_columns
+    from .style import read_style
+    width = card_pixels(read_style(None), size)[0] - 40
+    periods = table[_columns(table, kinds, "T")[0]].nunique()
+    if periods > most_date_columns(width):
+        plan.chart_type = "line"
+        plan.notes.append(f"A line, not columns: {periods} periods are too many for columns on this card.")
 
 
 def _roles_from_task(plan, extra, table, kinds, task):

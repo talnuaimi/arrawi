@@ -2,14 +2,28 @@
 import base64
 import html
 import os
+import re
 
 from .render import FONT_FOLDER
 
 
-def font_faces(embed=True):
+BUNDLED_FONT = "IBM Plex Sans Arabic"
+FALLBACK = "Arial, Helvetica, sans-serif"
+
+
+def for_notebook(html_text, font=BUNDLED_FONT):
+    """A card, chart or page as a notebook shows it. A notebook does not have Arrawi's font, so it is put into the
+    output (regular and bold, about 600 KB), and every chart names plain fonts to use if it cannot load, never a serif."""
+    html_text = re.sub(r'font-family="([^"]*)"',
+                       lambda m: m.group(0) if "sans-serif" in m.group(1) else f'font-family="{m.group(1)}, {FALLBACK}"', html_text)
+    faces = "<style>" + font_faces(weights=(("400 600", "Regular"), ("700 900", "Bold"))) + "</style>" if font == BUNDLED_FONT else ""
+    return faces + html_text
+
+
+def font_faces(embed=True, weights=((400, "Regular"), (500, "Medium"), (700, "Bold"))):
     """The bundled font for the page. Embedded, so the page works offline and every reader sees the same letters."""
     faces = []
-    for weight, name in ((400, "Regular"), (500, "Medium"), (700, "Bold")):
+    for weight, name in weights:
         path = os.path.join(FONT_FOLDER, f"IBMPlexSansArabic-{name}.ttf")
         if embed:
             with open(path, "rb") as file:

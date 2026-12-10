@@ -81,8 +81,7 @@ Rules:
 - Always write digits as 1, 2, 3, never as ١ ٢ ٣. Round sensibly: 1.3 million, 45%, AED 1,296,000.
 - title: the answer itself as a headline, at most {title_words} words. Say the finding, not the topic.
 - subtitle: what is measured, in what unit and over what, at most {subtitle_words} words.
-- text: answer the question in at most {text_words} words. Wrap the one thing the reader should see first (usually a name and its
-  number) in double equals signs, like ==Business Bay, 1,278 sales==, once.
+- text: answer the question in at most {text_words} words. Plain words: no marks such as ** or ==.
 - If the result answers only part of the question, say what it shows and what it does not.
 - If the question guesses a number, give the result's number. Do not repeat a guess the result does not show.
 - Do not mention SQL, queries, tables, columns or "the data shows". Write for someone who has not seen the result.

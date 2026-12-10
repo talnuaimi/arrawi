@@ -57,6 +57,14 @@ def most_flat_bars(height, groups=1):
     return max(3, int(height // (21 * max(1, groups) ** 0.6)))
 
 
+THIN_COLUMN = 16          # the narrowest column a date can have: the day number fits under it, with the month below
+
+
+def most_date_columns(width):
+    """How many date columns fit side by side when each period is kept (a month of days on a two-unit card)."""
+    return max(3, int(width // THIN_COLUMN))
+
+
 def most_columns(width, groups=1):
     return max(3, int(width // (34 * max(1, groups) ** 0.6)))
 
