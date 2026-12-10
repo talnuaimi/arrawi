@@ -236,3 +236,31 @@ def check_other_is_honest(plan, value_column):
     if plan.other and any(word in str(value_column).lower() for word in _NOT_ADDITIVE):
         raise ChartProblem(f"other=True adds the hidden bars together, which is only honest for sums and counts, and {value_column!r} looks like an "
                            "average, a rate or a share. Leave other= out: the card then says how many are hidden.")
+
+
+def period_names(spans, grain, lang, size, plan):
+    """The words written once under a date axis: the month (day or week dates) or the year (month dates), each centred
+    under its own stretch. Each span has its first "date" and the "room" it has in pixels; it gets "text" and "shade"
+    (neighbours take turns in two greys). The year is written on the first month and wherever it changes; a year
+    there is no room for goes in a note."""
+    year_shown = set()
+    for i, span in enumerate(spans):
+        d, room = span["date"], span["room"]
+        if grain == "month":
+            choices = [str(d.year)]
+        else:
+            new_year = i == 0 or d.year != spans[i - 1]["date"].year
+            full, short = language.MONTHS[lang][d.month - 1], language.SHORT_MONTHS[lang][d.month - 1]
+            choices = ([f"{full} {d.year}"] if len(spans) == 1 else []) + ([f"{short} {d.year}"] if new_year else []) + [short]
+        fits = [c for c in choices if len(c) * size * 0.62 <= room]
+        span["text"] = fits[0] if fits else ""
+        if str(d.year) in span["text"]:
+            year_shown.add(d.year)
+        if lang == "ar" and span["text"]:
+            span["text"] = language.shown(span["text"])
+        span["shade"] = i % 2
+    missing_years = sorted({s["date"].year for s in spans} - year_shown)
+    if missing_years:
+        said = ", ".join(str(y) for y in missing_years)
+        plan.notes.append(f"Year: {said}." if lang != "ar" else language.shown(f"السنة: {said}."))
+    return spans

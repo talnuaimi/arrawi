@@ -12,7 +12,8 @@ from ..colours import group_colours
 from ..columns import as_dates, natural_order
 from ..language import FREQUENCY, NumberFormat, grain_of, vega_date_format
 from ..plan import ChartProblem
-from .common import categories, check_highlight, check_unique, default_order, documented_order, flat_title, log_axis, need_column, need_kind, number_axis, numbers
+from .common import (categories, check_highlight, check_unique, default_order, documented_order, flat_title, log_axis, need_column, need_kind, number_axis, numbers,
+                     period_names)
 
 NAMES = ["line", "area"]
 PANELS = True
@@ -201,11 +202,16 @@ def _x_encoding(plan, frame, canvas):
                 axis["tickCount"] = most
         if not canvas.show_x_axis:
             axis["labels"] = False
+        two = _two_levels(plan, frame, canvas)
+        if two:
+            axis.update({"format": two["format"], "values": two["values"], "labelFlush": False, "labelOverlap": False,
+                         "labelColor": {"condition": {"test": two["shade_test"], "value": canvas.style["muted_colour"]}, "value": canvas.style["text_colour"]}})
+            axis.pop("tickCount", None)
         scale = {"reverse": d.reverse_time}
         if canvas.shared and "x" in canvas.shared:
             low, high = canvas.shared["x"]
             scale["domain"] = [int(pd.Timestamp(low).value // 1_000_000), int(pd.Timestamp(high).value // 1_000_000)]
-        return {"field": "when", "type": "temporal", "scale": scale, "axis": axis}
+        return {"field": "when", "type": "temporal", "scale": scale, "axis": axis, **({"_two": two} if two else {})}
     order = frame.attrs["x_order"]
     axis = {"title": plan.x_title, "grid": False, "labelAngle": 0, "labelOverlap": "greedy", "labelPadding": 6,
             "labelLimit": round(max(40, canvas.width / max(1, len(order)) * 1.8))}
@@ -223,6 +229,7 @@ def spec(plan, frame, canvas):
         rows["when"] = rows["when"].dt.strftime("%Y-%m-%dT%H:%M:%S")
     rows = rows.astype(object).where(rows.notna(), None)
     x = _x_encoding(plan, frame, canvas)
+    two = x.pop("_two", None)
     low, high = (canvas.shared or domains(plan, frame, canvas))["y"]
     y_scale = {"zero": bool(plan.from_zero) and not plan.log, "domain": [low, high], "nice": True}
     if plan.log:
@@ -276,6 +283,8 @@ def spec(plan, frame, canvas):
         layers.append({"mark": {"type": "line", "strokeWidth": 2.5 if len(groups) < 4 else 2, "interpolate": "linear"},
                        "encoding": {"x": x, "y": y, "color": colour, "detail": {"field": "segment", "type": "nominal"}}})
         layers += _lonely_layer(frame, x, y, colour)
+    if two:
+        layers += _period_layers(two, x, canvas)
     result = {"width": canvas.width, "height": canvas.height, "data": {"values": rows.to_dict("records")}, "layer": layers}
     names = _names_at_ends(plan, frame, canvas)
     if frame.attrs["several"] and not names and not marked:
@@ -286,6 +295,81 @@ def spec(plan, frame, canvas):
         if not canvas.in_panel:
             result["padding"] = {"left": 4, "right": 4, "top": 8, "bottom": 2, d.end_side: ends["room"] + 8}
     return result
+
+
+# A date axis on two levels, as under columns: day numbers along the axis and the month written once under its days
+# (or month names and the year once), neighbouring months in two greys, a thin line where a month ends.
+def _two_levels(plan, frame, canvas):
+    grain = frame.attrs["grain"]
+    if grain not in ("day", "week", "month") or canvas.in_panel or plan.panels or not canvas.show_x_axis:
+        return None
+    dates = pd.Series(sorted(pd.to_datetime(frame["when"].dropna().unique())))
+    if len(dates) < 2:
+        return None
+    first, last = dates.iloc[0], dates.iloc[-1]
+    months = (last.year - first.year) * 12 + last.month - first.month + 1
+    if (grain != "month" and months > 9) or (grain == "month" and months > 96):
+        return None                                           # too long for day numbers or month names: one level, as before
+    lang = "ar" if canvas.lang == "ar" else "en"
+    size = canvas.style.px("axis_label_size")
+    width = canvas.width - 60
+    span_days = max(1.0, (last - first).total_seconds() / 86400)
+    per_day = width / span_days
+    if grain == "month":
+        need = max(len(m) for m in language.SHORT_MONTHS[lang]) * size * 0.62 + 10
+        every = next((k for k in (1, 2, 3, 6, 12) if k * 30.4 * per_day >= need), 12)
+        values = [d for d in dates if (d.month - 1) % every == 0]
+        keys = [d.year for d in dates]
+        fmt = "%b"
+    else:
+        need = 2 * size * 0.62 + 8
+        if grain == "week":
+            every = max(1, math.ceil(need / (7 * per_day)))
+            values = list(dates[::every])
+        else:
+            every = next((k for k in (1, 2, 7, 14) if k * per_day >= need), 31)
+            picks = {1: range(1, 32), 2: range(1, 30, 2), 7: (1, 8, 15, 22), 14: (1, 15), 31: (1,)}[every]
+            values = [d for d in dates if d.day in picks]
+            if len(values) < 2:
+                values = [first, last]
+        keys = [(d.year, d.month) for d in dates]
+        fmt = "%-d"
+    spans = []
+    for d, key in zip(dates, keys):
+        if not spans or spans[-1]["key"] != key:
+            spans.append({"key": key, "date": d, "start": d})
+        spans[-1]["end"] = d
+    half = pd.Timedelta(days=15) if grain == "month" else pd.Timedelta(days=3.5 if grain == "week" else 0.5)
+    for span in spans:
+        low, high = max(first, span["start"] - half), min(last, span["end"] + half)
+        span["middle"] = low + (high - low) / 2
+        span["room"] = (high - low).total_seconds() / 86400 * per_day - 4
+    period_names(spans, grain, lang, size, plan)
+    edges = [span["start"] - half for span in spans[1:]]
+    stamp = lambda d: int(pd.Timestamp(d).value // 1_000_000)
+    if grain == "month":
+        shade_test = f"(year(datum.value) - {first.year}) % 2 === 1"
+    else:
+        shade_test = f"(year(datum.value) * 12 + month(datum.value) - {first.year * 12 + first.month - 1}) % 2 === 1"
+    return {"format": fmt, "values": [stamp(v) for v in values], "shade_test": shade_test, "spans": spans, "edges": [stamp(e) for e in edges],
+            "middles": [stamp(s["middle"]) for s in spans]}
+
+
+def _period_layers(two, x, canvas):
+    style, size = canvas.style, canvas.style.px("axis_label_size")
+    top = 6 + size + 7
+    texts = [{"when": m, "text": s["text"], "shade": s["shade"]} for s, m in zip(two["spans"], two["middles"]) if s["text"]]
+    layers = []
+    if texts:
+        layers.append({"data": {"values": texts},
+                       "mark": {"type": "text", "baseline": "top", "align": "center", "fontSize": size, "fontWeight": 600, "clip": False},
+                       "encoding": {"x": x, "y": {"value": {"expr": f"height + {top}"}}, "text": {"field": "text"},
+                                    "color": {"condition": {"test": "datum.shade === 1", "value": style["muted_colour"]}, "value": style["text_colour"]}}})
+    if two["edges"]:
+        layers.append({"data": {"values": [{"when": e} for e in two["edges"]]},
+                       "mark": {"type": "rule", "color": style["grid_line_colour"], "strokeWidth": 1, "clip": False},
+                       "encoding": {"x": x, "y": {"value": {"expr": "height + 4"}}, "y2": {"value": {"expr": f"height + {top + size + 2}"}}}})
+    return layers
 
 
 def _segments(frame):

@@ -3,6 +3,7 @@
 Flat charts (bar, grouped_bar, stacked_bar, deviation, dot) have the names on y and the numbers on x.
 Upright charts (column, grouped_column, stacked_column) have the names on x and the numbers on y.
 """
+import numpy as np
 import pandas as pd
 
 from .. import language
@@ -11,7 +12,7 @@ from ..language import NumberFormat
 from ..layout import most_columns, most_date_columns, most_flat_bars
 from ..plan import ChartProblem
 from .common import (apply_sort, categories, check_highlight, check_other_is_honest, check_unique, default_order, js, label_layers,
-                     need_column, need_kind, number_axis, numbers)
+                     need_column, need_kind, number_axis, numbers, period_names)
 
 NAMES = ["bar", "column", "grouped_bar", "grouped_column", "stacked_bar", "stacked_column", "deviation", "dot"]
 PANELS = True
@@ -165,8 +166,11 @@ def prepare(plan, table, kinds, canvas):
         canvas.fmt = NumberFormat(shown_values, canvas.lang, plan.unit, plan.decimals, canvas.short, canvas.style.thousands_letter)
     frame["label"] = [canvas.fmt.text(v) if pd.notna(v) else "" for v in frame["value"]]
     frame["marked"] = frame["group" if grouped and plan.chart_type != "dot" else "cat"].isin(marked) if marked else False
+    date_axis = _date_axis(frame, order, plan, canvas) if dates is not None and not grouped and not plan.panels and plan.chart_type not in FLAT else None
+    if date_axis:                                             # the month (or year) is written under the axis, so no note for it
+        plan.notes[:] = [n for n in plan.notes if not language.plain(n).startswith(("All in", "كلها في"))]
     frame = frame.drop(columns=[c for c in ("_when",) if c in frame])
-    frame.attrs.update(order=order, groups=groups, marked=marked, number=number, category=category)
+    frame.attrs.update(order=order, groups=groups, marked=marked, number=number, category=category, date_axis=date_axis)
     if plan.labels is None:
         plan.labels = _labels_fit(plan, frame, canvas, len(order), max(1, len(groups)))
     return frame
@@ -241,6 +245,10 @@ def spec(plan, frame, canvas):
         name_axis["labelExpr"] = _wrapped_names(present, step, style.px("axis_label_size"))
         if not canvas.show_x_axis:
             name_axis.update({"labels": False})
+    date_axis = frame.attrs.get("date_axis") if not flat and canvas.show_x_axis and not canvas.in_panel else None
+    if date_axis:
+        name_axis["labelExpr"] = _fine_labels(date_axis, present, step, style.px("axis_label_size"))
+        name_axis["labelColor"] = _alternating(date_axis, style)
     category = {"field": "cat", "type": "nominal", "sort": axis_order, "axis": name_axis, "scale": {"paddingInner": 0.25, "paddingOuter": 0.1}}
     encoding = {"y": category, "x": value} if flat else {"x": category, "y": value}
     rows = frame.to_dict("records")
@@ -273,6 +281,8 @@ def spec(plan, frame, canvas):
         layers.append({"mark": bar, "encoding": bar_encoding})
         if labels_on:
             layers += _label_layers(plan, frame, canvas, encoding, flat, grouped, stacked, groups, reverse_value)
+    if date_axis:
+        layers += _period_layers(date_axis, axis_order, step, canvas, name_axis)
     if groups:
         colours = group_colours(groups, style, marked or None, fixed=canvas.colours)
         canvas.key = [(g, colours[g], "circle" if plan.chart_type == "dot" else "square") for g in groups]
@@ -375,6 +385,105 @@ def _short_dates(names, dates, plan, canvas):
     period = f"{language.MONTHS['ar' if canvas.lang == 'ar' else 'en'][first.month - 1]} {first.year}" if one_month else str(first.year)
     plan.notes.append(f"All in {period}." if canvas.lang != "ar" else language.shown(f"كلها في {period}."))
     return pd.Series(texts, index=names.index)
+
+
+# A date axis on two levels: day numbers under the columns, and the month written once, centred under its days
+# (or month names under the columns and the year once under them). Neighbouring months take turns in two greys,
+# with a thin line where one month ends and the next begins.
+INNER = 0.25                                                  # the gap between columns, as a share of a step (paddingInner)
+
+
+def _date_axis(frame, order, plan, canvas):
+    when = dict(zip(frame["cat"], pd.to_datetime(frame["_when"])))
+    if not order or any(pd.isna(when.get(n)) for n in order):
+        return None
+    dates = [when[n] for n in order]
+    if any(b <= a for a, b in zip(dates, dates[1:])):
+        return None                                           # not in time order (sorted by value): one level only
+    grain = language.grain_of(pd.Series(dates))
+    if grain not in ("day", "week", "month") or (grain == "month" and len(dates) < 2):
+        return None
+    lang = "ar" if canvas.lang == "ar" else "en"
+    size = canvas.style.px("axis_label_size")
+    step = (canvas.width - 40) / max(1, len(order))
+    fine, spans = {}, []
+    for name, d in zip(order, dates):
+        key = d.year if grain == "month" else (d.year, d.month)
+        fine[name] = language.SHORT_MONTHS[lang][d.month - 1] if grain == "month" else str(d.day)
+        if not spans or spans[-1]["key"] != key:
+            spans.append({"key": key, "names": [], "date": d})
+        spans[-1]["names"].append(name)
+    if grain == "month" and len(spans) == 1 and step < 3 * size * 0.62 + 6:
+        return None
+    for span in spans:
+        span["room"] = len(span["names"]) * step - 4
+    period_names(spans, grain, lang, size, plan)
+    return {"grain": grain, "fine": fine, "spans": spans}
+
+
+def _fine_labels(date_axis, names, step, size):
+    """Day numbers (or month names) under the columns; every second or third one when the columns are too thin."""
+    widest = max(len(t) for t in date_axis["fine"].values())
+    every = max(1, int(np.ceil((widest * size * 0.62 + 4) / max(step, 1))))
+    shown = []                                                # positions in time order, each month counted from its start
+    i = 0
+    for span in date_axis["spans"]:
+        for k, n in enumerate(span["names"]):
+            if k % every == 0:
+                while k == 0 and shown and i - shown[-1] < every:   # a month's first day wins over the end of the last
+                    shown.pop()
+                if not shown or i - shown[-1] >= every:
+                    shown.append(i)
+            i += 1
+    ordered = [n for s in date_axis["spans"] for n in s["names"]]
+    keep = {ordered[i] for i in shown}
+    table = {n: (date_axis["fine"][n] if n in keep else "") for n in ordered}
+    pairs = ", ".join(f"{js(k)}: {js(v)}" for k, v in table.items())
+    return f"({{{pairs}}})[datum.label]"
+
+
+def _alternating(date_axis, style):
+    second = [n for s in date_axis["spans"] if s["shade"] for n in s["names"]]
+    if not second:
+        return style["text_colour"]
+    names = ", ".join(f"{js(n)}: 1" for n in second)
+    return {"condition": {"test": f"({{{names}}})[datum.label] === 1", "value": style["muted_colour"]}, "value": style["text_colour"]}
+
+
+def _period_layers(date_axis, axis_order, step, canvas, axis):
+    """The month (or year) once under its columns, and a thin line between neighbouring periods."""
+    style, size = canvas.style, canvas.style.px("axis_label_size")
+    place = {n: i for i, n in enumerate(axis_order)}
+    texts, lines = [], []
+    for span in date_axis["spans"]:
+        at = sorted(place[n] for n in span["names"] if n in place)
+        if not at:
+            continue
+        middle = (at[0] + at[-1]) / 2
+        left = axis_order[int(np.floor(middle))]
+        offset = 0.5 if middle == int(middle) else 0.5 + 0.5 / (1 - INNER)   # halfway across the gap after the left column
+        if span["text"]:
+            texts.append({"cat": left, "text": span["text"], "shade": span["shade"], "where": offset})
+        if span is not date_axis["spans"][0]:
+            lines.append({"cat": axis_order[at[0]] if not canvas.direction.reverse_categories else axis_order[at[-1]]})
+    top = 8 + size + 7                                       # below the day numbers
+    layers = []
+    for where in sorted({t["where"] for t in texts}):
+        layers.append({
+            "data": {"values": [t for t in texts if t["where"] == where]},
+            "mark": {"type": "text", "baseline": "top", "align": "center", "fontSize": size, "fontWeight": 600, "clip": False},
+            "encoding": {"x": {"field": "cat", "type": "nominal", "sort": axis_order, "bandPosition": where, "axis": axis},
+                         "y": {"value": {"expr": f"height + {top}"}},
+                         "text": {"field": "text"},
+                         "color": {"condition": {"test": "datum.shade === 1", "value": style["muted_colour"]}, "value": style["text_colour"]}}})
+    if lines:
+        edge = -0.5 * INNER / (1 - INNER)
+        layers.append({
+            "data": {"values": lines},
+            "mark": {"type": "rule", "color": style["grid_line_colour"], "strokeWidth": 1, "clip": False},
+            "encoding": {"x": {"field": "cat", "type": "nominal", "sort": axis_order, "bandPosition": edge, "axis": axis},
+                         "y": {"value": {"expr": "height + 4"}}, "y2": {"value": {"expr": f"height + {top + size + 2}"}}}})
+    return layers
 
 
 def _wrapped_names(names, step, size):

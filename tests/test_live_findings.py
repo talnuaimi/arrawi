@@ -17,27 +17,59 @@ def month_of_days(days=30, skip=9):
     return pd.DataFrame({"sale_date": when, "flats_sold": [(i * 37) % 500 + 3 for i in range(len(when))]})
 
 
-def test_a_month_of_days_has_whole_labels():
-    """The day over the month ("12" over "Aug"), never cut with an ellipsis; the year is said once in a note."""
+def labels(svg):
+    return re.findall(r">([^<>]+)</text>", svg)
+
+
+def test_a_month_of_days_writes_day_numbers_and_the_month_once():
+    """Day numbers under the columns, the month and year written once under them, never cut with an ellipsis."""
     chart = draw(month_of_days(days=20).iloc[:20], "column")
-    assert "All in August 2026." in chart.plan.notes and "…" not in chart.svg
-    assert re.search(r">17<", chart.svg) and re.search(r">Aug<", chart.svg) and "Aug 2026" not in chart.svg
+    shown = labels(chart.svg)
+    assert "…" not in chart.svg and "17" in shown and "August 2026" in shown and shown.count("August 2026") == 1
+    assert not any(n.startswith("All in") for n in chart.plan.notes)
 
 
-def test_a_whole_month_of_days_writes_the_day_alone_so_labels_never_touch():
-    chart = draw(month_of_days(), "column")
-    assert "All in August 2026." in chart.plan.notes and not re.search(r">Aug<", chart.svg) and re.search(r">31<", chart.svg)
+def test_a_whole_month_of_days_keeps_every_day_number():
+    shown = labels(draw(month_of_days(), "column").svg)
+    assert all(str(d) in shown for d in range(1, 32) if d != 9) and "August 2026" in shown
 
 
 def test_days_in_arabic_name_the_month_once():
     chart = draw(month_of_days(), "column", lang="ar")
-    assert any("أغسطس" in n for n in chart.plan.notes)
+    assert sum("أغسطس" in t for t in labels(chart.svg)) == 1
 
 
-def test_days_over_two_months_keep_the_month_and_drop_the_year():
-    frame = pd.DataFrame({"day": pd.date_range("2026-07-20", periods=20, freq="D"), "n": range(20)})
-    chart = draw(frame, "column")
-    assert chart.plan.notes[0] == "All in 2026." and "Aug" in chart.svg and "2026" not in re.sub(r"All in 2026", "", chart.svg)
+def test_two_months_write_each_month_once_with_the_year_on_the_first():
+    frame = pd.DataFrame({"day": pd.date_range("2026-07-20", periods=20, freq="D"), "n": range(1, 21)})
+    shown = labels(draw(frame, "column").svg)
+    assert "Jul 2026" in shown and "Aug" in shown and shown.count("Aug") == 1 and "1" in shown
+
+
+def test_the_year_is_written_again_when_it_changes():
+    frame = pd.DataFrame({"day": pd.date_range("2026-12-10", periods=40, freq="D"), "n": range(1, 41)})
+    for kind in ("column", "line"):
+        shown = labels(draw(frame, kind).svg)
+        assert "Dec 2026" in shown and "Jan 2027" in shown, kind
+
+
+def test_months_write_the_year_once_under_them():
+    frame = pd.DataFrame({"m": pd.date_range("2025-07-01", periods=18, freq="MS"), "n": range(1, 19)})
+    for kind in ("column", "line"):
+        shown = labels(draw(frame, kind).svg)
+        assert shown.count("2025") == 1 and shown.count("2026") == 1 and "Jan" in shown, kind
+
+
+def test_neighbouring_months_take_turns_in_two_greys():
+    frame = pd.DataFrame({"day": pd.date_range("2026-08-01", periods=61, freq="D"), "n": range(1, 62)})
+    svg = draw(frame, "column", size=(3, 1)).svg
+    colour = lambda text: re.search(r'fill="(#[0-9A-Fa-f]+)"[^>]*>' + text + "<", svg).group(1)
+    assert colour("Aug 2026") != colour("Sep")
+
+
+def test_columns_sorted_by_value_keep_whole_dates():
+    frame = pd.DataFrame({"day": pd.date_range("2026-08-01", periods=10, freq="D"), "n": [5, 3, 9, 1, 7, 2, 8, 4, 6, 10]})
+    shown = labels(draw(frame, "column", sort="n").svg)
+    assert "August 2026" not in shown
 
 
 def test_years_apart_keep_the_whole_date():
