@@ -1,0 +1,363 @@
+"""One ask gives one card: the answer first (title, subtitle, text, chart), and the workings one step away.
+
+    card = table.ask("Which areas sold the most flats?")
+    card = card.requery(prompt="flats only, not villas")     # a new query: 2 model calls
+    card = card.requery(sql="SELECT ...")                    # your own query: 1 model call (the words)
+    card = card.redraw(chart_type="column", top=5)           # the chart only: no model call
+    card = card.reword(answer_in="ar")                       # new words from the same result: 1 model call
+    card = card.reword(text="My own sentence.")              # your own words: no model call, numbers still checked
+"""
+import copy
+import html
+import json
+import os
+import time
+
+import pandas as pd
+
+from . import __version__, card_chart, card_page, guard, markup, steps
+from .card_page import LABELS, card_css  # noqa: F401  (Dashboard and Narrative use them from here)
+from .charts.chart import Chart
+from .charts.layout import card_size
+from .charts.saved import documentation_of, table_from_saved, table_to_saved
+from .charts.page import css as chart_css, font_faces
+from .checks import language_of
+from .model import ArrawiProblem, settings
+
+WORDS = {"title": 12, "subtitle": 15, "text": 40}
+SAVED_FORM = 3            # the form of a saved card: 2 keeps every number in full and each column's kind; 3 saves lengths of time whole
+
+
+def _language(value):
+    if value is None:
+        return None
+    text = str(value).strip().lower()
+    if text in ("ar", "arabic", "عربي", "العربية"):
+        return "ar"
+    if text in ("en", "english"):
+        return "en"
+    raise ArrawiProblem(f"answer_in={value!r} is not a language Arrawi writes. Use \"en\" or \"ar\".")
+
+
+def _words(max_words):
+    words = dict(WORDS)
+    if isinstance(max_words, dict):
+        unknown = [k for k in max_words if k not in WORDS]
+        if unknown:
+            raise ArrawiProblem(f"max_words= takes title, subtitle and text, not {', '.join(unknown)}.")
+        words.update({k: _whole(v) for k, v in max_words.items()})
+    elif max_words is not None:
+        words["text"] = _whole(max_words)
+    return words
+
+
+def _whole(value):
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        number = 0
+    if isinstance(value, bool) or number < 1:
+        raise ArrawiProblem(f"max_words= takes whole numbers of 1 or more, not {value!r}.")
+    return number
+
+
+def ask(table, question, *, answer_in=None, asked_in=None, documentation=True, stats=True, chart_type=None, size=(2, 1),
+        max_words=None):
+    """Ask a question about a table, or ask for something ("show me ..."). One ask gives one card.
+
+    answer_in       "en" or "ar". Left out, the answer is in the language of the question.
+    asked_in        the language of the question, when Arrawi should not work it out (for example Arabic written in Latin letters)
+    documentation   send the table's documentation to the model (True) or only the column names (False)
+    stats           send the summary of each column (ranges, most common values) to the model
+    chart_type      a chart name, when you already know the chart you want
+    size            the card's size on the three-unit grid, such as (2, 1); a dashboard redraws it at its own size
+    max_words       the most words in the text (40), or {"title": 12, "subtitle": 15, "text": 40}
+    """
+    if not str(question or "").strip():
+        raise ArrawiProblem("ask() needs a question or a request, such as \"Which areas sold the most flats?\".")
+    asked = _language(asked_in) or language_of(question, list(table.columns) + table.known_names()) or "en"
+    card = Card(question=str(question).strip(), table=table, asked_in=asked, answer_in=_language(answer_in) or asked,
+                asked_in_given=asked_in is not None, answer_in_given=answer_in is not None, size=card_size(size),
+                words=_words(max_words), context={"documentation": bool(documentation) and bool(table.documentation),
+                                                  "stats": bool(stats)})
+    card._analyse()
+    if card.status == "answered":
+        card._write()
+        card._draw(chart_type=chart_type)
+    return card
+
+
+class Card:
+    """One answer: title, subtitle, text and chart, with everything that made it (question, plan, query, result, log)."""
+
+    def __init__(self, question, table=None, asked_in="en", answer_in="en", asked_in_given=False, answer_in_given=False,
+                 size=(2, 1), words=None, context=None):
+        self.question = question
+        self.source = table
+        self.asked_in, self.answer_in = asked_in, answer_in
+        self.language_given = {"asked_in": asked_in_given, "answer_in": answer_in_given}
+        self.size = tuple(size)
+        self.words = dict(words or WORDS)
+        self.context = dict(context or {})
+        self.status, self.reason = "new", ""
+        self.missing_columns, self.nearest_columns = [], []
+        self.outline, self.sql, self.task = [], None, None
+        self.result, self.facts = None, {}
+        self.title = self.subtitle = self.text = ""
+        self.highlight = self.unit = None
+        self.chart = None
+        self.checks, self.log, self.changes = [], [], []
+        self.settings = {**settings(), "arrawi": __version__}
+        self.made = time.strftime("%Y-%m-%d %H:%M:%S")
+        self.data = {"source": getattr(table, "source", None), "named_source": getattr(table, "named_source", None),
+                     "as_of": getattr(table, "loaded", None), "fingerprint": getattr(table, "fingerprint", None),
+                     "documentation": getattr(table, "documentation_status", "none")}
+
+    def _need_table(self, what):
+        if self.source is None:
+            raise ArrawiProblem(f"{what} needs the table this card came from. Load the card with Card.load(path, table=table).")
+
+    # ------------------------------------------------------------------------------------------------------------------
+    # The steps live in steps.py (model steps), card_chart.py (the chart) and card_page.py (how a card looks)
+    # ------------------------------------------------------------------------------------------------------------------
+    def _analyse(self, correction=None):
+        steps.analyse(self, correction)
+
+    def _write(self):
+        steps.write(self)
+
+    def _word_problems(self):
+        return steps.word_problems(self)
+
+    def _draw(self, chart_type=None):
+        card_chart.first_chart(self, chart_type)
+
+    def _resized(self, size):
+        return card_chart.resized(self, size)
+
+    def html(self, size=None, chart=None):
+        """The card for a page: the answer first. size is the place it gets on the grid."""
+        return card_page.card_html(self, size, chart)
+
+    def facts_line(self):
+        return card_page.facts_line(self)
+
+    def workings_html(self):
+        """The workings, one click away: question, plan, query, row counts, checks, chart code and changes."""
+        return card_page.workings_html(self)
+
+    def _style(self):
+        return card_page.card_style(self)
+
+    def _repr_html_(self):
+        return card_page.repr_html(self)
+
+    def __repr__(self):
+        return card_page.card_text(self)
+
+    # ------------------------------------------------------------------------------------------------------------------
+    # Corrections: each returns a new card and keeps this one as it is
+    # ------------------------------------------------------------------------------------------------------------------
+    def _next(self, change):
+        card = copy.copy(self)
+        card.checks, card.log, card.changes = list(self.checks), list(self.log), list(self.changes) + [change]
+        card.outline, card.facts, card.context = list(self.outline), dict(self.facts), dict(self.context)
+        card.parent = self
+        card.settings = {**settings(), "arrawi": __version__}
+        card.made = time.strftime("%Y-%m-%d %H:%M:%S")
+        return card
+
+    def _data_now(self):
+        """A new query reads the table the card has now, so the card names that data, and says so when it is not
+        the data the first answer came from."""
+        table, before = self.source, dict(self.data or {})
+        self.data = {"source": table.source, "named_source": table.named_source, "as_of": table.loaded,
+                     "fingerprint": table.fingerprint, "documentation": table.documentation_status}
+        if before.get("fingerprint") and before["fingerprint"] != table.fingerprint:
+            self.changes[-1] = {**self.changes[-1], "data_before": {k: before.get(k) for k in ("source", "named_source", "as_of", "fingerprint")}}
+            self.checks.append("The data is not the data the earlier card was made from"
+                               + (f" ({before.get('named_source') or before.get('source')}, as of {before.get('as_of')})." if before.get("source") else "."))
+
+    def requery(self, prompt=None, sql=None):
+        """A new query for the same question: in words (prompt=, 2 model calls) or your own SQL (sql=, 1 model call)."""
+        if (prompt is None) == (sql is None):
+            raise ArrawiProblem("requery takes one of prompt= (a correction in words) or sql= (your own query).")
+        self._need_table("requery")
+        card = self._next({"requery": {"prompt": prompt} if prompt is not None else {"sql": sql}})
+        card.checks = []
+        card.result, card.chart, card.reason, card.missing_columns, card.nearest_columns = None, None, "", [], []
+        card.title = card.subtitle = card.text = ""         # the old words described the old result
+        card.highlight = card.unit = None
+        card._data_now()
+        if prompt is not None:
+            card._analyse(correction=prompt)
+        else:
+            card.outline, card.task = [], None              # the old plan described the old query
+            card.context["sent"] = {k: v for k, v in card.context.get("sent", {}).items() if k != "analyst"}   # no model wrote this query
+            try:
+                card.result, warnings, card.facts = guard.run(sql, self.source)
+                card.sql, card.status, card.checks = sql, "answered", warnings + card.checks
+            except guard.QueryProblem as problem:
+                card.status, card.reason, card.sql = "failed", str(problem), sql
+        if card.status == "answered":
+            card._write()
+            card._draw()
+        return card
+
+    def redraw(self, prompt=None, size=None, **options):
+        """The same result drawn again with other chart settings. No model call, unless you write a prompt.
+
+        card.redraw(chart_type="column"), card.redraw(sort="sales", ascending=True), card.redraw(top=5, other=True),
+        card.redraw(breakdown="status", panels="area_name"), card.redraw(prompt="small multiples by area")
+        """
+        if self.chart is None:
+            raise ArrawiProblem("this card has no chart to redraw." + (f" {self.reason}" if self.reason else ""))
+        chart = self.chart
+        records = []
+        if prompt is not None:
+            from .charts.prompt import options_from_prompt
+            asked = options_from_prompt(prompt, chart, log=records, typed=options)
+            asked.update(options)
+            options = asked
+        if size is not None:
+            card = self._next({"redraw": {"size": list(card_size(size))}})
+            card.size = card_size(size)
+            card.chart = self._resized(size)
+            chart = card.chart
+            if not options:
+                return card
+        else:
+            card = None
+        new_chart = chart.redraw(**options)
+        change = {"redraw": {"prompt": prompt, "options": options} if prompt is not None else options, "code": new_chart.code}
+        card = card._next(change) if card is not None else self._next(change)
+        card.chart = new_chart
+        card.log += records
+        return card
+
+    def reword(self, text=None, title=None, subtitle=None, answer_in=None, max_words=None):
+        """New words for the same result. Your own words (text=, title=, subtitle=): no model call, numbers still checked.
+        answer_in= or max_words=: the model writes again from the same result (1 model call)."""
+        own = {k: v for k, v in (("text", text), ("title", title), ("subtitle", subtitle)) if v is not None}
+        model = {k: v for k, v in (("answer_in", answer_in), ("max_words", max_words)) if v is not None}
+        if not own and not model:
+            raise ArrawiProblem("reword takes text=, title= or subtitle= (your own words), or answer_in= or max_words= (new words from the model).")
+        if own and model:
+            raise ArrawiProblem("reword takes your own words or new words from the model, not both at once.")
+        if self.result is None:
+            raise ArrawiProblem("this card has no result to describe." + (f" {self.reason}" if self.reason else ""))
+        card = self._next({"reword": {**own, **model}})
+        if own:
+            for name, value in own.items():
+                setattr(card, name, str(value))
+            card.checks = [c for c in card.checks if not c.startswith(("Numbers not found", "Too many words"))]
+            card.checks += [p for p in card._word_problems() if p.startswith("Numbers not found")]
+            if card.chart is not None:                      # the picture leaves room for the words above it
+                card.chart = card.chart.copy(title=card.title, subtitle=f"{card.subtitle} {markup.plain(card.text)}")
+            return card
+        if answer_in is not None:
+            card.answer_in = _language(answer_in)
+            card.language_given = {**card.language_given, "answer_in": True}
+        if max_words is not None:
+            card.words = _words(max_words)
+        card._write()
+        if card.chart is not None:
+            card.chart = card.chart.copy(lang=card.answer_in, title=card.title, subtitle=f"{card.subtitle} {markup.plain(card.text)}")
+        return card
+
+    # ------------------------------------------------------------------------------------------------------------------
+    # Showing and saving
+    # ------------------------------------------------------------------------------------------------------------------
+    @property
+    def lang(self):
+        return self.answer_in
+
+    def to_dict(self):
+        """Everything on the card, as plain data. Never the key."""
+        result = table_to_saved(self.result) if self.result is not None else None
+        documentation = self.chart.documentation if self.chart is not None else None
+        return {"arrawi_card": SAVED_FORM, "made": self.made, "question": self.question, "asked_in": self.asked_in, "answer_in": self.answer_in,
+                "language_given": self.language_given, "status": self.status, "reason": self.reason,
+                "missing_columns": self.missing_columns, "nearest_columns": self.nearest_columns,
+                "title": self.title, "subtitle": self.subtitle, "text": self.text, "highlight": self.highlight, "unit": self.unit,
+                "outline": self.outline, "sql": self.sql, "task": self.task, "facts": self.facts, "result": result,
+                "chart": self.chart.plan.to_dict() if self.chart is not None else None,
+                "chart_style": self.chart.style_changes() if self.chart is not None else {},
+                "chart_colours": self.chart.colours if self.chart is not None else None,
+                "chart_documentation": documentation_of(documentation, self.result.columns) if self.result is not None else {},
+                "size": list(self.size), "words": self.words,
+                "context": self.context, "checks": self.checks, "changes": self.changes, "settings": self.settings, "data": self.data,
+                "log": self.log}
+
+    def save(self, path):
+        """Save the card: .png or .svg (a picture of the card: title, words, colour key and chart, on white),
+        .html (the card and its workings) or .json (everything, to load again). The chart alone: card.chart.save("chart.png")."""
+        extension = os.path.splitext(str(path))[1].lower()
+        if extension not in (".png", ".svg", ".json", ".html", ".htm"):
+            raise ArrawiProblem(f"a card is saved as .html, .json, .png or .svg, not {extension or 'a file with no ending'}.")
+        folder = os.path.dirname(os.path.abspath(str(path)))
+        if not os.path.isdir(folder):
+            raise ArrawiProblem(f"there is no folder {folder} to save into.")
+        if extension in (".png", ".svg"):
+            from . import picture
+            with open(path, "wb") as file:
+                file.write(picture.card_png(self) if extension == ".png" else picture.card_svg(self).encode("utf-8"))
+            return path
+        if extension == ".json":
+            with open(path, "w", encoding="utf-8") as file:
+                json.dump(self.to_dict(), file, ensure_ascii=False, indent=1, default=str)
+            return path
+        style = self._style()
+        direction = "rtl" if self.lang == "ar" else "ltr"
+        page = (f"<!DOCTYPE html><html lang='{self.lang}' dir='{direction}'><head><meta charset='utf-8'>"
+                f"<title>{html.escape(markup.plain(self.title) or self.question)}</title><style>{font_faces()}\n"
+                f"body {{ margin: 0 16px; background: #F7F8F7; }}{chart_css(style)}{card_css(style)}</style></head><body>"
+                f"<div class='ar-page'><div class='ar-grid'>{self.html()}</div>{self.workings_html()}</div></body></html>")
+        with open(path, "w", encoding="utf-8") as file:
+            file.write(page)
+        return path
+
+    @classmethod
+    def load(cls, path, table=None):
+        """A saved card (.json). Give table= to requery it."""
+        if not os.path.exists(str(path)):
+            raise ArrawiProblem(f"there is no file at {path}.")
+        try:
+            with open(path, encoding="utf-8") as file:
+                saved = json.load(file)
+        except (ValueError, UnicodeDecodeError) as problem:
+            raise ArrawiProblem(f"{path} is not a saved card. Cards are loaded from the .json file card.save() writes.") from problem
+        if not isinstance(saved, dict) or "question" not in saved or "arrawi_card" not in saved:
+            raise ArrawiProblem(f"{path} is not a saved card. Cards are loaded from the .json file card.save() writes.")
+        if not isinstance(saved["arrawi_card"], int) or isinstance(saved["arrawi_card"], bool) or saved["arrawi_card"] < 1:
+            raise ArrawiProblem(f"{path} is not a saved card. Cards are loaded from the .json file card.save() writes.")
+        if saved["arrawi_card"] > SAVED_FORM:
+            raise ArrawiProblem(f"{path} was saved by a newer Arrawi than this one. Update Arrawi to open it: pip install --upgrade arrawi")
+        card = cls(saved["question"], table=table, asked_in=saved["asked_in"], answer_in=saved["answer_in"],
+                   size=tuple(saved.get("size", (2, 1))), words=saved.get("words"), context=saved.get("context"))
+        for name in ("language_given", "status", "reason", "missing_columns", "nearest_columns", "title", "subtitle", "text",
+                     "highlight", "unit", "outline", "sql", "task", "facts", "checks", "changes", "settings", "data", "log", "made"):
+            if name in saved:
+                setattr(card, name, saved[name])
+        if saved.get("result"):
+            try:
+                card.result = table_from_saved(saved["result"])
+            except (ValueError, KeyError, TypeError, AttributeError, IndexError) as problem:
+                raise ArrawiProblem(f"{path} is not a saved card: its result table does not read ({problem}).") from problem
+        made_from = (card.data or {}).get("fingerprint")
+        if table is not None and made_from and made_from != table.fingerprint:
+            print("Note: this card was made from other data than the table you gave"
+                  + (f" ({card.data.get('named_source') or card.data.get('source')})" if card.data.get("source") else "")
+                  + ". It still shows that data. requery() will use the new table and say so on the card.")
+        if saved.get("chart") and card.result is not None:
+            from .charts.plan import Plan
+            from .charts.style import read_style
+            # The saved result keeps the documentation it was drawn with (its category order); a table given now is for
+            # the next requery. Only a file from before the documentation was saved takes the table's.
+            documentation = saved["chart_documentation"] if "chart_documentation" in saved \
+                else (table.documentation if table is not None else None)
+            documentation = documentation or None
+            card.chart = Chart(card.result, Plan.from_dict(saved["chart"]), documentation=documentation, title=card.title,
+                               subtitle=f"{card.subtitle} {markup.plain(card.text)}", style=read_style(**(saved.get("chart_style") or {})),
+                               colours=saved.get("chart_colours") or None)
+        return card

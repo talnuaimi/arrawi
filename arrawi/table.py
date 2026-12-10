@@ -1,0 +1,610 @@
+"""Table: your data, its documentation and its summary, ready for questions.
+
+    table = arrawi.Table("sales.csv")
+    table = arrawi.Table("sales.csv", documentation="sales_documentation.csv")
+    card = table.ask("Which areas sold the most flats?")
+"""
+import csv
+import hashlib
+import os
+import re
+import time
+
+import duckdb
+import numpy
+import pandas as pd
+import sqlglot
+
+from .model import ArrawiProblem
+
+_NAME_HEADERS = ("column_name", "column", "name", "field", "field_name", "variable", "اسم_العمود", "العمود")
+_TYPE_WORDS = {"VARCHAR": "text", "BOOLEAN": "yes/no", "DATE": "date", "TIMESTAMP": "date and time", "TIME": "time"}
+MOST_TOP_VALUES = 10           # the most common values shown for each text column
+FEW_VALUES = 40                # a text column with this many different values or fewer lists them in the summary
+LONGEST_VALUE = 80            # a longer value is cut when the model is told about it, so one long cell cannot make every ask cost more
+LONGEST_NOTE = 400            # the same for each column's documentation
+KNOWN_VALUES = 2000            # text columns with up to this many values are checked when a query compares them with text
+
+
+ARABIC_WORD = re.compile(r"(?<![A-Za-z])[\u0621-\u064A]{3,}(?![A-Za-z])")
+# Documentation headers in other spellings, and in Arabic, mapped to the usual ones
+_HEADER_WORDS = {"description": "description", "الوصف": "description", "وصف": "description", "notes": "notes", "ملاحظات": "notes",
+                 "datatype": "dataType", "data_type": "dataType", "نوع_البيانات": "dataType"}
+
+
+def _header(text):
+    return re.sub(r"[\s\-]+", "_", str(text).strip().lower())
+
+
+def _guess_encoding(raw):
+    """The encoding of a file that is not clean UTF-8: UTF-16 when it starts with its mark; UTF-8 with the few bad bytes
+    replaced when nearly all of it is UTF-8; Windows-1256 when that gives Arabic letters; else Windows-1252 (Western)."""
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return "utf-16", "strict"
+    bad = len(raw.decode("utf-8", errors="replace")) - len(raw.decode("utf-8", errors="ignore"))
+    if bad <= max(3, len(raw) // 1000) and len(raw.decode("utf-8", errors="ignore").strip()) > 0 and _has_multibyte(raw):
+        return "utf-8", "replace"
+    if ARABIC_WORD.search(raw.decode("cp1256", errors="replace")):          # whole Arabic words, not one odd letter inside a Latin word
+        return "cp1256", "strict"
+    return "cp1252", "replace"
+
+
+def _has_multibyte(raw):
+    return any(byte >= 0xC2 for byte in raw[:200000]) and len(raw.decode("utf-8", errors="ignore")) > 0 and \
+        any(ord(ch) > 127 for ch in raw.decode("utf-8", errors="ignore")[:200000])
+
+
+def _read_text_csv(path, dtype=None):
+    """A CSV that DuckDB or a strict UTF-8 reader could not read: (DataFrame, what was done) or (None, None)."""
+    with open(path, "rb") as file:
+        raw = file.read()
+    encoding, errors = _guess_encoding(raw)
+    first_line = raw.decode(encoding, errors="replace").lstrip("\ufeff").splitlines()[0] if raw else ""
+    separator = next((mark for mark in (",", ";", "\t", "|") if mark in first_line), ",")
+    try:
+        frame = pd.read_csv(path, encoding=encoding, encoding_errors=errors, sep=separator, dtype=dtype, keep_default_na=dtype is None)
+    except (UnicodeError, pd.errors.ParserError, ValueError, csv.Error):
+        return None, None
+    done = {"utf-8": "read as UTF-8, with a few broken characters replaced by \ufffd",
+            "utf-16": "read as UTF-16", "cp1256": "read as Windows Arabic (1256)",
+            "cp1252": "read as Windows Western (1252)"}[encoding]
+    return frame, done
+
+
+def _sql_name(text):
+    name = re.sub(r"[^a-z0-9_]", "_", str(text).lower()).strip("_")
+    name = re.sub(r"_+", "_", name)
+    return name if name and name[0].isalpha() else "data"
+
+
+def read_documentation(documentation, columns=None):
+    """Documentation as {column: {"description": ..., "dataType": ..., "notes": ...}}.
+
+    Takes a CSV file (one row per column: column_name, description, dataType, notes; any of the last three may be missing),
+    a pandas DataFrame laid out the same way, or a dict such as {"amount_aed": "The price in dirhams"}.
+    """
+    if documentation is None:
+        return {}
+    if isinstance(documentation, (str, os.PathLike)):
+        if not os.path.exists(documentation):
+            raise ArrawiProblem(f"there is no documentation file at {documentation}.")
+        frame = None
+        try:
+            frame = pd.read_csv(documentation, dtype=str, keep_default_na=False, encoding="utf-8-sig")
+            if frame.shape[1] == 1 and ";" in str(frame.columns[0]):
+                frame = pd.read_csv(documentation, dtype=str, keep_default_na=False, encoding="utf-8-sig", sep=";")
+        except (UnicodeError, pd.errors.ParserError, ValueError):
+            frame, done = _read_text_csv(documentation, dtype=str)
+            if frame is not None:
+                print(f"Note: {os.path.basename(documentation)} is not saved as CSV UTF-8, so it was {done}. Check that the text looks right.")
+        if frame is None:
+            raise ArrawiProblem(f"{documentation} could not be read as a CSV file. Save it as \"CSV UTF-8\".")
+        documentation = frame
+    if isinstance(documentation, pd.DataFrame):
+        frame = documentation.copy()
+        frame.columns = [_HEADER_WORDS.get(_header(c), str(c).strip()) for c in frame.columns]
+        header = next((c for c in frame.columns if _header(c) in _NAME_HEADERS), None)
+        if header is None:
+            raise ArrawiProblem(f"the documentation needs a column that names the data's columns, called column_name. "
+                                f"It has: {', '.join(frame.columns)}.")
+        result = {}
+        for _, row in frame.iterrows():
+            name = str(row[header]).strip()
+            if name:
+                entry = {}
+                for key in frame.columns:
+                    if key == header:
+                        continue
+                    value = row[key]
+                    if pd.isna(value) or str(value).strip() == "":
+                        continue
+                    entry["dataType" if _header(key) in ("datatype", "data_type", "type") else key] = str(value).strip()
+                result[name] = entry
+        return result
+    if isinstance(documentation, dict):
+        return {str(k): (dict(v) if isinstance(v, dict) else {"description": str(v)}) for k, v in documentation.items()}
+    raise ArrawiProblem("documentation= takes a CSV file, a DataFrame or a dict.")
+
+
+class Table:
+    """Your data in a small database inside Python, with its documentation and summary.
+
+    data            a CSV or Parquet file, or a pandas DataFrame
+    documentation   optional: a CSV file, DataFrame or dict describing the columns (column_name, description, dataType, notes)
+    name            the table's name in the SQL (from the file name if left out)
+    source          optional: where the data comes from, in your words ("Dubai Land Department, open data");
+                    cards and pages show it with the time the data was loaded
+    """
+
+    def __init__(self, data, documentation=None, name=None, source=None):
+        self.connection = duckdb.connect()
+        self.named_source = str(source).strip() if source is not None and str(source).strip() else None
+        self.loaded = time.strftime("%Y-%m-%d %H:%M")           # the data is as of this moment
+        keep = _kept_as_text(read_documentation(documentation)) if documentation is not None else set()
+        as_text = []
+        if isinstance(data, pd.DataFrame):
+            if data.shape[1] == 0:
+                raise ArrawiProblem("the DataFrame has no columns, so there is nothing to ask about.")
+            if data.columns.duplicated().any():
+                raise ArrawiProblem("the DataFrame has two columns with the same name: "
+                                    + ", ".join(map(str, data.columns[data.columns.duplicated()])) + ". Rename one first.")
+            self.source = "a DataFrame"
+            self.name = self._usable_name(_sql_name(name or "data"))
+            self.connection.register("_incoming", _times_as_written(data))
+            self.connection.execute(f'CREATE TABLE "{self.name}" AS SELECT * FROM _incoming')
+            self.connection.unregister("_incoming")
+            self.fingerprint = _frame_fingerprint(data)
+        elif isinstance(data, (str, os.PathLike)):
+            path = os.fspath(data)
+            if re.match(r"(https?|s3|gs|ftp)://", path, re.I):
+                raise ArrawiProblem("Table() reads a file on this computer, not a web address. Download the file first, "
+                                    "or read it with pandas (pandas.read_csv(address)) and give Arrawi the DataFrame.")
+            if os.path.isdir(path):
+                raise ArrawiProblem(f"{path} is a folder. Table() takes a CSV or Parquet file, or a pandas DataFrame.")
+            if not os.path.exists(path):
+                raise ArrawiProblem(f"there is no file at {path}.")
+            self.source = os.path.basename(path)
+            self.name = self._usable_name(_sql_name(name or os.path.splitext(os.path.basename(path))[0]))
+            reader = "read_parquet" if path.lower().endswith(".parquet") else "read_csv"
+            quoted = path.replace("'", "''")
+            with open(path, "rb") as file:
+                start = file.read(8)
+            if start.startswith(b"PK\x03\x04") or start.startswith(b"\xd0\xcf\x11\xe0"):
+                raise ArrawiProblem(f"{self.source} is an Excel file. Save it as \"CSV UTF-8\" in Excel, "
+                                    "or read it with pandas.read_excel() and give Arrawi the DataFrame.")
+            try:
+                self.connection.execute(f"CREATE TABLE \"{self.name}\" AS SELECT * FROM {reader}('{quoted}')")
+                # A column the documentation calls text or an identifier is read from the file as text, before any
+                # reading as a number: 1e001 and 10 are two codes, and 1.50 is not 1.5.
+                as_text = [row[0] for row in self.connection.execute(f'DESCRIBE "{self.name}"').fetchall()
+                           if str(row[0]).lower() in keep and row[1] != "VARCHAR"] if reader == "read_csv" else []
+                if as_text:
+                    self.connection.execute(f'DROP TABLE "{self.name}"')
+                    self.connection.execute(f"CREATE TABLE \"{self.name}\" AS SELECT * FROM read_csv('{quoted}', types={{{_text_types(as_text)}}})")
+            except duckdb.Error as problem:
+                frame, done = (None, None) if reader == "read_parquet" else _read_text_csv(path)
+                if frame is None:
+                    raise ArrawiProblem(f"{self.source} could not be read: {str(problem).splitlines()[0]}") from problem
+                print(f"Note: {self.source} is not saved as CSV UTF-8, so it was {done}. Check that the text looks right.")
+                written = [c for c in frame.columns if str(c).lower() in keep and frame[c].dtype != object and str(frame[c].dtype) != "str"]
+                if written:                                                  # the same rule: read those columns as text
+                    text, _ = _read_text_csv(path, dtype=str)
+                    for column in written:
+                        frame[column] = text[column].map(lambda v: None if v is None or pd.isna(v) or str(v).strip() == "" else str(v)).astype(object)
+                self.connection.register("_incoming", frame)
+                self.connection.execute(f'CREATE TABLE "{self.name}" AS SELECT * FROM _incoming')
+                self.connection.unregister("_incoming")
+            self.fingerprint = _file_fingerprint(path)
+        else:
+            raise ArrawiProblem("Table() takes a CSV or Parquet file, or a pandas DataFrame.")
+        if isinstance(data, pd.DataFrame):
+            zoned = [str(c) for c in data.columns if isinstance(data[c].dtype, pd.DatetimeTZDtype)]
+            if zoned:
+                print(f"Note: {', '.join(zoned)} {'has' if len(zoned) == 1 else 'have'} a time zone. "
+                      "Times are kept as the clock showed them in that time zone.")
+        else:
+            _times_without_zone(self.connection, self.name, path if reader == "read_csv" else None, as_text)
+        _numbers_in_text(self.connection, self.name, keep)
+        self.units = _numbers_with_units(self.connection, self.name, keep)           # {column: "{}%"} for columns written as 45% or AED 1200
+        self.connection.execute("SET enable_external_access = false")          # queries cannot read files or the web
+        self.connection.execute("SET lock_configuration = true")               # and cannot switch that back on
+        described = self.connection.execute(f'DESCRIBE "{self.name}"').fetchall()
+        self.types = {row[0]: row[1] for row in described}
+        self.columns = list(self.types)
+        self.rows = int(self.connection.execute(f'SELECT COUNT(*) FROM "{self.name}"').fetchone()[0])
+        if self.rows == 0:
+            raise ArrawiProblem(f"{self.source} has no rows of data, so there is nothing to ask about.")
+        self._values, self._summary = {}, None
+        self.documentation, self.documentation_status = {}, "none"
+        if documentation is not None:
+            self.document(documentation)
+
+    def _usable_name(self, name):
+        """The table's name in queries. A word SQL keeps for itself (order, group, table) gets _data added, so a query can say it."""
+        try:
+            self.connection.extract_statements(f"SELECT 1 FROM {name}")
+            sqlglot.parse_one(f"SELECT 1 FROM {name}", read="duckdb")
+            return name
+        except (duckdb.Error, sqlglot.errors.SqlglotError):
+            print(f"Note: the table is called {name}_data in queries, because {name} is a word SQL keeps for itself.")
+            return f"{name}_data"
+
+    @property
+    def quoted_name(self):
+        return f'"{self.name}"'
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def document(self, documentation):
+        """Add or replace the documentation. Says which documented columns are not in the data."""
+        draft = isinstance(documentation, pd.DataFrame) and documentation.attrs.get("arrawi_draft")
+        self.documentation = read_documentation(documentation, self.columns)
+        self.documentation_status = "draft, not reviewed" if draft else "given"
+        unknown = [c for c in self.documentation if c not in self.types]
+        if unknown:
+            print(f"The documentation describes {len(unknown)} column{'s' if len(unknown) > 1 else ''} the data does not have: "
+                  f"{', '.join(unknown[:8])}{' ...' if len(unknown) > 8 else ''}.")
+        if draft:
+            print("This documentation is the model's draft. Read it and correct it, then pass the corrected file.")
+        return self
+
+    def kind(self, column):
+        """number, text, date or yes/no."""
+        duck = self.types[column].upper()
+        if duck.endswith("]") or duck.startswith(("STRUCT", "MAP", "UNION", "INTERVAL")):      # lists and the like are read as text
+            return "text"
+        if any(word in duck for word in ("INT", "DOUBLE", "FLOAT", "DECIMAL", "REAL", "HUGEINT", "NUMERIC")):
+            return "number"
+        for word, kind in _TYPE_WORDS.items():
+            if duck.startswith(word):
+                return kind
+        return "text"
+
+    def known_names(self):
+        """The text values of every text column with few values (place names and the like), to tell names from words."""
+        names = []
+        for column in self.columns:
+            if self.kind(column) == "text":
+                found = self.values_of(column)
+                if found and len(found) <= FEW_VALUES * 10:
+                    names += [str(v) for v in found]
+        return names
+
+    def values_of(self, column):
+        """The set of values of a text column with few enough values, or None."""
+        match = next((c for c in self.columns if c.lower() == str(column).lower()), None)
+        if match is None or self.kind(match) != "text":
+            return None
+        if match not in self._values:
+            q = quote(match)
+            count = self.connection.execute(f"SELECT COUNT(DISTINCT {q}) FROM {self.quoted_name}").fetchone()[0]
+            if count > KNOWN_VALUES:
+                self._values[match] = None
+            else:
+                found = self.connection.execute(f"SELECT DISTINCT {q} FROM {self.quoted_name} WHERE {q} IS NOT NULL").fetchall()
+                self._values[match] = {row[0] for row in found}
+        return self._values[match]
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def _stats(self):
+        """One SUMMARIZE pass, kept. Facts only: counts, ranges, middles and the most common values. Never rows."""
+        if self._summary is not None:
+            return self._summary
+        found = self._summarize()
+        stats = {}
+        for _, row in found.iterrows():
+            column = row["column_name"]
+            kind = self.kind(column)
+            facts = {"distinct": int(row["approx_unique"]), "empty_share": float(str(row["null_percentage"]).rstrip("%") or 0) / 100}
+            if kind == "number":
+                facts.update(min=_as_number(row["min"]), median=_as_number(row["q50"]), max=_as_number(row["max"]))
+            elif kind.startswith("date") or kind == "time":
+                facts.update(min=row["min"], max=row["max"])
+            elif kind == "text":
+                q = quote(column)
+                top = self.connection.execute(
+                    f"SELECT {q}, COUNT(*) AS n FROM {self.quoted_name} WHERE {q} IS NOT NULL GROUP BY 1 ORDER BY n DESC, 1 LIMIT {MOST_TOP_VALUES}").fetchall()
+                exact = self.connection.execute(f"SELECT COUNT(DISTINCT {q}) FROM {self.quoted_name}").fetchone()[0]
+                facts.update(distinct=int(exact), top=[(str(v), int(n)) for v, n in top])
+            stats[column] = facts
+        self._summary = stats
+        return stats
+
+    def _summarize(self):
+        """DuckDB's SUMMARIZE. If it fails on one column (it does on very old dates, such as Hijri dates read as years 1446),
+        each column is summarised on its own, and a column that still fails gets plain counts, min and max."""
+        try:
+            return self.connection.execute(f"SUMMARIZE {self.quoted_name}").df()
+        except duckdb.Error:
+            pass
+        rows = []
+        for column in self.columns:
+            q = quote(column)
+            try:
+                rows.append(self.connection.execute(f"SUMMARIZE SELECT {q} FROM {self.quoted_name}").df())
+            except duckdb.Error:
+                low, high, distinct, empty = self.connection.execute(
+                    f"SELECT MIN({q}), MAX({q}), COUNT(DISTINCT {q}), 100.0 * COUNT(*) FILTER (WHERE {q} IS NULL) / GREATEST(COUNT(*), 1) "
+                    f"FROM {self.quoted_name}").fetchone()
+                rows.append(pd.DataFrame([{"column_name": column, "min": str(low), "max": str(high), "approx_unique": distinct,
+                                           "q50": None, "null_percentage": f"{empty:.2f}%"}]))
+        return pd.concat(rows, ignore_index=True)
+
+    def date_spans(self):
+        """{date column: (first, last)} as year-month-day text."""
+        spans = {}
+        for column, facts in self._stats().items():
+            if "min" in facts and self.kind(column) in ("date", "date and time") and facts["min"] is not None:
+                spans[column] = (str(facts["min"])[:10], str(facts["max"])[:10])
+        return spans
+
+    def describe(self, documentation=True, stats=True):
+        """What a model is told about the table: the columns and their kinds, with documentation and summary if asked. No rows."""
+        lines = [f"Table {self.name}: {self.rows:,} rows, {len(self.columns)} columns."]
+        summary = self._stats() if stats else {}
+        for column in self.columns:
+            kind = self.kind(column)
+            line = f"- {column} ({kind}" + (f", written in the data as {self.units[column].format('N')}" if column in self.units else "") + ")"
+            entry = self.documentation.get(column, {}) if documentation else {}
+            words = _documentation_words(entry)
+            if words:
+                line += ": " + clip(words, LONGEST_NOTE)
+            facts = summary.get(column)
+            if facts:
+                parts = []
+                if facts["empty_share"] >= 0.005:
+                    parts.append(f"empty on {facts['empty_share']:.0%} of rows")
+                if kind == "number":
+                    parts.append(f"min {_number(facts['min'])}, median {_number(facts['median'])}, max {_number(facts['max'])}")
+                elif "min" in facts:
+                    parts.append(f"from {str(facts['min'])[:19]} to {str(facts['max'])[:19]}")
+                elif kind == "text":
+                    parts.append(f"{facts['distinct']:,} different values")
+                    if facts.get("top") and facts["distinct"] <= FEW_VALUES:
+                        parts.append("values: " + ", ".join(f"'{clip(v)}' ({n:,})" for v, n in facts["top"]) +
+                                     (" ..." if facts["distinct"] > len(facts["top"]) else ""))
+                    elif facts.get("top") and facts["distinct"] < self.rows * 0.9:
+                        parts.append("most common: " + ", ".join(f"'{clip(v)}' ({n:,})" for v, n in facts["top"][:5]))
+                line += "\n    " + "; ".join(parts)
+            lines.append(line)
+        return "\n".join(lines)
+
+    def summary(self):
+        """The summary a model is sent, as a table you can read."""
+        stats = self._stats()
+        rows = []
+        for column in self.columns:
+            facts = stats[column]
+            rows.append({"column": column, "kind": self.kind(column), "different values": facts["distinct"],
+                         "empty": f"{facts['empty_share']:.0%}", "smallest": facts.get("min"), "middle": facts.get("median"),
+                         "largest": facts.get("max"),
+                         "most common": ", ".join(v for v, _ in facts.get("top", [])[:3]) or None,
+                         "documentation": _documentation_words(self.documentation.get(column, {})) or None})
+        return pd.DataFrame(rows)
+
+    def query(self, sql):
+        """Run your own query, with the same guards as the model's. Returns a DataFrame."""
+        from .guard import run
+        result, warnings, _ = run(sql, self)
+        for warning in warnings:
+            print("Note: " + warning)
+        return result
+
+    def ask(self, question, **settings):
+        """Ask a question or make a request ("show me ..."). One ask gives one card. See arrawi.ask for the settings."""
+        from .card import ask
+        return ask(self, question, **settings)
+
+    def __repr__(self):
+        documented = f", documentation for {sum(c in self.documentation for c in self.columns)} of {len(self.columns)} columns" \
+            if self.documentation else ", no documentation"
+        return f"<Table {self.name}: {self.rows:,} rows, {len(self.columns)} columns{documented}>"
+
+
+def _frame_fingerprint(frame):
+    """A short mark of a DataFrame's content: its column names, their types and every row, in order.
+    The same values under other column names, or in another row order, give another mark."""
+    try:
+        rows = pd.util.hash_pandas_object(frame, index=False)
+    except TypeError:                                           # cells that are lists or dicts
+        rows = pd.util.hash_pandas_object(frame.astype(str), index=False)
+    mark = hashlib.sha256()
+    mark.update(repr([(str(c), str(t)) for c, t in zip(frame.columns, frame.dtypes)]).encode("utf-8"))
+    mark.update(rows.to_numpy().tobytes())
+    return mark.hexdigest()[:16]
+
+
+def _file_fingerprint(path):
+    """A short mark of a file's content, read a piece at a time so a large file is never held in memory twice."""
+    mark = hashlib.sha256()
+    with open(path, "rb") as file:
+        for piece in iter(lambda: file.read(1 << 20), b""):
+            mark.update(piece)
+    return mark.hexdigest()[:16]
+
+
+_WITH_COMMAS = r"[-+]?[0-9]{1,3}(,[0-9]{3})+([.][0-9]+)?|[-+]?[0-9]+([.][0-9]+)?"
+_ARABIC_DIGITS = "'٠١٢٣٤٥٦٧٨٩٬٫', '0123456789,.'"       # ١٢٣ is 123; ٬ separates thousands and ٫ is the decimal mark
+
+
+EXACT_DIGITS = 15              # a number with more digits than this cannot be kept exactly as a decimal number
+_TEXT_TYPES = ("text", "string", "str", "varchar", "char", "identifier", "id", "code", "category", "نص", "معرف", "معرّف", "رمز", "فئة")
+
+
+def _kept_as_text(documentation):
+    """The columns the documentation says are text, identifiers or categories (dataType): they are never read as numbers."""
+    return {str(column).lower() for column, entry in (documentation or {}).items()
+            if str(entry.get("dataType", "")).strip().lower() in _TEXT_TYPES}
+
+
+def _numbers_in_text(connection, name, keep=()):
+    """A text column whose every value is a number written with thousands commas ("440,000") or in Arabic digits ("١٢٣")
+    becomes a number column. Left as text: a column with values that start with 0 (phone numbers, codes), a column the
+    documentation calls text or an identifier, and a column with numbers too long to keep exactly (long identifiers)."""
+    changed, long = [], []
+    for column, kind, *_ in connection.execute(f'DESCRIBE "{name}"').fetchall():
+        if kind != "VARCHAR" or str(column).lower() in keep:
+            continue
+        q = quote(column)
+        value = f"translate(trim({q}), {_ARABIC_DIGITS})"
+        other, commas, arabic, codes, digits = connection.execute(
+            f"SELECT COUNT(*) FILTER (WHERE NOT regexp_full_match({value}, '{_WITH_COMMAS}')), COUNT(*) FILTER (WHERE contains({q}, ',')), "
+            f"COUNT(*) FILTER (WHERE regexp_matches({q}, '[٠-٩]')), COUNT(*) FILTER (WHERE regexp_matches({value}, '^[-+]?0[0-9]')), "
+            f"MAX(length(regexp_replace({value}, '[^0-9]', '', 'g'))) "
+            f"FROM \"{name}\" WHERE {q} IS NOT NULL AND trim({q}) <> ''").fetchone()
+        if other == 0 and codes == 0 and (commas > 0 or arabic > 0):
+            if digits is not None and digits > EXACT_DIGITS:
+                long.append(str(column))
+                continue
+            connection.execute(f"ALTER TABLE \"{name}\" ALTER {q} TYPE DOUBLE USING CAST(NULLIF(replace({value}, ',', ''), '') AS DOUBLE)")
+            changed.append(str(column))
+    if changed:
+        print("Note: " + ", ".join(changed) + (" was" if len(changed) == 1 else " were") +
+              " written as text (like 440,000 or ١٢٣), so " + ("it was" if len(changed) == 1 else "they were") + " read as numbers.")
+    if long:
+        print("Note: " + ", ".join(long) + (" has" if len(long) == 1 else " have") + f" numbers of more than {EXACT_DIGITS} digits, "
+              "which cannot be kept exactly as numbers, so " + ("it is" if len(long) == 1 else "they are") + " kept as text (as identifiers are).")
+
+
+_UNITS = ("%", "٪", "$", "€", "£", "¥", "₹", "aed", "sar", "qar", "kwd", "bhd", "omr", "egp", "jod", "usd", "eur", "gbp", "dhs", "dh",
+          "د.إ", "ر.س", "ر.ق", "د.ك", "د.ب", "ر.ع", "ج.م", "درهم", "ريال", "دينار", "جنيه")
+_NUMBER_PART = r"[-+]?[0-9][0-9,]*([.][0-9]+)?"
+
+
+def _numbers_with_units(connection, name, keep=()):
+    """A text column whose every value is a number with the same unit ("45%", "AED 1,200", "1200 درهم") becomes a number
+    column (45, 1200). Returns {column: how it was written}, such as {"share": "{}%"}, so the unit is not lost.
+    Only money and percent signs count as units: a code such as T-1001 stays text."""
+    units = {}
+    for column, kind, *_ in connection.execute(f'DESCRIBE "{name}"').fetchall():
+        if kind != "VARCHAR" or str(column).lower() in keep:
+            continue
+        q = quote(column)
+        value = f"translate(trim({q}), {_ARABIC_DIGITS})"
+        where = f"FROM \"{name}\" WHERE {q} IS NOT NULL AND trim({q}) <> ''"
+        found = connection.execute(f"SELECT DISTINCT trim(regexp_replace({value}, '{_NUMBER_PART}', '')) {where} LIMIT 3").fetchall()
+        if len(found) != 1 or str(found[0][0]).lower() not in _UNITS:
+            continue
+        unit = str(found[0][0])
+        literal = "'" + unit.replace("'", "''") + "'"
+        number = f"trim(replace({value}, {literal}, ''))"
+        other, first, digits = connection.execute(
+            f"SELECT COUNT(*) FILTER (WHERE NOT regexp_full_match({number}, '{_WITH_COMMAS}')), "
+            f"COUNT(*) FILTER (WHERE starts_with({value}, {literal})), "
+            f"MAX(length(regexp_replace({number}, '[^0-9]', '', 'g'))) {where}").fetchone()
+        if other:
+            continue
+        if digits is not None and digits > EXACT_DIGITS:        # too long to keep exactly as a number: left as written
+            print(f"Note: {column} has numbers of more than {EXACT_DIGITS} digits, which cannot be kept exactly as numbers, so it is kept as text.")
+            continue
+        connection.execute(f"ALTER TABLE \"{name}\" ALTER {q} TYPE DOUBLE USING CAST(NULLIF(replace({number}, ',', ''), '') AS DOUBLE)")
+        letters = unit[0].isalpha()
+        units[str(column)] = (f"{unit} {{}}" if letters else f"{unit}{{}}") if first else (f"{{}} {unit}" if letters else f"{{}}{unit}")
+    if units:
+        print("Note: " + ", ".join(f"{c} (written like {u.format('1200' if '%' not in u and '٪' not in u else '45')})" for c, u in units.items())
+              + (" was" if len(units) == 1 else " were") + " read as numbers. The unit is kept in table.units.")
+    return units
+
+
+_ZONE_AT_END = r"\s*(Z|UTC|GMT|[+-][0-9]{2}(:?[0-9]{2})?)$"
+
+
+def _times_as_written(frame):
+    """A DataFrame whose times carry a time zone, with the same clock times and no zone, so a day is the day the data says."""
+    zoned = [c for c in frame.columns if isinstance(frame[c].dtype, pd.DatetimeTZDtype)]
+    if not zoned:
+        return frame
+    frame = frame.copy(deep=False)
+    for column in zoned:
+        frame[column] = frame[column].dt.tz_localize(None)
+    return frame
+
+
+def _text_types(columns):
+    return ", ".join("'" + str(c).replace("'", "''") + "': 'VARCHAR'" for c in columns)
+
+
+def _times_without_zone(connection, name, csv_path=None, text=()):
+    """Times that carry a time zone (10:30+04:00) are kept as written (10:30), so that a day is the day the file says
+    on every computer. A database counts such times in the computer's own time zone, which moves sales near midnight
+    to another day, differently on a laptop in Dubai and on a server elsewhere.
+    When the file does not keep the written time (Parquet), times are kept in UTC, and the note says so."""
+    zoned = [row[0] for row in connection.execute(f'DESCRIBE "{name}"').fetchall() if row[1] == "TIMESTAMP WITH TIME ZONE"]
+    if not zoned:
+        return
+    as_written = False
+    if csv_path is not None:
+        quoted = csv_path.replace("'", "''")
+        as_text = _text_types(list(zoned) + [c for c in text if c not in zoned])
+        try:
+            connection.execute(f"CREATE TABLE \"_as_text\" AS SELECT * FROM read_csv('{quoted}', types={{{as_text}}})")
+            for column in zoned:
+                q = quote(column)
+                connection.execute(f"ALTER TABLE \"_as_text\" ALTER {q} TYPE TIMESTAMP "
+                                   f"USING CAST(regexp_replace(trim({q}), '{_ZONE_AT_END}', '') AS TIMESTAMP)")
+            connection.execute(f'DROP TABLE "{name}"')
+            connection.execute(f'ALTER TABLE "_as_text" RENAME TO "{name}"')
+            as_written = True
+        except duckdb.Error:
+            connection.execute('DROP TABLE IF EXISTS "_as_text"')
+    if not as_written:
+        for column in zoned:
+            q = quote(column)
+            connection.execute(f"ALTER TABLE \"{name}\" ALTER {q} TYPE TIMESTAMP USING timezone('UTC', {q})")
+    print(f"Note: {', '.join(map(str, zoned))} {'has' if len(zoned) == 1 else 'have'} a time zone. Times are kept "
+          + ("as written in the file (10:30+04:00 is read as 10:30)." if as_written else "in UTC."))
+
+
+def _documentation_words(entry):
+    """One column's documentation as a line of text. An order of categories (a list) is written with commas."""
+    words = []
+    for key, value in entry.items():
+        if key == "dataType" or value is None or value == "" or value == []:
+            continue
+        words.append(("in order: " if key == "order" else "") + ", ".join(map(str, value)) if isinstance(value, (list, tuple)) else str(value))
+    return " ".join(words)
+
+
+def quote(name):
+    """A column name written safely inside SQL, even when it holds quote marks."""
+    return '"' + str(name).replace('"', '""') + '"'
+
+
+def clip(text, most=LONGEST_VALUE):
+    """Text cut to its first most characters, with ... when cut."""
+    text = str(text)
+    return text if len(text) <= most else text[:most].rstrip() + " ..."
+
+
+def number_for_model(value):
+    """A number as the model is sent it: whole numbers whole, large numbers to 2 decimal places, and small ones to
+    6 digits that count, so 0.00042 stays 0.00042 and is not rounded to 0."""
+    number = float(value)
+    if number != number or number in (float("inf"), float("-inf")):
+        return str(number)
+    if number.is_integer():
+        return f"{number:.0f}"
+    if abs(number) >= 10000:
+        return f"{number:.2f}".rstrip("0").rstrip(".")
+    return numpy.format_float_positional(number, precision=6, unique=True, fractional=False, trim="-")
+
+
+def _number(value):
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return str(value)
+    if number.is_integer():
+        return f"{number:,.0f}"
+    if abs(number) >= 1000:
+        return f"{number:,.0f}"
+    if abs(number) >= 1:
+        return f"{number:,.2f}"
+    return numpy.format_float_positional(number, precision=4, unique=True, fractional=False, trim="-")     # 0.00042, not 0.00
+
+
+def _as_number(value):
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return value
+    return int(number) if number.is_integer() else number

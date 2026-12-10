@@ -1,0 +1,341 @@
+"""Bars and columns: bar, column, grouped_bar, grouped_column, stacked_bar, stacked_column, deviation, dot.
+
+Flat charts (bar, grouped_bar, stacked_bar, deviation, dot) have the names on y and the numbers on x.
+Upright charts (column, grouped_column, stacked_column) have the names on x and the numbers on y.
+"""
+import pandas as pd
+
+from .. import language
+from ..colours import fixed_colour, group_colours
+from ..language import NumberFormat
+from ..layout import most_columns, most_flat_bars
+from ..plan import ChartProblem
+from .common import (apply_sort, categories, check_highlight, check_other_is_honest, check_unique, default_order, js, label_layers,
+                     need_column, need_kind, number_axis, numbers)
+
+NAMES = ["bar", "column", "grouped_bar", "grouped_column", "stacked_bar", "stacked_column", "deviation", "dot"]
+PANELS = True
+FLAT = {"bar", "grouped_bar", "stacked_bar", "deviation", "dot"}
+UPRIGHT = {"bar": "column", "grouped_bar": "grouped_column", "stacked_bar": "stacked_column"}
+FLAT_OF = {v: k for k, v in UPRIGHT.items()}
+
+
+def roles(plan):
+    """(category column, number column) for this chart."""
+    return (plan.y, plan.x) if plan.chart_type in FLAT else (plan.x, plan.y)
+
+
+def fill(plan, table, kinds):
+    """Put the columns in their places when they are not given, and turn bars into columns when x holds the names."""
+    used = {plan.breakdown, plan.panels}
+    if plan.chart_type in FLAT and plan.x is not None and plan.y is not None and kinds.get(plan.x) in ("C", "T") and kinds.get(plan.y) == "N":
+        plan.chart_type = UPRIGHT.get(plan.chart_type, plan.chart_type)          # x holds the names: the bars stand up
+    elif plan.chart_type in FLAT_OF and plan.x is not None and plan.y is not None and kinds.get(plan.y) in ("C", "T") and kinds.get(plan.x) == "N":
+        plan.chart_type = FLAT_OF[plan.chart_type]                                # y holds the names: the columns lie flat
+    category, number = roles(plan)
+    names = [c for c in table.columns if kinds[c] in ("C", "T") and c not in used]
+    measures = [c for c in table.columns if kinds[c] == "N"]
+    if category is None and names:
+        category = names[0]
+    if number is None and measures:
+        number = measures[0]
+    if plan.chart_type in ("bar", "column") and plan.breakdown:
+        plan.chart_type = "grouped_" + plan.chart_type
+    if plan.chart_type.startswith(("grouped", "stacked")) and plan.breakdown is None:
+        others = [c for c in names if c != category]
+        if others:
+            plan.breakdown = others[0]
+    if plan.chart_type in FLAT:
+        plan.x, plan.y = number, category
+    else:
+        plan.x, plan.y = category, number
+    return plan
+
+
+def _limit(plan, canvas, groups):
+    if plan.chart_type in FLAT:
+        return most_flat_bars(canvas.height - 20, groups if plan.chart_type.startswith("grouped") else 1)
+    return most_columns(canvas.width - 40, groups if plan.chart_type.startswith("grouped") else 1)
+
+
+def prepare(plan, table, kinds, canvas):
+    category, number = roles(plan)
+    which = "y" if plan.chart_type in FLAT else "x"
+    need_kind(table, kinds, category, which, ("C", "T"), "names or dates")
+    need_kind(table, kinds, number, "x" if which == "y" else "y", ("N",), "numbers")
+    grouped = plan.chart_type.startswith(("grouped", "stacked"))
+    if grouped:
+        if plan.breakdown is None:
+            raise ChartProblem(f"a {plan.chart_type.replace('_', ' ')} chart needs breakdown=, the column whose groups sit side by side or on top of each other.")
+        need_column(table, plan.breakdown, "breakdown")
+    if plan.chart_type == "dot" and plan.breakdown:
+        need_column(table, plan.breakdown, "breakdown")
+        grouped = True
+    for option in ("breakdown", "panels"):
+        if getattr(plan, option) is not None and getattr(plan, option) == category:
+            raise ChartProblem(f"{option}= and {which}= are the same column. Choose a different column for {option}=.")
+    words = canvas.words
+    frame = pd.DataFrame(index=table.index)
+    frame["cat"], dates = categories(table, category, kinds, canvas.lang)
+    frame["value"] = numbers(table, number)
+    if dates is not None:
+        frame["_when"] = dates
+    if grouped:
+        frame["group"] = categories(table, plan.breakdown, kinds, canvas.lang)[0]
+    if plan.panels:
+        frame["panel"] = categories(table, plan.panels, kinds, canvas.lang)[0]
+    empty = int(frame["value"].isna().sum())
+    frame = frame.dropna(subset=["value"])
+    if empty:
+        plan.notes.append(words["dropped"].format(count=empty, s="" if empty == 1 else "s"))
+    if frame.empty:
+        raise ChartProblem(f"{number!r} has no values to draw: every cell is empty.")
+    keys = ["cat"] + (["group"] if grouped else []) + (["panel"] if plan.panels else [])
+    check_unique(frame, keys, [category] + ([plan.breakdown] if grouped else []) + ([plan.panels] if plan.panels else []))
+    if dates is not None:
+        frame = frame.sort_values("_when", kind="stable")
+    if plan.chart_type.startswith("stacked") and (frame["value"] < 0).any():
+        raise ChartProblem("stacked bars add parts together, so every value must be zero or more. Some are below zero: use grouped_bar instead.")
+
+    totals = frame.groupby("cat", sort=False)["value"].sum().to_dict()
+    names = list(dict.fromkeys(frame["cat"]))
+    order = apply_sort(plan, names, totals, kinds[category], number, category, canvas.documentation, table_order=names)
+    if plan.chart_type == "deviation" and plan.sort is None:
+        order = sorted(names, key=lambda n: (-totals[n], language.plain(n)))
+
+    # Groups (the breakdown dimension), in their own order or largest first
+    groups = []
+    if grouped:
+        group_totals = frame.groupby("group", sort=False)["value"].sum().to_dict()
+        groups = default_order(list(dict.fromkeys(frame["group"])), group_totals, kinds.get(plan.breakdown),
+                               documentation=canvas.documentation, column=plan.breakdown)
+        if len(groups) > len(canvas.style["palette"]) and not plan.highlight:
+            raise ChartProblem(f"breakdown={plan.breakdown!r} has {len(groups)} groups, more than can be told apart by colour. "
+                               f"Use panels={plan.breakdown!r} for one small chart each, or highlight= one group.")
+
+    # Too many bars for the card: keep the largest (or the latest periods) and say so
+    limit = _limit(plan, canvas, max(1, len(groups)))
+    keep = plan.top if plan.top is not None else (limit if len(order) > limit else None)
+    if keep is not None and keep < 1:
+        raise ChartProblem("top= needs a whole number of 1 or more.")
+    if keep is not None and len(order) > keep:
+        total = len(order)
+        if kinds[category] == "T" and plan.top is None:
+            kept = order[-keep:]
+            plan.notes.append(words["top"].format(shown=keep, total=total).replace("Top", "Last") if canvas.lang != "ar"
+                              else f"يظهر آخر {keep} من {total}.")
+        else:
+            biggest = sorted(names, key=lambda n: (-abs(totals[n]), language.plain(n)))[:keep]
+            kept = [n for n in order if n in biggest]
+            if plan.other:
+                check_other_is_honest(plan, number)
+                rest = frame[~frame["cat"].isin(kept)]
+                group_keys = [k for k in ("group", "panel") if k in frame]
+                summed = rest.groupby(group_keys, sort=False)["value"].sum().reset_index() if group_keys else pd.DataFrame({"value": [rest["value"].sum()]})
+                summed["cat"] = language.shown(words["other"])
+                frame = pd.concat([frame[frame["cat"].isin(kept)], summed], ignore_index=True)
+                kept = kept + [language.shown(words["other"])]
+                totals[language.shown(words["other"])] = float(summed["value"].sum())
+                plan.notes.append(f"{words['other']}: {total - keep} " + ("more" if canvas.lang != "ar" else "أخرى") + ".")
+            else:
+                plan.notes.append(words["top"].format(shown=keep, total=total))
+        order = [n for n in order if n in kept] + [n for n in kept if n not in order]
+        frame = frame[frame["cat"].isin(order)]
+    elif plan.other:
+        plan.notes.append("other=True has nothing to add up: every bar is shown." if canvas.lang != "ar" else "كل الأعمدة ظاهرة، فلا شيء يُجمع في أخرى.")
+
+    marked = check_highlight(plan, groups if grouped and plan.chart_type != "dot" else order, "groups" if grouped else "bars")
+    if plan.top is not None and marked and not any(m in order or m in groups for m in marked):
+        plan.notes.append("The highlighted bar is not among those shown." if canvas.lang != "ar" else "العمود المميز ليس بين الظاهرة.")
+
+    if plan.percent:
+        sums = frame.groupby(["cat"] + (["panel"] if plan.panels else []))["value"].transform("sum")
+        frame["value"] = (frame["value"] / sums.where(sums != 0)).fillna(0) * 100
+        canvas.fmt = NumberFormat(frame["value"], canvas.lang, "{}%", 0 if plan.decimals is None else plan.decimals, short=False)
+    else:
+        shown_values = frame["value"].tolist()
+        if plan.chart_type.startswith("stacked"):
+            shown_values += frame.groupby("cat")["value"].sum().tolist()
+        canvas.fmt = NumberFormat(shown_values, canvas.lang, plan.unit, plan.decimals, canvas.short, canvas.style.thousands_letter)
+    frame["label"] = [canvas.fmt.text(v) for v in frame["value"]]
+    frame["marked"] = frame["group" if grouped and plan.chart_type != "dot" else "cat"].isin(marked) if marked else False
+    frame = frame.drop(columns=[c for c in ("_when",) if c in frame])
+    frame.attrs.update(order=order, groups=groups, marked=marked, number=number, category=category)
+    if plan.labels is None:
+        plan.labels = _labels_fit(plan, frame, canvas, len(order), max(1, len(groups)))
+    return frame
+
+
+def _labels_fit(plan, frame, canvas, bars, groups):
+    """Numbers go on the bars when there is room for them."""
+    if plan.chart_type == "dot" or plan.percent and plan.chart_type.startswith("stacked"):
+        return False
+    size = canvas.style.px("data_label_size")
+    widest = max(len(language.plain(t)) for t in frame["label"]) * size * 0.6 + 6
+    per_bar = 1 if plan.chart_type.startswith("stacked") else groups
+    if plan.chart_type in FLAT:
+        return (canvas.height - 20) / (bars * per_bar) >= size * 1.05
+    return (canvas.width - 40) / (bars * per_bar) >= widest * 0.95
+
+
+def domains(plan, frame, canvas):
+    if plan.chart_type.startswith("stacked"):
+        if plan.percent:
+            return {"value": [0, 100]}
+        sums = frame.groupby(["cat"] + (["panel"] if "panel" in frame else []))["value"].sum()
+        return {"value": [min(0.0, float(sums.min())), max(0.0, float(sums.max()))]}
+    low, high = float(frame["value"].min()), float(frame["value"].max())
+    if plan.chart_type == "dot" and not plan.from_zero:
+        spread = (high - low) or abs(high) or 1
+        return {"value": [low - spread * 0.05, high + spread * 0.05]}
+    return {"value": [min(0.0, low), max(0.0, high)]}
+
+
+def spec(plan, frame, canvas):
+    style, d = canvas.style, canvas.direction
+    flat = plan.chart_type in FLAT
+    order, groups, marked = frame.attrs["order"], frame.attrs["groups"], frame.attrs["marked"]
+    grouped = bool(groups) and plan.chart_type != "dot"
+    stacked = plan.chart_type.startswith("stacked")
+    present = [n for n in order if n in set(frame["cat"])] if not canvas.in_panel else order
+    low, high = (canvas.shared or domains(plan, frame, canvas))["value"]
+    size = style.px("data_label_size")
+    length = (canvas.width * 0.6) if flat else (canvas.height - 24)
+    labels_on = bool(plan.labels)
+    if labels_on:                                                   # room at the ends of the bars for their numbers
+        widest = max(len(language.plain(t)) for t in frame["label"]) * size * 0.6 + 10 if flat else size * 1.6
+        share = min(0.45, widest / max(length, 1))
+        span = (high - low) or abs(high) or 1
+        if high > 0:
+            high = high + span * share / (1 - share)
+        if low < 0:
+            low = low - span * share / (1 - share)
+    reverse_value = d.reverse_bars if flat else False
+    value_axis = None if labels_on else number_axis(canvas, "bottom" if flat else d.start_side, count=4 if flat else 5)
+    if plan.chart_type == "dot":
+        value_axis = number_axis(canvas, "bottom", count=5)
+    if value_axis is not None and plan.percent:
+        value_axis["labelExpr"] = "format(datum.value, ',.0f') + (datum.index == 1 ? '%' : '')"
+    if value_axis is not None and (plan.x_title if flat else plan.y_title):
+        value_axis["title"] = plan.x_title if flat else plan.y_title
+    value = {"field": "value", "type": "quantitative", "scale": {"domain": [low, high], "nice": False, "zero": plan.chart_type != "dot" or bool(plan.from_zero),
+                                                                   "reverse": reverse_value}, "axis": value_axis}
+    if stacked:
+        value["stack"] = "normalize" if False else "zero"
+    axis_order = present if flat or not d.reverse_categories else list(reversed(present))
+    name_axis = {"title": (plan.y_title if flat else plan.x_title), "labelColor": style["text_colour"], "labelFontSize": style.px("axis_label_size"),
+                 "labelPadding": 8, "grid": False}
+    if flat:
+        name_axis.update({"orient": d.name_side, "labelLimit": round(min(240, canvas.width * 0.4))})
+        if not canvas.show_y_axis:
+            name_axis.update({"labels": False})
+    else:
+        step = (canvas.width - 40) / max(1, len(present))
+        name_axis.update({"orient": "bottom", "labelAngle": 0, "labelLimit": round(max(30, step - 4)), "labelOverlap": False, "labelSeparation": 4})
+        name_axis["labelExpr"] = _wrapped_names(present, step, style.px("axis_label_size"))
+        if not canvas.show_x_axis:
+            name_axis.update({"labels": False})
+    category = {"field": "cat", "type": "nominal", "sort": axis_order, "axis": name_axis, "scale": {"paddingInner": 0.25, "paddingOuter": 0.1}}
+    encoding = {"y": category, "x": value} if flat else {"x": category, "y": value}
+    rows = frame.to_dict("records")
+    layers = []
+    if plan.chart_type == "dot":
+        colour = _colour(plan, frame, canvas, grouped=bool(groups))
+        mark = {"type": "point", "filled": True, "size": 90, "opacity": 1}
+        layers.append({"mark": {"type": "rule", "color": style["grid_line_colour"], "strokeWidth": 1},
+                       "encoding": {**encoding, "x" if flat else "y": {**value, "aggregate": "min"}, "x2" if flat else "y2": {"field": "value", "aggregate": "max"}}}
+                      if groups else None)
+        layers = [l for l in layers if l]
+        layers.append({"mark": mark, "encoding": {**encoding, "color": colour}})
+    else:
+        bar = {"type": "bar"}
+        bands = len(present) * (1 if stacked or not grouped else len(groups))
+        room = ((canvas.height - 20) if flat else (canvas.width - 40)) / max(1, bands)
+        if not grouped:
+            bar["size"] = round(max(2, min(float(style["bar_thickness"]), room * 0.72)), 1)
+        bar_encoding = {**encoding, "color": _colour(plan, frame, canvas, grouped)}
+        if grouped and not stacked:
+            bar_encoding["yOffset" if flat else "xOffset"] = {"field": "group", "type": "nominal", "sort": groups if flat or not d.reverse_categories else list(reversed(groups))}
+        if stacked:
+            bar_encoding["order"] = {"field": "position", "type": "quantitative"}
+            for row in rows:
+                row["position"] = groups.index(row["group"])
+            if plan.percent:
+                bar_encoding["x" if flat else "y"] = {**value, "stack": "zero"}
+            bar["stroke"] = style["card_background"]
+            bar["strokeWidth"] = 0.75
+        layers.append({"mark": bar, "encoding": bar_encoding})
+        if labels_on:
+            layers += _label_layers(plan, frame, canvas, encoding, flat, grouped, stacked, groups, reverse_value)
+    if groups:
+        colours = group_colours(groups, style, marked or None, fixed=canvas.colours)
+        canvas.key = [(g, colours[g], "circle" if plan.chart_type == "dot" else "square") for g in groups]
+    return {"width": canvas.width, "height": canvas.height, "data": {"values": rows}, "layer": layers}
+
+
+def _colour(plan, frame, canvas, grouped):
+    style = canvas.style
+    if grouped:
+        groups = frame.attrs["groups"]
+        colours = group_colours(groups, style, frame.attrs["marked"] or None, fixed=canvas.colours)
+        return {"field": "group", "type": "nominal", "scale": {"domain": list(colours), "range": list(colours.values())}, "legend": None}
+    if plan.chart_type == "deviation":
+        return {"condition": {"test": "datum.value < 0", "value": style["negative_colour"]},
+                "value": style.get("single_colour") or style["highlight_colour"]}
+    names = list(dict.fromkeys(frame["cat"]))
+    if any(fixed_colour(canvas.colours, name) for name in names):      # bars given a colour by name
+        marked = set(frame.loc[frame["marked"], "cat"])
+        usual = {name: style["highlight_colour"] if name in marked else style["neutral_colour"] for name in names}
+        return {"field": "cat", "type": "nominal", "legend": None,
+                "scale": {"domain": names, "range": [fixed_colour(canvas.colours, name) or usual[name] for name in names]}}
+    return {"condition": {"test": "datum.marked", "value": style["highlight_colour"]}, "value": style["neutral_colour"]}
+
+
+def _label_layers(plan, frame, canvas, encoding, flat, grouped, stacked, groups, reverse_value):
+    style, d = canvas.style, canvas.direction
+    marked_test = "datum.marked" if frame.attrs["marked"] and not grouped else None
+    if stacked:                                                     # one number per stack: its total, at its end
+        sums = frame.groupby(["cat"], sort=False)["value"].sum().reset_index()
+        sums["label"] = [canvas.fmt.text(v) for v in sums["value"]]
+        sums["marked"] = False
+        after = d.after(reverse_value) if flat else {"align": "center", "baseline": "bottom", "dy": -4}
+        mark = {"type": "text", "baseline": "middle", **after} if flat else {"type": "text", **after}
+        return [{"data": {"values": sums.to_dict("records")}, "mark": mark,
+                 "encoding": {**encoding, "text": {"field": "label", "type": "nominal"}}}]
+    text = {**encoding, "text": {"field": "label", "type": "nominal"}}
+    if grouped:
+        text["yOffset" if flat else "xOffset"] = {"field": "group", "type": "nominal", "sort": groups if flat or not d.reverse_categories else list(reversed(groups))}
+    layers = []
+    for test, sign in (("datum.value >= 0", 1), ("datum.value < 0", -1)):
+        if flat:
+            place = d.after(reverse_value) if sign > 0 else d.before(reverse_value)
+            mark = {"type": "text", "baseline": "middle", **place}
+        else:
+            mark = {"type": "text", "align": "center", "baseline": "bottom" if sign > 0 else "top", "dy": -4 if sign > 0 else 4}
+        for layer in label_layers(mark, text, marked_test, style):
+            layer["transform"] = [{"filter": test}] + layer.get("transform", [])
+            layers.append(layer)
+    return layers
+
+
+def _wrapped_names(names, step, size):
+    """Names under columns on up to two lines, so long names are not dropped or run into each other."""
+    per_line = max(3, int((step - 4) / (size * 0.56)))
+    table = {}
+    for name in names:
+        words, lines, line = language.plain(name).split(), [], ""
+        for word in words:
+            if not line or len(line) + 1 + len(word) <= per_line:
+                line = f"{line} {word}".strip()
+            else:
+                lines.append(line)
+                line = word
+        lines.append(line)
+        if len(lines) > 2:
+            lines = [lines[0], " ".join(lines[1:])]
+        lines = [l if len(l) <= per_line else l[:max(1, per_line - 1)] + "…" for l in lines]
+        if language.has_arabic(name):
+            lines = [language.shown(l) for l in lines]
+        table[name] = lines
+    pairs = ", ".join(f"{js(k)}: [{', '.join(js(l) for l in v)}]" for k, v in table.items())
+    return f"({{{pairs}}})[datum.label] || datum.label"

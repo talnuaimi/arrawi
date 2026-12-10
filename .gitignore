@@ -1,0 +1,18 @@
+# No data in this repository: tests make their own made-up tables.
+*.csv
+*.parquet
+*.xlsx
+*.geojson
+*.duckdb
+.env
+
+# Build and run leftovers
+__pycache__/
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+
+# Built pages are large; the scripts in examples/ and gallery/ make them again
+examples/*.html
+gallery/*.html

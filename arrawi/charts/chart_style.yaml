@@ -1,0 +1,50 @@
+# How Arrawi's charts look. Change a value, save, and draw again.
+# Lines that start with # are notes. Colours are written in quotes, like "#E8553A".
+
+# Words
+font: "IBM Plex Sans Arabic"            # bundled with Arrawi, so every reader sees the same letters, Arabic and English
+text_scale: 1.0                         # 1 is normal; 1.5 makes every piece of text one and a half times bigger
+card_title_size: 18                     # the title of a card
+card_subtitle_size: 14                  # the line under the title
+axis_label_size: 12                     # the numbers and names along an axis: grey, regular
+axis_title_size: 11                     # the name of an axis: the quietest words in a chart
+data_label_size: 13                     # the numbers written on bars, slices and line ends: dark, a little heavier
+data_label_weight: 500                  # 400 is regular, 500 medium, 700 bold
+note_size: 12                           # the notes under a chart, such as "top 12 of 34"
+big_number_size: 56                     # the value on a number card
+
+# Colours
+text_colour: "#1A1A1A"                  # titles and data labels
+muted_colour: "#66706C"                 # subtitles, axis numbers, notes
+highlight_colour: "#E8553A"             # the one thing you want the reader to see
+highlight_text_colour: "#C9442B"        # the same colour, a little darker, for a highlighted number
+neutral_colour: "#A9B2AE"               # everything that is context
+faint_colour: "#E3E7E5"                 # the grey shadows behind small multiples
+negative_colour: "#5B6460"              # bars below zero on a deviation chart
+grid_line_colour: "#E9EEEC"             # grid lines inside charts
+baseline_colour: "#8F9894"              # the line at zero, darker than the grid
+card_background: "#FFFFFF"
+border_colour: "#E3E7E5"
+
+# Groups (the breakdown dimension)
+breakdown_colours: palette              # palette: a small colour-blind-safe set when no group is the focus. greys: greys only
+palette: ["#0072B2", "#E69F00", "#009E73", "#CC79A7", "#56B4E9", "#D55E00"]   # Okabe-Ito, without yellow and black
+greys: ["#3F4744", "#77807C", "#A9B2AE", "#5B6460", "#929A96", "#BDC4C1"]
+heatmap_colours: ["#FFE6E0", "#FF765D", "#C63131"]   # light, middle, dark
+
+# Marks
+bar_thickness: 36                       # the thickest a bar may be, in pixels
+dot_opacity: 0.6                        # scatter dots are see-through, so piles show
+most_points: 1000                       # scatters and maps draw at most this many points; the rest are a random sample
+most_pie_slices: 5                      # more slices than this and a pie becomes bars
+short_numbers: yes                      # yes writes 1.2M, 450K (English) or 1.2 مليون (Arabic); no writes numbers in full
+thousands_letter: K                     # K writes 450K; k writes 450k. English only: Arabic writes ألف
+
+# Arabic
+arabic_charts: mirrored                 # mirrored: everything runs right to left. numbers_left_to_right: number and time axes keep English direction
+
+# The grid (three units across)
+canvas_width: 1160                      # the page width in pixels
+row_height: 340                         # the height of one unit
+gap: 16                                 # the space between cards
+card_inset: 16                          # the space inside a card

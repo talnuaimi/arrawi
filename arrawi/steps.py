@@ -1,0 +1,200 @@
+"""The two model steps of an ask. The analyst writes the plan and the query; code checks and runs the query.
+The writer writes the title, subtitle and text from the result; code checks every number and the length.
+Each step changes the card it is given. Card.requery and Card.reword call them again."""
+import pandas as pd
+
+from . import guard, markup
+from .checks import language_of, numbers_in, unsourced_numbers
+from .model import call
+from .table import LONGEST_NOTE, clip, number_for_model
+from .prompts import ANALYST, LANGUAGE_NAMES, WRITER, analyst_form, task_list, writer_form
+
+ROWS_TO_WRITER = 60
+LONGEST_CELL = 200
+
+
+def analyst_message(card, correction=None):
+    table = card.source
+    message = table.describe(documentation=card.context.get("documentation", True), stats=card.context.get("stats", True))
+    message += f"\n\nAnswer language: {LANGUAGE_NAMES[card.answer_in]}.\nQuestion: {card.question}\n"
+    if correction:
+        message += ("\nAn earlier answer to this question used this plan and query:\n"
+                    + "\n".join(f"- {line}" for line in card.outline) + f"\n{card.sql}\n"
+                    + f"\nThe person asks for this change: {correction}\nWrite the new plan and query.\n")
+    return message
+
+
+def analyse(card, correction=None):
+    card._need_table("A new query")
+    system = ANALYST.format(language=LANGUAGE_NAMES[card.answer_in], table=card.source.name, tasks=task_list())
+    message = analyst_message(card, correction)
+    card.context["sent"] = {**card.context.get("sent", {}), "analyst": sent_to("analyst", card)}
+    problem = None
+    for attempt in range(2):
+        reply, record = call("analyst", system, message, analyst_form())
+        card.log.append(record)
+        reply = _analyst_reply(reply)
+        if not reply.get("possible", False):
+            card.status = "cannot answer"
+            card.reason = (reply.get("reason") or "").strip()
+            columns = {c.lower(): c for c in card.source.columns}
+            card.missing_columns = [m for m in reply.get("missing_columns") or [] if m and m.lower() not in columns]
+            card.nearest_columns = [columns[n.lower()] for n in reply.get("nearest_columns") or [] if n and n.lower() in columns]
+            card.outline = list(reply.get("outline") or [])
+            return
+        card.outline, card.sql, card.task = list(reply.get("outline") or []), reply.get("sql"), reply.get("task")
+        try:
+            result, warnings, facts = guard.run(card.sql, card.source)
+        except guard.QueryProblem as found:
+            problem = str(found)
+            message += f"\nYour query could not be used: {problem}\nWrite the plan and query again.\n"
+            continue
+        no_match = [w for w in warnings if "matches no rows" in w or "returned no rows" in w]
+        if no_match and attempt == 0:
+            if card.context.get("stats", True):
+                problem = " ".join(no_match)
+                message += f"\nYour query ran, but: {problem}\nCheck the spelling of text values against the listed values and write it again.\n"
+            else:                                           # stats=False: the model is never told the column's real values
+                problem = " ".join(guard.without_values(w) for w in no_match)
+                message += f"\nYour query ran, but: {problem}\nCheck the text values and write it again.\n"
+            continue
+        card.result, card.facts, card.status = result, facts, "answered"
+        card.checks += warnings
+        return
+    card.status, card.reason = "failed", f"The query did not work after two tries: {problem}"
+
+
+def write(card):
+    if card.result is None:
+        return
+    words = card.words
+    system = WRITER.format(language=LANGUAGE_NAMES[card.answer_in], title_words=words["title"],
+                           subtitle_words=words["subtitle"], text_words=words["text"])
+    shown = card.result.head(ROWS_TO_WRITER).copy()
+    for column in shown.columns:                       # one long cell cannot make the model call cost more
+        if _is_text(shown[column]):
+            shown[column] = shown[column].map(lambda v: clip(v, LONGEST_CELL) if isinstance(v, str) else v)
+    table_text = shown.to_csv(index=False, float_format=number_for_model)
+    documented = []
+    if card.source is not None and card.context.get("documentation", True):
+        for column in card.result.columns:
+            entry = card.source.documentation.get(column)
+            if entry and entry.get("description"):
+                documented.append(f"- {column}: {clip(entry['description'], LONGEST_NOTE)}")
+    message = (f"Question: {card.question}\nAnswer in: {LANGUAGE_NAMES[card.answer_in]}\n\nPlan:\n"
+               + "\n".join(f"- {line}" for line in card.outline)
+               + f"\n\nQuery:\n{card.sql}\n\nResult ({len(card.result):,} rows"
+               + (f", the first {ROWS_TO_WRITER} shown" if len(card.result) > ROWS_TO_WRITER else "")
+               + f"):\n{table_text}\n" + facts_for_writer(card)
+               + ("\nWhat the result's columns mean:\n" + "\n".join(documented) + "\n" if documented else ""))
+    card.context["sent"] = {**card.context.get("sent", {}), "writer": sent_to("writer", card, described=bool(documented))}
+    problems = []
+    for attempt in range(2):
+        reply, record = call("writer", system, message, writer_form())
+        card.log.append(record)
+        card.title, card.subtitle, card.text = (str(reply.get(k) or "").strip() for k in ("title", "subtitle", "text"))
+        card.highlight, card.unit = reply.get("highlight"), reply.get("unit")
+        problems = word_problems(card)
+        if not problems:
+            break
+        message += "\nYour last answer could not be used: " + " ".join(problems) + "\nWrite it again.\n"
+    card.checks = [c for c in card.checks if not c.startswith(("Numbers not found", "Too many words", "The text is not in"))]
+    card.checks += problems
+
+
+def sent_to(step, card, described=False):
+    """What a model step was sent, as a short list in plain words. The card keeps it (card.context["sent"]), so anyone
+    can see which of documentation= and stats= was really in play. The full messages are in card.log.
+
+    documentation=False: no step is sent the documentation. stats=False: no step is sent facts about the table's
+    values (ranges, common values, the date range, spelling hints on a retry). Always sent: column names and kinds,
+    the number of rows, and to the writer the result of the query."""
+    documentation, stats = card.context.get("documentation", True), card.context.get("stats", True)
+    if step == "analyst":
+        return (["column names and kinds", "number of rows"] + (["documentation"] if documentation else [])
+                + (["summary of each column", "spelling hints if a text value matches nothing"] if stats else []))
+    return (["question, plan and query", f"result (up to {ROWS_TO_WRITER} rows)", "number of rows in the table and used by the query"]
+            + (["documentation of the result's columns"] if described else []) + (["date range of the table"] if stats and card.source is not None and card.source.date_spans() else []))
+
+
+def facts_for_writer(card):
+    facts = card.facts
+    line = f"\nThe whole table has {facts.get('rows_in_table', 0):,} rows."
+    if card.source is not None and card.context.get("stats", True):      # the table's date range is a summary fact
+        spans = card.source.date_spans()
+        if spans:
+            line += " Dates in the table: " + "; ".join(f"{c} from {a} to {b}" for c, (a, b) in spans.items()) + "."
+    if "rows_used" in facts:
+        line += f" The query used {facts['rows_used']:,} of them."
+    return line + "\n"
+
+
+def extra_numbers(card):
+    extra = [card.facts.get("rows_in_table"), card.facts.get("rows_used"), card.facts.get("rows_in_result")]
+    if card.source is not None:
+        for first, last in card.source.date_spans().values():
+            extra += list(range(int(first[:4]), int(last[:4]) + 1))
+            extra += [int(first[8:10]), int(last[8:10])] if len(first) >= 10 else []
+    return extra
+
+
+def word_problems(card):
+    problems = []
+    if card.result is not None:
+        missing = []
+        asked = _asked_numbers(card)
+        for part in (card.title, card.subtitle, card.text):
+            missing += unsourced_numbers(part, card.result, extra_numbers(card) + asked, counts=asked)
+        if missing:
+            problems.append("Numbers not found in the result: " + ", ".join(dict.fromkeys(missing)) + ".")
+    if card.text and language_of(markup.plain(card.text), _names_in(card.result)) not in (None, card.answer_in):
+        problems.append(f"The text is not in {LANGUAGE_NAMES[card.answer_in]}.")
+    over = [f"{name} has {markup.word_count(getattr(card, name))} words (most {card.words[name]})"
+            for name in ("title", "subtitle", "text") if markup.word_count(getattr(card, name)) > card.words[name]]
+    if over:
+        problems.append("Too many words: " + "; ".join(over) + ".")
+    return problems
+
+
+def _is_text(values):
+    """A column of text, whichever way this version of pandas stores it."""
+    return pd.api.types.is_object_dtype(values) or pd.api.types.is_string_dtype(values)
+
+
+def _text_or_none(value):
+    return None if value is None else str(value)
+
+
+def _texts(value):
+    return [str(v) for v in value if v is not None] if isinstance(value, (list, tuple)) else ([] if value is None else [str(value)])
+
+
+def _yes(value):
+    return value is True or str(value).strip().lower() == "true"
+
+
+def _analyst_reply(reply):
+    """The analyst's form with every field of the type the code expects. The model's service keeps to the form;
+    a stand-in function may not."""
+    return {**reply, "possible": _yes(reply.get("possible")), "reason": str(reply.get("reason") or ""), "sql": _text_or_none(reply.get("sql")), "task": _text_or_none(reply.get("task")),
+            "outline": _texts(reply.get("outline")), "missing_columns": _texts(reply.get("missing_columns")),
+            "nearest_columns": _texts(reply.get("nearest_columns"))}
+
+
+def _names_in(result):
+    """The result's column names and its text values, which may be in either language."""
+    if result is None:
+        return []
+    names = [str(c) for c in result.columns]
+    for column in result.columns:
+        if _is_text(result[column]):
+            names += [str(v) for v in result[column].dropna().unique()[:500]]
+    return names
+
+
+def _asked_numbers(card):
+    """The numbers the question asks with and the query uses ("the top 5", "flats above 2,000,000"): the answer may
+    repeat them. A number that is only in the question ("is revenue 999?") is a guess, not a fact, so it is not allowed."""
+    asked = {value for _, value, _, _ in numbers_in(card.question)}
+    used = {value for _, value, _, _ in numbers_in(card.sql or "")}
+    return sorted(asked & used)

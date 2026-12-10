@@ -1,0 +1,192 @@
+# Arrawi (الراوي)
+
+Data narratives in Arabic and English. Ask a question about a table; get a card with the answer, a chart and the workings.
+
+**Early release (0.1.1).** The tests run on recorded sample replies, without a key. Runs against a live model are only
+starting, so expect rough edges and please report them as issues.
+
+## Install
+
+```
+pip install arrawi
+```
+
+Python 3.10 or newer. Asking questions needs a model key: put it in an environment variable (for example
+`ANTHROPIC_API_KEY`) and pass the variable's name to `arrawi.use`. Charts, dashboards and `redraw` with options need no key.
+Arrawi never sends the rows of your table to the model: only column names, documentation, a summary of each column
+and up to 60 rows of each query's result.
+
+## In one screen
+
+```python
+import arrawi
+
+arrawi.use(model="claude-haiku-5-5", key="ANTHROPIC_API_KEY")     # key is the NAME of the environment variable
+table = arrawi.Table("sales.csv", documentation="sales_documentation.csv")   # documentation is optional
+
+card = table.ask("Which areas sold the most flats?")              # one ask, one card; Arabic question, Arabic answer
+card = card.requery(prompt="only off-plan sales")                 # a new query (or requery(sql="SELECT ..."))
+card = card.redraw(chart_type="column", top=5)                    # the chart only, no model call
+card = card.reword(answer_in="ar")                                # new words from the same result
+
+arrawi.Dashboard(title="Flats in Dubai", subtitle="...", source="Dubai Land Department",
+                 layout="""A B B
+                           C C D""",
+                 cards={"A": arrawi.TextCard("**Read me** ==first=="), "B": card, "C": ..., "D": ...},
+                 file="flats.html")
+```
+
+Or the same cards as a narrative, read top to bottom: titles become headings, words become paragraphs, charts sit under them.
+
+```python
+arrawi.Narrative(title="Flats in Dubai", subtitle="...", source="...",
+                 cards=[arrawi.TextCard("Your opening words"), card, other_card, arrawi.TextCard("Your closing words")],
+                 file="flats-story.html")
+```
+
+No documentation yet? `arrawi.draft_documentation(table)` writes a draft CSV for you to correct.
+
+## Where the data comes from
+
+Arrawi works on its own copy of your data, so the source is never changed. Say where the data is from and every card and
+page shows it, with the time it was loaded:
+
+```python
+table = arrawi.Table("sales.csv", source="Dubai Land Department, open data")
+```
+
+`Table()` takes a CSV or Parquet file, or a pandas DataFrame. Anything pandas can read, Arrawi can use:
+
+```python
+import pandas
+
+# 1. From a web address or a database: fetch a copy first
+frame = pandas.read_csv("https://example.org/open-data/sales.csv")
+frame = pandas.read_sql("SELECT * FROM sales WHERE year = 2026", connection)      # ask for the rows you need, not everything
+table = arrawi.Table(frame, name="sales", source="Sales database")
+
+# 2. Several files of the same kind (one per month): stack them, and keep which file each row came from
+months = ["sales_2026_08.csv", "sales_2026_09.csv", "sales_2026_10.csv"]
+frame = pandas.concat([pandas.read_csv(m).assign(file=m) for m in months])
+table = arrawi.Table(frame, name="sales")
+
+# 3. Two tables that belong together (sales, and facts about each area): join them yourself, then check the rows
+sales, areas = pandas.read_csv("sales.csv"), pandas.read_csv("areas.csv")
+joined = sales.merge(areas, on="area", how="left", validate="many_to_one")       # stops if an area is listed twice
+print(len(sales), len(joined))                                                   # the two numbers must be the same
+print(joined[joined["population"].isna()]["area"].unique())                      # areas that found no match
+table = arrawi.Table(joined, name="sales")
+```
+
+Arrawi answers from one table. When a join is needed, you make it once, where you can see it. A join that goes wrong
+gives no error, only wrong totals, so check the row count before you ask anything.
+
+## How an ask works
+
+1. **Plan and query (model).** The model gets the column names and kinds, the documentation and a summary of each column
+   (ranges, most common values). Never the rows. It writes a short plan, one SQL query and the chart rule that fits.
+   If the data does not have what the question needs, the card says what is missing and names the nearest columns.
+2. **Guards (code).** One SELECT on this table only; no files, web or settings; 30 seconds; 10,000 rows. A text value
+   that matches nothing (`'flat'` for `'Flat'`) is sent back once.
+3. **Words (model).** The model sees the question, the plan and the result (up to 60 rows) and writes a title, a subtitle and
+   the answer. Code checks that every number can be found in the result or follows from it (differences, percentages,
+   shares), and the word limits. A failure is sent back once; anything left is listed under the card's checks.
+   The check catches numbers that come from nowhere. It does not know which name a number belongs to, so read the
+   words against the chart.
+4. **Chart (code).** Picked from the chart rule, the same way every time. The model never draws.
+
+`card.outline`, `card.sql`, `card.result`, `card.chart.plan`, `card.checks` and `card.log` (every prompt and reply) are the
+workings. In a notebook they are one click away under the card. `card.save("card.json")` keeps everything;
+`arrawi.Card.load("card.json", table=table)` brings it back.
+
+## Ask settings
+
+`answer_in="ar"` (default: the question's language), `asked_in=`, `documentation=False`, `stats=False`, `chart_type=`,
+`size=(2, 1)`, `max_words=40` (or `{"title": 12, "subtitle": 15, "text": 40}`).
+
+What the two switches mean, at every step and every retry:
+
+- **Always sent:** column names and kinds, the number of rows, and (to the model that writes the words) the result of the query.
+- **`documentation=False`:** the documentation is sent to no step.
+- **`stats=False`:** no summary of the table's values is sent to any step: no ranges, no common values, no date range,
+  and no spelling hint when a text value matches nothing. The model that writes the words still gets the result of the query. So a misspelt value (`'flat'` for `'Flat'`) is less likely to
+  be corrected, and the card may come back with no rows. That is the cost of asking without the summary.
+- The chart is drawn by code, so it still uses the documentation (for the order of ordered categories).
+- `card.context["sent"]` lists what each step was sent, and the workings show it. `card.log` holds the full messages.
+
+## Charts
+
+bar, column, grouped_bar, grouped_column, stacked_bar, stacked_column (percent=True), deviation, dot, line (also multiline), area,
+scatter, bubble, pie (donut=True), interval, histogram, heatmap (labels=True prints the values), number, date_range, table.
+
+Small multiples: `panels="col"` on bar, column, grouped and stacked charts, line and scatter. Colours: `breakdown="col"`. Both together gives colours inside panels.
+
+## Adding a chart type
+
+1. Write `arrawi/charts/views/<family>.py` with `NAMES`, `PANELS`, `fill()`, `prepare()`, `domains()` and `spec()` (or `html()`).
+   Copy the closest existing view file as a start.
+2. Add the file's name to `_FILES` in `arrawi/charts/views/__init__.py`.
+3. Add the chart's name to `CHART_TYPES`, and the options it takes to `ACCEPTS`, in `arrawi/charts/plan.py`.
+4. Only if Arrawi should pick it by itself: name its view under the tasks it suits in `arrawi/charts/chart_rules.yaml`,
+   and map that view name to the chart in `FROM_CHOOSER` in `arrawi/charts/choose.py`. Otherwise it is reached with redraw.
+5. Run `pytest tests`. `test_every_chart_name_is_wired_up` fails if a step is missing.
+
+## Options
+
+x, y, breakdown, panels, value, bubble_size, point_labels, start, finish, sort (a column, a list in your own order, or False for the
+table's order), ascending, top, other, labels, highlight, percent, donut, trend, log, from_zero, bins, bin_width, unit, decimals,
+x_title, y_title, compact (True writes numbers short from 1,000 up: 19.6K, 1.2M, 1.2 مليون; False writes them in full: 19,551; with
+`decimals=` you choose the places of the short number: `compact=True, decimals=2` gives 19.55K), colour, highlight_colour, colours (see Colours), gridlines (False takes away all grid lines), panel_notes (True writes one grey line under each small chart name: its key figure), grey_others (False leaves each small chart with its own points
+or line only). An option that does not fit the chart is refused in one sentence.
+
+## Colours
+
+Choose colours as you please, with a name such as `"teal"` or a code such as `"#0072B2"`:
+
+```python
+card = card.redraw(colour="teal")                                   # one colour for the bars, the line or the points
+card = card.redraw(highlight="Old Town", highlight_colour="navy")   # the colour of the one that stands out
+card = card.redraw(colours={"Ready": "teal", "Off-plan": "orange"}) # a colour for a group, a bar or a slice, by name
+card = card.redraw(colours=["teal", "orange", "navy"])              # your own list, used in order
+card = card.redraw(colours=None)                                    # back to the usual colours
+```
+
+The same three work for a whole page: `arrawi.Dashboard(..., highlight_colour="navy", colours={"Ready": "teal"})` and
+`arrawi.Narrative(...)`. A card's own colours win over the page's. In words too: `card.redraw(prompt="make the bars teal")`.
+A colour Arrawi does not know, or a name that is not on the chart, is refused in one sentence.
+
+## Style
+
+`arrawi/charts/chart_style.yaml`, plain name: value lines. Copy it, change it, and pass `style="my_style.yaml"`, or pass a few of its lines: `style={"font": "Arial"}`.
+`breakdown_colours: palette | greys` and `arabic_charts: mirrored | numbers_left_to_right` are one line each.
+
+## Saving and problems
+
+`card.save("card.png")` is a picture of the card: title, words, colour key and chart on a white card (`.svg` too).
+`card.chart.save("chart.png")` is the chart alone. `.html` keeps the workings; `.json` keeps everything.
+
+When Arrawi cannot do something it raises an `ArrawiProblem`: one plain sentence. In a notebook only the sentence shows.
+`arrawi.problem.SHORT = False` brings back the full report with the lines of code.
+
+## Prompt
+
+`card.redraw(prompt=...)` asks a model to fill a fixed form whose only allowed values are Arrawi's chart names and the card's own
+columns. Code checks the reply as if it were typed, sends a bad reply back once, and otherwise says no in a plain sentence.
+Set the model with `arrawi.use(model="claude-haiku-5-5", key="ANTHROPIC_API_KEY")` (key is the name of the environment variable).
+Every model call, here and in `ask`, goes through `arrawi/model.py`. Adding a provider is one function there.
+The tests use recorded sample replies, not live model output (`tests/recorded_replies.json`, `tests/recorded_ask_replies.json`).
+Replies are found by the step and the question, not by the wording of the instructions, so prompts can be improved freely.
+A request redraw cannot meet is answered in a sentence that names what to use instead (`reword` for the title and words,
+`requery` for other rows, `size=` for the size, the style file for fonts and sizes). A request that leaves the chart as it was says
+"nothing changed" instead of handing the same chart back.
+
+## Tests and gallery
+
+```
+pip install -e ".[test]"
+pytest tests                          # no key, no network, no browser; about a minute
+python examples/try_arrawi.py --recorded   # the whole walk-through on recorded sample replies
+python gallery/build_gallery.py --png # every view in English and Arabic, on simulated numbers
+```
+
+The font, IBM Plex Sans Arabic, is bundled under the SIL Open Font License (`arrawi/charts/fonts/OFL.txt`).

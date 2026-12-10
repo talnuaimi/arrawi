@@ -1,0 +1,946 @@
+# Arrawi chart rules
+#
+# Taken from the DAE500 chart chooser (the class page "How do we choose a chart?").
+# The chooser's cases, tasks, views and cautions are kept; the result columns, row counts
+# and checks are added so that code can pick the chart the same way every time.
+#
+# The model never picks the chart. It writes the SQL and names the task.
+# Code reads the result, checks it against the task's row below, and draws the view.
+
+version: 1
+
+how_code_picks:
+  - "1. The model writes one SQL query and names one task from this file, for example cn.rank."
+  - "2. Code runs the query and labels each result column C, N or T (see types)."
+  - "3. Code checks the result against the task: the columns, in that order, and the rows (one, one per category, many)."
+  - "4. A result that does not fit is refused, with the reason, and the model is asked once more."
+  - "5. Code draws the task's view, placing each column by its role (see placement)."
+  - "6. The same result and task always give the same chart. card.redraw() may switch only to the task's other views."
+  - "7. The card says which task and which view were used, and why, in one line."
+
+types:
+  C: "Categorical: names, reasons, groups. Identifiers (club 12, a licence number) are always C, even when they look like numbers."
+  N: "Numerical: amounts, counts, durations. A duration worked out from two dates is N."
+  T: "Time: a date, or a date and time."
+  how_code_decides: >-
+    Code uses the documentation first (its dataType column). Without documentation: text columns are C;
+    date and timestamp columns are T; number columns are N unless the column name or documentation marks
+    an identifier (id, code, number of a licence), which makes them C.
+
+roles:
+  # The name the SQL gives a column does not matter. Its place in the SELECT list and its type give its role.
+  value: "N, the measure being shown"
+  count: "N, a number of rows counted by the SQL"
+  share: "N, a part of one whole, as a percent"
+  gap: "N, a signed difference (above or below zero)"
+  x: "N, the explaining measure (first of two numbers)"
+  y: "N, the outcome measure (second of two numbers)"
+  size: "N, a third measure shown as bubble area"
+  stage: "N, time spent in one stage, in order"
+  category: "C, one row per value"
+  group: "C, values repeat, or a second category that splits the first"
+  label: "C, names each item; values do not repeat"
+  panel: "C, one small chart per value"
+  time: "T"
+  first: "T, earliest"
+  last: "T, latest"
+  start: "T, named as a start in the documentation"
+  finish: "T, named as a finish in the documentation"
+  actual: "N, named as actual in the documentation"
+  target: "N, named as a target in the documentation"
+
+roles_only_documentation_can_give:
+  - "actual and target (nn_target)"
+  - "start and finish, and milestone order (tt, ctt, ntt, ttt)"
+  - "the order of an ordered category, such as Low, Medium, High (cn_ordered)"
+  - "whether a measure can be added up, its unit, and whether the record is complete (so a missing day is 0 or unknown)"
+
+placement:
+  # The same words are used by card.redraw(). x is always across, y is always up and down,
+  # whatever the chart. rows and columns are used only for a table-shaped view (pivot table).
+  words:
+    x: "the column across the chart"
+    y: "the column up and down the chart"
+    rows: "a pivot table's row names (down the side)"
+    columns: "a pivot table's column names (across the top)"
+    value: "the number in a cell: written in a pivot table, the shade in a heatmap, the slice in a pie"
+    colour: "a column that splits the chart into groups: one colour (and in a scatter, one shape) each"
+    size: "a number shown as bubble area"
+    label: "a column that names marks with no axis of their own: scatter points, pie slices"
+    panels: "a column that gives one small chart per value, all on the same scale"
+    start: "where an interval bar begins"
+    finish: "where an interval bar ends"
+  time: "Time always goes on x."
+  bars: >-
+    Bars with category names lie flat: names on y, values on x, so long names can be read.
+    Time and ordered categories stand up as columns: time on x. Swapping x and y in card.redraw()
+    turns flat bars into columns and back.
+  zero: "Bars and columns start at zero. Lines, dots and scatters may start near the lowest value."
+  scatter: "The model puts the explaining column first and the outcome second in the SELECT list. Code puts the first on x and the second on y."
+  grid: >-
+    For a heatmap (x and y) and a pivot table (columns and rows): time, or an ordered category, goes across.
+    Otherwise the category with fewer values goes across and the one with more goes down.
+    If they have the same number of values, the first in the SELECT list goes across.
+    value is the shade, on one colour scale for all cells. A labeled heatmap also prints each value.
+  grouped_bars: "The category with more values goes on x; the one with fewer is the colour. If they tie, the first in the SELECT list goes on x."
+  axis_names: "Axis names come from the documentation (description), or else from the column name. card.redraw(x_title=, y_title=) changes them."
+  arabic: >-
+    The words stay the same in Arabic. Code mirrors the page: x runs right to left, category names sit on the right,
+    and the number axis of a scatter or line sits on the right. Time still reads from earliest to latest, starting at the right.
+  override: "card.redraw(x=, y=), card.redraw(rows=, columns=) and the other words above change placement; card.redraw(chart=) picks one of the task's other views."
+  fallback: "A result that fits no task is shown as a table. One row with one number is shown as a number card."
+
+
+views:
+  card:
+    name: "Large-number / headline card"
+    shows: "One documented result, not a complete distribution."
+    place: "value: the big number. A count behind an average is the line under it"
+    drawn_now: yes   # chart_type="number"
+  range:
+    name: "Date-range card"
+    shows: "First and last recorded timestamps."
+    place: "first and last are written side by side"
+    drawn_now: partly   # a "number" card with the two dates written as its value; no date-range card of its own
+  table:
+    name: "Table"
+    shows: "Exact values, with their units and row meaning."
+    place: "columns in the result's order"
+    drawn_now: yes   # chart_type="table"
+  pivot:
+    name: "PivotTable"
+    shows: "Exact grouped values; a finished analytical view."
+    place: "rows and columns (placed by the grid rule); value: the number in each cell"
+    drawn_now: yes   # chart_type="pivot table" (two categories); for one category a "table" does the job
+  bars:
+    name: "Bar chart"
+    shows: "Aligned lengths support comparison. Use a zero baseline."
+    place: "x: the value or count, as bar length from zero; y: the category names down the side (flat bars)"
+    drawn_now: yes   # chart_type="bar" (flat bars, longest first)
+  dots:
+    name: "Dot plot"
+    shows: "Compare positions on a common numerical scale."
+    place: "x: the value on one shared scale; y: the category names down the side"
+    drawn_now: no
+  pie:
+    name: "Pie chart"
+    shows: "Shares of one stated, complete, nonnegative whole."
+    place: "label: the slices; value: the share"
+    drawn_now: no
+  points:
+    name: "Individual-value plot"
+    shows: "One point per measurement; equal values are stacked."
+    place: "x: the value; equal values stack up. With a group, y: one row of points per group"
+    drawn_now: no
+  histogram:
+    name: "Histogram"
+    shows: "Frequency in numerical intervals; binning changes the appearance."
+    place: "x: the value, cut into bins of a stated width; y: the number of rows in each bin (made by code)"
+    drawn_now: yes   # chart_type="histogram"
+  columns:
+    name: "Column chart"
+    shows: "Compare amounts in ordered or discrete periods."
+    place: "x: time or an ordered category, in order; y: the value or count, from zero"
+    drawn_now: yes   # chart_type="bar" with dates, or bars="vertical"
+  line:
+    name: "Line chart"
+    shows: "Follow an ordered sequence, retaining meaningful gaps."
+    place: "x: time; y: the value or count"
+    drawn_now: partly   # chart_type="line"; missing dates are dropped and joined over, not left as gaps
+  scatter:
+    name: "Scatterplot"
+    shows: "One paired observation per point. Association is not causation."
+    place: "x: the explaining number; y: the outcome; label: names the points"
+    drawn_now: yes   # chart_type="scatter"; point names (labels) are not drawn yet
+  heatmap:
+    name: "Heatmap"
+    shows: "Scan values across a grid; one common scale."
+    place: "x and y by the grid rule; value: the shade"
+    drawn_now: yes   # chart_type="heatmap"
+  labeled:
+    name: "Labeled heatmap"
+    shows: "Cell shading plus exact numbers."
+    place: "as heatmap, with each cell's value printed in it"
+    drawn_now: partly   # a "pivot table" with shade on gives shading plus numbers; the heatmap itself prints no numbers
+  grouped:
+    name: "Grouped bars"
+    shows: "Compare subgroups with a common baseline."
+    place: "x: the category; colour: the group (bars side by side); y: the value"
+    drawn_now: yes   # chart_type="bar" with colour=
+  multiline:
+    name: "Multiple-line chart"
+    shows: "One identifiable series per group or measure."
+    place: "x: time; y: the value; colour: one line per group, or one per value column"
+    drawn_now: yes   # chart_type="line" with colour= or a list in y=
+  smalllines:
+    name: "Small-multiple lines"
+    shows: "Separate series with shared axes."
+    place: "x: time; y: the value; panels: one small chart per group, same axes"
+    drawn_now: yes   # chart_type="line" with panels=
+  intervals:
+    name: "Interval chart"
+    shows: "Start and finish positions preserve timing and overlap."
+    place: "y: the label down the side; start and finish: where each bar begins and ends along x (time)"
+    drawn_now: no
+  deviation:
+    name: "Deviation bars"
+    shows: "A signed gap around a meaningful zero."
+    place: "y: the label down the side; x: the gap from zero, one colour above and another below"
+    drawn_now: partly   # a "bar" can go below zero, but in one colour; no two-colour signed bars
+  pairplots:
+    name: "Paired scatterplots"
+    shows: "Separate numerical pairings without overloading one chart."
+    place: "x: the first number in every panel; y: each other number in its own panel"
+    drawn_now: no
+  bubble:
+    name: "Bubble chart"
+    shows: "Area adds a nonnegative third magnitude; it is less precise."
+    place: "x and y as scatter; size: the bubble's area"
+    drawn_now: partly   # tried in the sample dashboard only (build_sample scripts), not in dashboard.py
+  shadescatter:
+    name: "Shaded scatterplot"
+    shows: "A third measurement controls grayscale intensity."
+    place: "x and y as scatter; value: the shade of each point"
+    drawn_now: no
+  groupScatter:
+    name: "Grouped scatterplot"
+    shows: "Groups use shape as well as shade."
+    place: "x and y as scatter; colour: the group, shown by colour and shape"
+    drawn_now: partly   # chart_type="scatter" with colour=; groups differ by colour only, not shape
+  smallscatter:
+    name: "Small-multiple scatterplots"
+    shows: "Separate groups on matching axes."
+    place: "x and y as scatter; panels: one scatter per group, same axes"
+    drawn_now: no
+  nested:
+    name: "Hierarchical PivotTable"
+    shows: "Multiple grouping fields remain explicit."
+    place: "rows: the first category with the second inside it; columns: the third; value: the count in each cell"
+    drawn_now: no
+  facetheats:
+    name: "Small-multiple heatmaps"
+    shows: "One panel per group, sharing a scale."
+    place: "panels: one heatmap per value; x, y and value as heatmap, one shared colour scale"
+    drawn_now: no
+  stacked:
+    name: "Stacked bars"
+    shows: "Non-overlapping parts and their total."
+    place: "y: the label down the side; x: the stages stacked in milestone order"
+    drawn_now: yes   # chart_type="stacked bar"
+
+cases:
+  - case: n
+    columns: N
+    title: "One numerical column"
+    grain: "One recorded stoppage; all five durations are known."
+    lesson: "One column can answer several questions. Changing the question can change the calculation—not just the chart."
+    tasks:
+      - task: n.total
+        label: "Show the total"
+        example_question: "How much downtime was recorded altogether?"
+        calculation: "SUM of 5 durations → one result"
+        result: [value: N]
+        rows: "one"
+        view: card
+        other_views: [table]
+        checks:
+          - "Sum only a column the documentation does not mark as not additive (a sum of temperatures means nothing)."
+        caution: "Add quantities only when their total has a meaningful interpretation. A sum of temperatures is not usually useful."   # from the chooser; the writer is given this line
+      - task: n.mean
+        label: "Show the average"
+        example_question: "What was the average recorded duration?"
+        calculation: "AVERAGE of 5 durations → one result"
+        result: [value: N, count: N]
+        rows: "one"
+        view: card
+        other_views: [table]
+        checks:
+          - "The result must carry the count of values behind the average; the card shows it under the number."
+        caution: "Mean is not a description of every observation. Blanks would be excluded from the mean; display the contributing count."   # from the chooser; the writer is given this line
+      - task: n.spread
+        label: "See the distribution"
+        example_question: "Are the recorded stoppages mostly similar, or widely spread?"
+        calculation: "Keep individual durations; a histogram derives bin counts"
+        result: [value: N]
+        rows: "many (the values as they are, not summarised)"
+        view: points
+        other_views: [histogram, table]
+        checks:
+          - "Up to 50 values: points. More than 50: histogram. (50 is a proposed number, not from the chooser.)"
+          - "A histogram states its bin width on the card."
+          - "Zero, missing and repeated values stay distinct."
+          - "An identifier column is never drawn as a number."
+        caution: "Five values are a small example: individual points preserve more detail. Histogram bins can change the apparent pattern."   # from the chooser; the writer is given this line
+      - task: n.exact
+        label: "Read the original values"
+        example_question: "What were the individual recorded durations?"
+        calculation: "No aggregation"
+        result: [value: N]
+        rows: "many"
+        view: table
+        other_views: [points]
+        caution: "Reading values and summarizing them are different tasks."   # from the chooser; the writer is given this line
+
+  - case: c
+    columns: C
+    title: "One categorical column"
+    grain: "One recorded stoppage with exactly one reason category."
+    lesson: "A categorical distribution is a frequency distribution. A count can be created from the records."
+    tasks:
+      - task: c.frequency
+        label: "Compare category frequencies"
+        example_question: "Which reasons occur most often?"
+        calculation: "COUNT records in each category"
+        result: [category: C, count: N]
+        rows: "one per category"
+        view: bars
+        other_views: [pivot, dots]
+        checks:
+          - "Each category appears once."
+          - "Missing category values are shown as their own bar named Missing, never dropped."
+          - "An ordered category (order given in the documentation) keeps that order; otherwise bars run largest first."
+        caution: "A count is derived from the rows. No original numerical column is required. Missing categories would need an explicit treatment."   # from the chooser; the writer is given this line
+      - task: c.mode
+        label: "Show the most common category"
+        example_question: "What is the most frequently recorded reason?"
+        calculation: "Most frequent category (mode), from category counts"
+        result: [category: C, count: N]
+        rows: "one, or several when they tie"
+        view: card
+        other_views: [pivot, bars]
+        checks:
+          - "When more than one category has the top count, the card shows all of them and says it is a tie."
+        caution: "Two or more categories can tie for the mode. Do not silently choose one."   # from the chooser; the writer is given this line
+      - task: c.shares
+        label: "See the share of each category"
+        example_question: "How are these six stoppages divided among recorded reasons?"
+        calculation: "COUNT each category ÷ 6 records"
+        result: [category: C, share: N]
+        rows: "one per category"
+        view: pie
+        other_views: [bars, pivot]
+        checks:
+          - "Pie only with 5 parts or fewer, every part 0 or more, and shares adding to 100% of one whole. Otherwise bars. (5 is a proposed number.)"
+        caution: "Use a pie only for a few non-overlapping, nonnegative parts of one defined whole."   # from the chooser; the writer is given this line
+
+  - case: t
+    columns: T
+    title: "One date or timestamp column"
+    grain: "One recorded event. For this synthetic example, the log is complete for 7–11 September 2026; no event occurred on 9 September."
+    lesson: "Time alone can support counts and a recorded date range. Other measures must actually exist."
+    tasks:
+      - task: t.activity
+        label: "Show activity over time"
+        example_question: "On which days were the most events recorded?"
+        calculation: "Extract calendar date → COUNT events per day"
+        result: [time: T, count: N]
+        rows: "one per period"
+        view: columns
+        other_views: [line, pivot]
+        checks:
+          - "Code fills in periods with no rows. They show as 0 only when the documentation says the record is complete; otherwise they are marked as no record."
+        caution: "A timestamp can support event counts, not an unrecorded measure such as cost or downtime duration. An absent record is not automatically zero."   # from the chooser; the writer is given this line
+      - task: t.count
+        label: "Show the number of events"
+        example_question: "How many events were recorded?"
+        calculation: "COUNT the 8 event records"
+        result: [count: N]
+        rows: "one"
+        view: card
+        other_views: [table]
+        checks:
+          - "Count distinct events, not duplicate rows (the SQL guard can check for DISTINCT when the documentation names an event id)."
+        caution: "Count unique events rather than duplicate imports."   # from the chooser; the writer is given this line
+      - task: t.range
+        label: "Show the date range"
+        example_question: "When were the first and last recorded events?"
+        calculation: "MIN and MAX of the timestamps"
+        result: [first: T, last: T]
+        rows: "one"
+        view: range
+        other_views: [table]
+        caution: "Dates and timestamps are temporal. Elapsed minutes derived from two timestamps are numerical."   # from the chooser; the writer is given this line
+
+  - case: cn
+    columns: CN
+    title: "One value per category"
+    grain: "One club with its known fee total for a single stated window. Fictional clubs; amounts in € millions."
+    lesson: "Category + quantity suggests several views. The task determines which is useful."
+    tasks:
+      - task: cn.rank
+        label: "Compare or rank values"
+        example_question: "Which clubs have the largest known fee totals?"
+        calculation: "Use supplied totals → sort by value"
+        result: [category: C, value: N]
+        rows: "one per category"
+        view: bars
+        other_views: [dots, pivot]
+        checks:
+          - "Bars start at zero."
+          - "Bars run largest first."
+          - "The measure keeps its name from the documentation (market value is not spending)."
+        caution: "A zero baseline matters for bars. Do not silently rename estimated market value as actual spending."   # from the chooser; the writer is given this line
+      - task: cn.exact
+        label: "Read exact values"
+        example_question: "What is each club’s exact financial total?"
+        calculation: "Use supplied values"
+        result: [category: C, value: N]
+        rows: "one per category"
+        view: pivot
+        other_views: [bars, dots]
+        checks:
+          - "Rows run in alphabetical order, for looking up a name. (The chooser says to choose order deliberately; alphabetical for this task is a proposal.)"
+        caution: "An alphabetical order can support name lookup; value order supports ranking. Choose deliberately."   # from the chooser; the writer is given this line
+      - task: cn.shares
+        label: "Show parts of a defined whole"
+        example_question: "What share of these six clubs’ combined known fees belongs to each club?"
+        calculation: "Each total ÷ sum of all six club totals"
+        result: [category: C, share: N]
+        rows: "one per category"
+        view: bars
+        other_views: [pie, pivot]
+        checks:
+          - "Pie only with 5 parts or fewer, every part 0 or more, and shares adding to 100% of one whole."
+          - "Parts must not overlap: this comes from the documentation, as code cannot see it."
+        caution: "This function is valid only when parts are non-overlapping, additive and nonnegative."   # from the chooser; the writer is given this line
+
+  - case: cn_repeat
+    columns: CN
+    title: "Several observations per category"
+    grain: "One arrival with a known fee. Clubs repeat; all example fees are recorded."
+    lesson: "The column types did not change. What one row represents changed—and so did the possible questions."
+    tasks:
+      - task: cn_repeat.total
+        label: "Compare group totals"
+        example_question: "Which club has the largest sum of recorded arrival fees?"
+        calculation: "GROUP BY club → SUM fee_eurm"
+        result: [category: C, value: N]
+        rows: "one per category (the SQL has grouped the repeated rows)"
+        view: bars
+        other_views: [pivot, dots]
+        checks:
+          - "Bars start at zero."
+        caution: "A group total is not an individual measurement. Document loans, windows and missing fees in a real dataset."   # from the chooser; the writer is given this line
+      - task: cn_repeat.mean
+        label: "Compare group averages"
+        example_question: "Which club has the largest mean recorded fee per arrival?"
+        calculation: "GROUP BY club → AVERAGE fee_eurm"
+        result: [category: C, value: N, count: N]
+        rows: "one per category"
+        view: bars
+        other_views: [pivot, dots]
+        checks:
+          - "The count behind each average is printed beside its bar."
+          - "Bars start at zero."
+        caution: "Always show the contributing count beside an average; missing fees are not free transfers."   # from the chooser; the writer is given this line
+      - task: cn_repeat.spread
+        label: "Compare within-group distributions"
+        example_question: "How do individual arrival fees vary within each club?"
+        calculation: "Retain individual fees; group without summing"
+        result: [group: C, value: N]
+        rows: "many; groups repeat"
+        view: points
+        other_views: [table]
+        checks:
+          - "One row of points for each group, on one shared scale."
+        caution: "This needs individual records. An already aggregated club total cannot recover the individual fees."   # from the chooser; the writer is given this line
+
+  - case: nn
+    columns: NN
+    title: "Two paired numerical columns"
+    grain: "One club per row; the two values refer to the same club and season. Names are omitted in this two-column example."
+    lesson: "Two quantities for the same observation can become one point. The table is still useful for exact pairs."
+    tasks:
+      - task: nn.relate
+        label: "Examine a relationship"
+        example_question: "Do higher financial totals tend to accompany more points?"
+        calculation: "Pair X and Y from each row; no aggregation"
+        result: [x: N, y: N]
+        rows: "many; one row per item, not summarised"
+        view: scatter
+        other_views: [table]
+        checks:
+          - "The first column is the explaining one and goes across; the second is the outcome and goes up."
+          - "At most 1,000 points (the agreed limit; the chart code still says 3,000)."
+        caution: "An association is not a causal effect. Never pair measurements from different units or periods."   # from the chooser; the writer is given this line
+      - task: nn.exact
+        label: "Read exact pairs"
+        example_question: "What are the exact financial total and points for each observation?"
+        calculation: "Use the paired values as supplied"
+        result: [x: N, y: N]
+        rows: "many"
+        view: table
+        other_views: [scatter]
+        caution: "A row label may help identify the club without adding another measured dimension."   # from the chooser; the writer is given this line
+
+  - case: nn_target
+    columns: NN
+    title: "Actual and target in the same unit"
+    grain: "One production unit’s actual and target output, matched to the same period and unit."
+    lesson: "The same two types can have different roles. Actual-versus-target is not an association question."
+    tasks:
+      - task: nn_target.gap
+        label: "Compare with a target"
+        example_question: "Which observations are above or below their genuine target?"
+        calculation: "Calculate actual − target in matching units"
+        result: [label: C, actual: N, target: N]
+        rows: "one per item"
+        view: deviation
+        other_views: [table]
+        checks:
+          - "The target column must be marked as a target in the documentation; code never makes one up or uses the average instead."
+          - "Actual and target must have the same unit in the documentation."
+          - "Code works out the gap (actual minus target) and draws it from zero, above and below in two colours."
+          - "The chooser's example has no label column; one is added so each bar has a name."
+        caution: "A target must come from the domain; do not invent it from a data type or replace it with the sample mean."   # from the chooser; the writer is given this line
+
+  - case: nt
+    columns: NT
+    title: "Date and a numerical measure"
+    grain: "One date with its daily downtime value for the same line. 9 September has an unknown duration, not zero."
+    lesson: "A date does not force a line chart. Follow the trajectory, compare periods, or read exact values."
+    tasks:
+      - task: nt.change
+        label: "Follow change over time"
+        example_question: "How did recorded daily downtime change?"
+        calculation: "Use one value per date; preserve the missing day"
+        result: [time: T, value: N]
+        rows: "one per period"
+        view: line
+        other_views: [columns, table]
+        checks:
+          - "One row per date. More than one: the card is refused and the model is asked to say how each day is summarised."
+          - "Missing dates are gaps in the line, never 0."
+          - "The time axis keeps true spacing, so uneven dates are not squeezed together."
+        caution: "For several records per date, define the daily calculation first. For uneven timestamps, use an XY chart with true temporal spacing."   # from the chooser; the writer is given this line
+      - task: nt.compare
+        label: "Compare separate period amounts"
+        example_question: "Which recorded day had the most downtime?"
+        calculation: "Use daily amounts without changing their chronological order"
+        result: [time: T, value: N]
+        rows: "one per period"
+        view: columns
+        other_views: [table, line]
+        checks:
+          - "A missing period is marked as missing, never drawn as a bar of 0."
+          - "Columns start at zero."
+        caution: "A missing period is not a zero-height bar; mark it explicitly."   # from the chooser; the writer is given this line
+      - task: nt.exact
+        label: "Read values by date"
+        example_question: "What was the recorded value on each date?"
+        calculation: "No new aggregation"
+        result: [time: T, value: N]
+        rows: "one per period"
+        view: table
+        other_views: [columns]
+        checks:
+          - "A missing value is written as missing, never as 0."
+        caution: "Formatting a missing value as 0 creates information that was never recorded."   # from the chooser; the writer is given this line
+
+  - case: cc
+    columns: CC
+    title: "Two categorical columns"
+    grain: "One incident assigned to one line and one reason. This example includes the complete incident log for the stated sample."
+    lesson: "Two categories can produce a heatmap because the numerical value is a derived count."
+    tasks:
+      - task: cc.counts
+        label: "Read counts for combinations"
+        example_question: "How many incidents were recorded for each line and reason?"
+        calculation: "COUNT rows for each line × reason combination"
+        result: [category: C, category: C, count: N]
+        rows: "one per pair"
+        view: pivot
+        other_views: [heatmap, grouped]
+        checks:
+          - "A pair with no rows is 0 only when the documentation says the record is complete; otherwise it is blank."
+        caution: "Zeros here mean no incidents in a complete example log. In incomplete data, absent combinations may be unknown."   # from the chooser; the writer is given this line
+      - task: cc.pattern
+        label: "Scan the pattern across groups"
+        example_question: "Which line–reason combinations are most frequent?"
+        calculation: "COUNT by both categories; use one scale for all cells"
+        result: [category: C, category: C, count: N]
+        rows: "one per pair"
+        view: heatmap
+        other_views: [labeled, pivot]
+        checks:
+          - "One colour scale for every cell."
+          - "No total row or column inside the shaded cells."
+        caution: "Do not shade mixed units or include totals in the same cell scale."   # from the chooser; the writer is given this line
+
+  - case: ct
+    columns: CT
+    title: "Date and category"
+    grain: "One recorded incident with a date and reason. Counts, not durations, can be derived from these two columns."
+    lesson: "Time + category can become time + count + series. Show the derivation, not a mysterious new number."
+    tasks:
+      - task: ct.change
+        label: "Compare category activity over time"
+        example_question: "How do recorded incident counts change by reason?"
+        calculation: "COUNT incidents per date × reason"
+        result: [time: T, group: C, count: N]
+        rows: "one per period and group"
+        view: multiline
+        other_views: [pivot, heatmap]
+        checks:
+          - "The measure is named as a count, not as a rate or a risk."
+          - "More than 6 lines: small-multiple lines instead. (6 is a proposed number.)"
+        caution: "Reason categories and time intervals must be consistent; a count increase is not automatically a risk-rate increase."   # from the chooser; the writer is given this line
+      - task: ct.pattern
+        label: "Scan counts across dates and categories"
+        example_question: "Where are incidents concentrated by day and reason?"
+        calculation: "COUNT per date × reason"
+        result: [time: T, category: C, count: N]
+        rows: "one per period and category"
+        view: heatmap
+        other_views: [labeled, pivot]
+        checks:
+          - "Time goes across."
+          - "One colour scale for every cell."
+          - "The measure is named as a count."
+        caution: "Using frequency instead of duration changes the question; label the measure as a count."   # from the chooser; the writer is given this line
+
+  - case: tt
+    columns: TT
+    title: "Two timestamps: start and finish"
+    grain: "One activity interval. In this example the two timestamps are explicitly start and finish."
+    lesson: "The role of a timestamp matters. Start and finish can produce both an interval and a numerical duration."
+    tasks:
+      - task: tt.interval
+        label: "Show when activities start and finish"
+        example_question: "Which activity intervals overlap?"
+        calculation: "Use start and finish as interval endpoints"
+        result: [label: C (optional), start: T, finish: T]
+        rows: "one per activity"
+        view: intervals
+        other_views: [table]
+        checks:
+          - "Start and finish must be named as such in the documentation."
+          - "Every finish is at or after its start; rows that fail are listed, not drawn."
+          - "Times use one time zone (from the documentation)."
+        caution: "Use this only for documented start/finish fields. Check finish ≥ start, time zones and overnight dates."   # from the chooser; the writer is given this line
+      - task: tt.duration
+        label: "Compare elapsed durations"
+        example_question: "How long did each activity take?"
+        calculation: "(finish − start) × 1440 → elapsed minutes"
+        result: [label: C, value: N]
+        rows: "one per activity"
+        view: bars
+        other_views: [table]
+        checks:
+          - "The SQL works out the elapsed time; its unit (minutes) is stated on the card."
+          - "Bars start at zero."
+        caution: "The elapsed duration is now numerical, even though it came from two temporal columns."   # from the chooser; the writer is given this line
+
+  - case: ccn
+    columns: CCN
+    title: "Two categories and a number"
+    grain: "One line × shift combination with one recorded downtime value. Values share the same unit."
+    lesson: "Keep the calculation fixed. Switch between reading numbers and seeing patterns."
+    tasks:
+      - task: ccn.pattern
+        label: "Scan a measured grid"
+        example_question: "Where is downtime concentrated across lines and shifts?"
+        calculation: "Arrange the supplied values as line × shift cells"
+        result: [category: C, category: C, value: N]
+        rows: "one per pair"
+        view: heatmap
+        other_views: [labeled, pivot]
+        checks:
+          - "One row per cell; repeated rows are refused (the chart code already does this)."
+          - "All values share one unit."
+          - "One colour scale; no totals in the cells."
+        caution: "A heatmap needs comparable cell values. With repeated source rows per cell, choose the cell summary before drawing."   # from the chooser; the writer is given this line
+      - task: ccn.exact
+        label: "Read each combination’s value"
+        example_question: "What is the exact downtime for each line and shift?"
+        calculation: "Use the same line × shift matrix"
+        result: [category: C, category: C, value: N]
+        rows: "one per pair"
+        view: pivot
+        other_views: [labeled, grouped]
+        checks:
+          - "Values are not summed across a measure the documentation marks as not additive."
+        caution: "Aggregation and formatting are separate decisions. A matrix is not permission to sum nonadditive measurements."   # from the chooser; the writer is given this line
+      - task: ccn.compare
+        label: "Compare subgroups precisely"
+        example_question: "How do day and night downtime differ for each line?"
+        calculation: "Same values; compare bars from a shared zero baseline"
+        result: [category: C, group: C, value: N]
+        rows: "one per pair"
+        view: grouped
+        other_views: [pivot, labeled]
+        checks:
+          - "Bars start at zero."
+          - "More than 5 groups or more than 40 bars in all: pivot table instead. (Proposed numbers.)"
+        caution: "Many groups or subgroups will crowd grouped bars. Consider a table or separate panels."   # from the chooser; the writer is given this line
+
+  - case: cnt
+    columns: CNT
+    title: "Date, category and a number"
+    grain: "One line × day. B’s duration on 9 September is missing; all other example values are recorded."
+    lesson: "The third field separates series. It does not require a 3-D chart."
+    tasks:
+      - task: cnt.change
+        label: "Follow change for each group"
+        example_question: "How does each line’s recorded downtime change over time?"
+        calculation: "Use one value per date × line; retain the gap"
+        result: [time: T, group: C, value: N]
+        rows: "one per period and group"
+        view: multiline
+        other_views: [smalllines, pivot]
+        checks:
+          - "Missing values are gaps, never 0."
+          - "More than 6 lines: small-multiple lines, all on one scale. (6 is a proposed number.)"
+        caution: "Multiple series can overlap. Separate panels need common scales when comparing magnitudes."   # from the chooser; the writer is given this line
+      - task: cnt.pattern
+        label: "Scan groups across periods"
+        example_question: "Which line–day combinations stand out?"
+        calculation: "Same measured grid; shared scale in minutes"
+        result: [time: T, category: C, value: N]
+        rows: "one per period and category"
+        view: heatmap
+        other_views: [labeled, pivot]
+        checks:
+          - "Time goes across, in date order."
+          - "One colour scale, in the measure's unit."
+        caution: "Dates need a meaningful order. One shared scale is required for cross-cell magnitude comparison."   # from the chooser; the writer is given this line
+      - task: cnt.exact
+        label: "Read exact grouped time values"
+        example_question: "What was each line’s recorded downtime on each day?"
+        calculation: "Use the date × line summary"
+        result: [time: T, category: C, value: N]
+        rows: "one per period and category"
+        view: pivot
+        other_views: [labeled, multiline]
+        caution: "A table can be the right finished view when exact values are the reader’s main task."   # from the chooser; the writer is given this line
+
+  - case: cnn
+    columns: CNN
+    title: "A name and two quantities"
+    grain: "One fictional club in one season. The categorical field identifies each point rather than creating repeated groups."
+    lesson: "A third field may simply name the points. More columns do not require more visual complexity."
+    tasks:
+      - task: cnn.relate
+        label: "Examine a relationship and identify items"
+        example_question: "Which clubs have similar fees but different points?"
+        calculation: "Pair financial total and points; use club names as labels"
+        result: [label: C, x: N, y: N]
+        rows: "one per item; labels do not repeat"
+        view: scatter
+        other_views: [table]
+        checks:
+          - "The label names the points; it is not a third axis."
+          - "Up to 20 points carry their names; with more, only the highlighted point and the extremes do. (20 is a proposed number.)"
+        caution: "A label is not a third numerical axis. The example does not show a spending effect or expected-performance benchmark."   # from the chooser; the writer is given this line
+      - task: cnn.exact
+        label: "Read named values"
+        example_question: "What are the exact fees and points for each club?"
+        calculation: "Keep the club-level values together"
+        result: [label: C, x: N, y: N]
+        rows: "one per item"
+        view: table
+        other_views: [scatter]
+        checks:
+          - "Two measures in different units are never shaded on one scale."
+        caution: "Do not put €m and points on a single shared heatmap intensity scale."   # from the chooser; the writer is given this line
+
+  - case: cnn_groups
+    columns: CNN
+    title: "A group and two quantities"
+    grain: "One test run. Product A or B repeats across several runs; it is a grouping variable, not a unique label."
+    lesson: "The same categorical type can identify individual items or separate repeated groups."
+    tasks:
+      - task: cnn_groups.relate
+        label: "Compare relationships between groups"
+        example_question: "Does the pressure–defect pattern differ by product?"
+        calculation: "Retain paired run measurements; distinguish the product groups"
+        result: [group: C, x: N, y: N]
+        rows: "many; groups repeat"
+        view: groupScatter
+        other_views: [smallscatter, table]
+        checks:
+          - "Groups are told apart by shape as well as colour."
+          - "At most 5 groups; more: small-multiple scatterplots. (5 is a proposed number.)"
+        caution: "Grouped relationships do not establish causation. Group labels can use shape as well as shade."   # from the chooser; the writer is given this line
+
+  - case: nnn
+    columns: NNN
+    title: "Three numerical measurements"
+    grain: "One test run with three measurements recorded together. Defect rates are nonnegative in this example."
+    lesson: "Three numbers do not force 3-D. Simpler paired views may be more useful."
+    tasks:
+      - task: nnn.relate
+        label: "Inspect paired relationships"
+        example_question: "How do the three measurements vary together?"
+        calculation: "Retain pairs; compare temperature–pressure and temperature–defect rate"
+        result: [x: N, y: N, y: N]
+        rows: "many; one per item"
+        view: pairplots
+        other_views: [table]
+        checks:
+          - "The first column is shared: it goes across in every panel."
+        caution: "These views share temperature but do not show every possible pair. No relationship here establishes causation."   # from the chooser; the writer is given this line
+      - task: nnn.third
+        label: "Show a third magnitude on the same points"
+        example_question: "Where are high defect rates among the temperature–pressure pairs?"
+        calculation: "X = temperature; Y = pressure; size or shade = defect rate"
+        result: [x: N, y: N, size: N]
+        rows: "many; one per item"
+        view: bubble
+        other_views: [shadescatter, table]
+        checks:
+          - "Bubble area, not radius, follows the third value."
+          - "Bubbles need every third value to be 0 or more; otherwise shaded scatter."
+          - "A size key is shown."
+        caution: "Bubble area—not radius—must represent the nonnegative third quantity. Use a legend and avoid overlap."   # from the chooser; the writer is given this line
+
+  - case: nnt
+    columns: NNT
+    title: "Date and two numerical measures"
+    grain: "One day; revenue and cost are totals for that same day, both in € thousands."
+    lesson: "A second measure needs a clear role and unit. More series are not always better."
+    tasks:
+      - task: nnt.change
+        label: "Follow two measures over time"
+        example_question: "How do daily revenue and cost change together?"
+        calculation: "Retain two same-unit series on one time axis"
+        result: [time: T, value: N, value: N]
+        rows: "one per period"
+        view: multiline
+        other_views: [smalllines, table]
+        checks:
+          - "Both measures must have the same unit in the documentation. Different units: small-multiple lines, each with its own labelled axis, never a second axis on one chart."
+        caution: "Different units would need separate, clearly labeled panels—not an unexplained second axis."   # from the chooser; the writer is given this line
+      - task: nnt.gap
+        label: "Show the difference over time"
+        example_question: "What is daily revenue minus daily cost?"
+        calculation: "Derive revenue − cost per day"
+        result: [time: T, gap: N]
+        rows: "one per period"
+        view: columns
+        other_views: [line, table]
+        checks:
+          - "Only comparable measures for the same period are subtracted (units from the documentation)."
+          - "Columns above and below zero in two colours."
+        caution: "Only subtract comparable quantities for matching periods. This simple example is not a complete accounting profit measure."   # from the chooser; the writer is given this line
+
+  - case: ccc
+    columns: CCC
+    title: "Three categorical columns"
+    grain: "One incident classified by line, shift and reason; a complete small example log."
+    lesson: "Use rows within rows, panels or a filter. Three categories do not require an exotic chart."
+    extension: yes   # an extension case in the chooser
+    tasks:
+      - task: ccc.counts
+        label: "Read counts across three groups"
+        example_question: "How many incidents occur in each line–shift–reason combination?"
+        calculation: "COUNT records by all three categories"
+        result: [category: C, category: C, category: C, count: N]
+        rows: "one per combination"
+        view: nested
+        other_views: [facetheats]
+        checks:
+          - "All three categories stay in the result; none is summed away."
+        caution: "Do not silently discard the third category or sum over it while claiming to compare all three."   # from the chooser; the writer is given this line
+
+  - case: cct
+    columns: CCT
+    title: "Two categories and time"
+    grain: "One incident assigned to a line and reason on a date; complete example log."
+    lesson: "A count can be derived even when none of the source columns is numerical."
+    extension: yes   # an extension case in the chooser
+    tasks:
+      - task: cct.counts
+        label: "Compare grouped activity through time"
+        example_question: "How do reason counts change over time for each line?"
+        calculation: "COUNT date × reason within each line"
+        result: [panel: C, category: C, time: T, count: N]
+        rows: "one per combination"
+        view: facetheats
+        other_views: [nested]
+        checks:
+          - "The card says which values were kept if the panels are filtered."
+          - "At most 6 panels. (Proposed number.)"
+        caution: "More panels can overwhelm the reader. Filter deliberately and disclose the scope."   # from the chooser; the writer is given this line
+
+  - case: ctt
+    columns: CTT
+    title: "Category, start and finish"
+    grain: "One named activity with documented start and finish timestamps."
+    lesson: "Labels plus two endpoints give an interval view. Roles, not types alone, make this valid."
+    extension: yes   # an extension case in the chooser
+    tasks:
+      - task: ctt.interval
+        label: "Compare named intervals"
+        example_question: "Which activities overlap, and how long do they last?"
+        calculation: "Use activity as the label; start and finish as endpoints"
+        result: [label: C, start: T, finish: T]
+        rows: "one per activity"
+        view: intervals
+        other_views: [table]
+        checks:
+          - "Start and finish must be named as such in the documentation."
+          - "Every finish is at or after its start."
+          - "Timestamps are never summed."
+        caution: "Task names need not be unique across days. Check the true activity identifier and overnight dates."   # from the chooser; the writer is given this line
+
+  - case: ntt
+    columns: NTT
+    title: "A quantity and two timestamps"
+    grain: "One recorded activity, with its energy use and start/finish timestamps."
+    lesson: "Derived variables can unlock a different chart family. The transformation must stay visible."
+    extension: yes   # an extension case in the chooser
+    tasks:
+      - task: ntt.relate
+        label: "Relate elapsed time to the measure"
+        example_question: "Do longer activities use more energy?"
+        calculation: "Derive elapsed minutes, then pair duration with energy"
+        result: [x: N, y: N]
+        rows: "many; one per activity"
+        view: scatter
+        other_views: [table]
+        checks:
+          - "The SQL works out the elapsed time (x) from start and finish; the result is then two numbers, drawn like nn.relate."
+          - "Only complete intervals are kept."
+        caution: "Check common units, complete intervals and comparable activities. Association does not imply a causal energy model."   # from the chooser; the writer is given this line
+
+  - case: ttt
+    columns: TTT
+    title: "Three timestamps as milestones"
+    grain: "One job with three documented milestones in sequence. Waiting and processing are non-overlapping stages."
+    lesson: "Three date columns are not three trends. Identify milestones, then calculate meaningful intervals."
+    extension: yes   # an extension case in the chooser
+    tasks:
+      - task: ttt.stages
+        label: "Compare time spent in stages"
+        example_question: "How much elapsed time was waiting versus processing for each job?"
+        calculation: "Waiting = started − received; processing = completed − started"
+        result: [label: C, stage: N, stage: N]
+        rows: "one per job"
+        view: stacked
+        other_views: [pivot, grouped]
+        checks:
+          - "The milestone order must come from the documentation."
+          - "Received is at or before started, which is at or before completed; jobs that fail are listed."
+          - "Stages stack in their real order."
+        caution: "Use this only for sequential, comparable milestones. Validate received ≤ started ≤ completed and preserve missing stages."   # from the chooser; the writer is given this line
+
+  - case: cn_ordered
+    columns: CN
+    title: "An ordered category and a number"
+    grain: "One severity level with its recorded incident count. The domain order is Low → Medium → High."
+    lesson: "Ordered categories keep their meaningful sequence. A heatmap is not compulsory."
+    tasks:
+      - task: cn_ordered.compare
+        label: "Compare values in their meaningful order"
+        example_question: "How do incident counts vary across severity levels?"
+        calculation: "Use the supplied count; retain the domain order"
+        result: [category: C, value: N]
+        rows: "one per category"
+        view: columns
+        other_views: [pivot]
+        checks:
+          - "The order of the categories must come from the documentation (Low, Medium, High); code never sorts by value here."
+          - "Columns start at zero."
+        caution: "Sorting by count would remove the severity progression. Category order does not imply equal distances in severity."   # from the chooser; the writer is given this line
+

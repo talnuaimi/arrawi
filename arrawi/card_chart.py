@@ -1,0 +1,63 @@
+"""The card's chart: the first one, picked by code from the analyst's chart rule or the shape of the result,
+and the same chart at another size for a page."""
+import pandas as pd
+
+from . import markup
+from .charts import draw
+from .charts.layout import card_size
+from .charts.plan import ChartProblem
+
+
+def first_chart(card, chart_type=None, plan=None):
+    """The first chart, picked by code from the chart rule the analyst named, or from the shape of the result."""
+    if card.result is None or card.result.empty:
+        card.chart = None
+        return
+    documentation = card.source.documentation if card.source is not None else None
+    sizing = (card.title, f"{card.subtitle} {markup.plain(card.text)}")
+    names = set()
+    for column in card.result.columns:
+        if not pd.api.types.is_numeric_dtype(card.result[column]):
+            names.update(str(v) for v in card.result[column].dropna().unique()[:5000])
+    extra = {}
+    if card.highlight and str(card.highlight) in names:
+        extra["highlight"] = str(card.highlight)
+    if card.unit and isinstance(card.unit, str) and card.unit.count("{}") == 1:
+        extra["unit"] = card.unit
+    tries = []
+    if chart_type:
+        tries.append({"chart_type": chart_type})
+    elif card.task:
+        tries.append({"task": card.task})
+    tries.append({})
+    last = None
+    for base in tries:
+        choices = [extra, {k: v for k, v in extra.items() if k != "highlight"}, {}]
+        labels = [c for c in card.result.columns if not pd.api.types.is_numeric_dtype(card.result[c])]
+        if "highlight" in extra and len(labels) == 1 and str(base.get("task", "")).split(".")[0] in ("cnn", "nn", "nnn", "ntt"):
+            choices.insert(0, {**extra, "point_labels": labels[0]})       # a named point on a scatter needs its names
+        for options in choices:
+            try:
+                card.chart = draw(card.result, size=card.size, lang=card.answer_in, documentation=documentation,
+                                  title=sizing[0], subtitle=sizing[1], **base, **options)
+                if base.get("chart_type") is None and chart_type:
+                    card.checks.append(f"The chart {chart_type} did not fit this result, so Arrawi chose one: {last}")
+                return
+            except ChartProblem as problem:
+                last = str(problem)
+    try:
+        card.chart = draw(card.result, chart_type="table", size=card.size, lang=card.answer_in, title=sizing[0], subtitle=sizing[1])
+        card.checks.append(f"No chart fits this result, so it is shown as a table: {last}")
+    except ChartProblem as problem:
+        card.chart = None
+        card.checks.append(f"No chart: {problem}")
+
+
+def resized(card, size):
+    """The same chart at another size (for a dashboard). No model call."""
+    if card.chart is None:
+        return None
+    size = card_size(size)
+    if tuple(card.chart.plan.size) == size:
+        return card.chart
+    return card.chart.copy(size=size)

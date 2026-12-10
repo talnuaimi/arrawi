@@ -1,0 +1,191 @@
+"""Narrative: the same cards as a dashboard, read from top to bottom like an article.
+
+    arrawi.Narrative(
+        title="Flats in Dubai, August to October 2026",
+        subtitle="Where flats sold, and what they cost",
+        source="Dubai Land Department",
+        cards=[arrawi.TextCard("Three months of **registered sales**."), top_card, price_card, arrawi.TextCard("So ...")],
+        file="flats-narrative.html",
+    )
+
+Cards lose their boxes: a card's title is a heading, its words are a paragraph and its chart sits under them
+(a number sits beside them). A TextCard is your own linking text. "How this was worked out" stays one click away.
+"""
+import html
+import os
+
+from .card import LABELS, Card, card_css
+from .charts.chart import Chart
+from .charts.layout import card_pixels, card_size
+from .charts.page import css as chart_css, font_faces
+from .charts.style import read_style
+from .checks import language_of
+from .dashboard import TextCard, page_colours, page_numbers, web_page_name
+from .markup import blocks, inline
+from .model import ArrawiProblem
+
+SMALL_CHARTS = ("number", "date_range")         # these sit beside the words; every other chart sits under them
+
+
+def _plain_chart(chart, size):
+    """The chart at the narrative's size, with no room kept for a title: the heading is above it, in the text."""
+    return chart.copy(size=size, title="", subtitle="")
+
+
+class Narrative:
+    """Cards in reading order, as one page of text and charts. Writes the HTML file when it is made, and shows itself in a notebook.
+
+    title, subtitle   the one thing the page says, and one line under it
+    source            the source line at the bottom (left out: the source= you gave the Table, with the date of the data)
+    cards             the cards in the order the reader should meet them: [arrawi.TextCard("..."), card, card, ...];
+                      a plain string becomes a TextCard
+    file              the HTML file to write (None: do not write a file)
+    chart_size        how big each chart is drawn, on the dashboard's grid: (2, 1) is two units across and one down
+    workings          True puts "How this was worked out" under each answer, closed; False leaves it out
+    lang              "en" or "ar"; left out, the language of the cards
+    style             your own style file (see arrawi/charts/chart_style.yaml), or a few of its lines: style={"font": "Arial"}
+    colour            one colour for the bars, lines and points of every chart on the page, such as "teal" or "#0072B2"
+    highlight_colour  the colour of what each chart highlights, and of ==highlighted== words
+    colours           a colour for each name on every chart, such as {"Ready": "teal", "Off-plan": "orange"}, or a list
+                      of colours used in order. A card's own colours, set with card.redraw(...), win.
+    compact           True writes the numbers on every chart short (19.6K, 1.2M); False writes them in full (19,551).
+                      A card's own choice, set with card.redraw(compact=...), wins.
+    """
+
+    def __init__(self, title="", subtitle="", source="", cards=None, file="narrative.html", chart_size=(2, 1), workings=True,
+                 lang=None, style=None, colour=None, highlight_colour=None, colours=None, compact=None):
+        if isinstance(cards, dict):
+            raise ArrawiProblem("Narrative takes cards= as a list in reading order, for example cards=[intro, card_a, card_b]. "
+                                "A dict with letters is for arrawi.Dashboard.")
+        if not isinstance(cards, (list, tuple)) or not cards:
+            raise ArrawiProblem("Narrative needs cards= : a list of cards in the order the reader should meet them, "
+                                "for example cards=[arrawi.TextCard(\"...\"), card_a, card_b].")
+        self.cards = []
+        for number, item in enumerate(cards, start=1):
+            if isinstance(item, str):
+                item = TextCard(item)
+            if not isinstance(item, (Card, TextCard, Chart)):
+                raise ArrawiProblem(f"item {number} in cards= is not a card. Use a card from table.ask(...), a chart, or arrawi.TextCard(\"...\").")
+            self.cards.append(item)
+        self.title, self.subtitle, self.source = title, subtitle, source
+        self.chart_size = card_size(chart_size)
+        if not 1 <= self.chart_size[0] <= 3:
+            raise ArrawiProblem(f"chart_size={chart_size!r} is too wide for a narrative. Use 1, 2 or 3 units across, for example (2, 1).")
+        self.workings = bool(workings)
+        self.style, self.cards = page_colours(read_style(style), self.cards, colour, highlight_colour, colours)
+        self.cards = page_numbers(self.cards, compact)
+        if lang is None:
+            found = [getattr(c, "lang", None) or getattr(getattr(c, "plan", None), "lang", None) for c in self.cards]
+            found = [f for f in found if f]
+            lang = language_of(f"{title} {subtitle}") or (max(set(found), key=found.count) if found else "en")
+        self.lang = "ar" if lang == "ar" else "en"
+        if not source:                                      # no source line given: the cards' own named source, if they agree
+            from .card_page import page_source
+            self.source = page_source([c for c in self.cards if isinstance(c, Card)], self.lang)
+        self.file = file
+        self.changes = []                     # later word changes go here, so the author can compare and go back
+        if file:
+            self.save(file)
+            print(f"Narrative written to {file}.")
+
+    # ------------------------------------------------------------------------------------------------------------------
+    def _figure(self, chart, small=False):
+        size = (1, 1) if small else self.chart_size
+        chart = _plain_chart(chart, size)
+        width, height = card_pixels(self.style, size)
+        notes = "".join(f"<p class='ar-note'>{html.escape(n.replace(chr(8207), ''))}</p>" for n in chart.plan.notes
+                        if not n.startswith("Chosen from task"))
+        height = "auto" if small else f"{height:.0f}px"         # a number needs no more room than its own lines
+        return (f"<figure class='ar-card ar-figure' style='width:{width:.0f}px;height:{height}'>"
+                f"{chart.key_html()}{chart.body}{notes}</figure>")
+
+    def _piece(self, item):
+        if isinstance(item, TextCard):
+            direction = "rtl" if item.lang == "ar" else "ltr"
+            return f"<div class='ar-passage ar-own-words' dir='{direction}' lang='{item.lang}'>{blocks(item.text, item.lang)}</div>"
+        if isinstance(item, Chart):
+            lang = item.plan.lang
+            heading = f"<h2>{html.escape(item.title)}</h2>" if item.title else ""
+            words = f"<p class='ar-lede'>{html.escape(item.subtitle)}</p>" if item.subtitle else ""
+            small = item.plan.chart_type in SMALL_CHARTS
+            return self._passage(lang, heading, words, self._figure(item, small), small, "")
+        lang = item.lang
+        labels = LABELS[lang]
+        if item.status in ("cannot answer", "failed"):
+            heading = f"<h2>{html.escape(labels['cannot'] if item.status == 'cannot answer' else labels['failed'])}</h2>"
+            words = f"<p class='ar-lede'>{html.escape(item.question)}</p><p>{inline(item.reason, lang)}</p>"
+            if item.missing_columns:
+                words += f"<p><strong>{labels['missing']}:</strong> {html.escape(', '.join(item.missing_columns))}</p>"
+            return self._passage(lang, heading, words, "", False, "")
+        heading = f"<h2>{inline(item.title, lang)}</h2>" if item.title else ""
+        words = (f"<p class='ar-lede'>{inline(item.subtitle, lang)}</p>" if item.subtitle else "") + \
+                (f"<p>{inline(item.text, lang)}</p>" if item.text else "")
+        if any(c.startswith("Numbers not found") for c in item.checks):
+            words += f"<p class='ar-note ar-warning'>{html.escape(labels['unchecked'])}</p>"
+        small = item.chart is not None and item.chart.plan.chart_type in SMALL_CHARTS
+        figure = self._figure(item.chart, small) if item.chart is not None else ""
+        return self._passage(lang, heading, words, figure, small, item.workings_html() if self.workings else "")
+
+    @staticmethod
+    def _passage(lang, heading, words, figure, small, workings):
+        direction = "rtl" if lang == "ar" else "ltr"
+        body = f"<div class='ar-beside'><div class='ar-words'>{words}</div>{figure}</div>" if small and figure else f"{words}{figure}"
+        return f"<section class='ar-passage' dir='{direction}' lang='{lang}'>{heading}{body}{workings}</section>"
+
+    def html(self):
+        direction = "rtl" if self.lang == "ar" else "ltr"
+        head = (f"<h1>{html.escape(self.title)}</h1>" if self.title else "") + \
+               (f"<p class='ar-story-subtitle'>{html.escape(self.subtitle)}</p>" if self.subtitle else "")
+        foot = f"<p class='ar-story-source'>{html.escape(self.source)}</p>" if self.source else ""
+        pieces = "".join(self._piece(item) for item in self.cards)
+        return f"<article class='ar-page ar-story' dir='{direction}' lang='{self.lang}'>{head}{pieces}{foot}</article>"
+
+    def _css(self):
+        style = self.style
+        column, _ = card_pixels(style, (max(2, self.chart_size[0]), 1))
+        inset = float(style["card_inset"])
+        body = style.px("card_subtitle_size") + 3
+        return (chart_css(style) + card_css(style) + f"""
+.ar-story {{ max-width: {column:.0f}px; font-size: {body}px; line-height: 1.6; }}
+.ar-story h1 {{ font-size: 32px; line-height: 1.25; }}
+.ar-story-subtitle {{ font-size: {body + 3}px; color: {style['muted_colour']}; margin: 0 0 12px 0; }}
+.ar-story-source {{ font-size: 12px; color: {style['muted_colour']}; margin: 32px 0 0 0; border-top: 1px solid {style['border_colour']}; padding-top: 10px; }}
+.ar-passage {{ margin: 28px 0 0 0; }}
+.ar-passage h2 {{ font-size: {style.px('card_title_size') + 4}px; line-height: 1.3; margin: 0 0 6px 0; }}
+.ar-passage p {{ margin: 0 0 10px 0; }}
+.ar-passage .ar-lede {{ color: {style['muted_colour']}; }}
+.ar-own-words h3 {{ font-size: {style.px('card_title_size') + 4}px; margin: 0 0 6px 0; }}
+.ar-own-words h4, .ar-own-words h5 {{ font-size: {body + 1}px; margin: 14px 0 4px 0; }}
+.ar-own-words ul, .ar-own-words ol {{ margin: 0 0 10px 0; padding-inline-start: 22px; }}
+.ar-own-words a {{ color: inherit; }}
+.ar-figure {{ background: none; border: none; margin: 6px -{inset:.0f}px 0 -{inset:.0f}px; max-width: calc(100% + {2 * inset:.0f}px); }}
+.ar-beside {{ display: flex; gap: 16px; align-items: flex-start; }}
+.ar-beside .ar-words {{ flex: 1; }}
+.ar-beside .ar-figure {{ margin: 0 -{inset:.0f}px; flex: none; }}
+.ar-story .ar-workings {{ margin: 4px 0 0 0; }}
+""")
+
+    def save(self, file):
+        web_page_name(file, "narrative")
+        direction = "rtl" if self.lang == "ar" else "ltr"
+        page = (f"<!DOCTYPE html><html lang='{self.lang}' dir='{direction}'><head><meta charset='utf-8'>"
+                f"<meta name='viewport' content='width=device-width, initial-scale=1'><title>{html.escape(self.title or 'Narrative')}</title>"
+                f"<style>{font_faces()}\nbody {{ margin: 0 16px; background: #FFFFFF; }}{self._css()}</style></head>"
+                f"<body>{self.html()}</body></html>")
+        folder = os.path.dirname(os.path.abspath(str(file)))
+        if not os.path.isdir(folder):
+            raise ArrawiProblem(f"there is no folder {folder} to save into.")
+        with open(file, "w", encoding="utf-8") as output:
+            output.write(page)
+        return file
+
+    def _repr_html_(self):
+        return f"<style>{self._css()}</style>{self.html()}"
+
+    def __repr__(self):
+        lines = [f"<Narrative: {self.title or 'no title'}>"]
+        for number, item in enumerate(self.cards, start=1):
+            kind = "your words" if isinstance(item, TextCard) else "chart" if isinstance(item, Chart) else "card"
+            name = getattr(item, "title", "") or getattr(item, "question", "") or getattr(item, "text", "")
+            lines.append(f"  {number}. {kind}: {str(name)[:60]}")
+        return "\n".join(lines)

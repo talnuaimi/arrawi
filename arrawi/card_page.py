@@ -1,0 +1,172 @@
+"""How a card looks: on a page, in a notebook and as text. The answer first; the workings one click away."""
+import html
+import json
+
+from . import markup
+from .card_chart import resized
+from .charts.layout import card_size
+from .charts.page import css as chart_css
+
+LABELS = {
+    "en": {"workings": "How this was worked out", "question": "Question", "plan": "Plan", "query": "Query", "checks": "Checks",
+           "rows": "Rows in the data: {table} · Rows used: {used} · Rows in the result: {result}",
+           "rows_short": "Rows in the data: {table} · Rows in the result: {result}",
+           "chart": "Chart as code", "changes": "Changes", "cannot": "Arrawi cannot answer this from the data",
+           "failed": "Arrawi could not work this out", "missing": "Not in the data", "nearest": "Nearest columns",
+           "settings": "Model", "sent": "Sent to the model", "sent_analyst": "for the query", "sent_writer": "for the words", "documentation": "Documentation", "data": "Data", "as_of": "as of", "none": "none", "task": "Chart rule",
+           "unchecked": "Some numbers in this text were not found in the result. See how this was worked out."},
+    "ar": {"workings": "كيف حُسبت الإجابة", "question": "السؤال", "plan": "الخطة", "query": "الاستعلام", "checks": "الفحوص",
+           "rows": "صفوف البيانات: {table} · الصفوف المستخدمة: {used} · صفوف النتيجة: {result}",
+           "rows_short": "صفوف البيانات: {table} · صفوف النتيجة: {result}",
+           "chart": "الرسم كسطر برمجي", "changes": "التعديلات", "cannot": "لا يستطيع الراوي الإجابة عن هذا من البيانات",
+           "failed": "تعذّر على الراوي حساب الإجابة", "missing": "غير موجود في البيانات", "nearest": "أقرب الأعمدة",
+           "settings": "النموذج", "sent": "ما أُرسل إلى النموذج", "sent_analyst": "للاستعلام", "sent_writer": "للنص", "documentation": "التوثيق", "data": "البيانات", "as_of": "بتاريخ", "none": "لا يوجد", "task": "قاعدة الرسم",
+           "unchecked": "بعض الأرقام في هذا النص غير موجودة في النتيجة. انظر كيف حُسبت الإجابة."},
+}
+
+
+def card_html(card, size=None, chart=None):
+    """The card for a page: the answer first. size is the place it gets on the grid."""
+    size = card_size(size or card.size)
+    labels = LABELS[card.lang]
+    direction = "rtl" if card.lang == "ar" else "ltr"
+    chart = chart if chart is not None else (resized(card, size) if card.chart is not None else None)
+    if card.status in ("cannot answer", "failed"):
+        title = labels["cannot"] if card.status == "cannot answer" else labels["failed"]
+        body = f"<p class='ar-text'>{markup.inline(card.reason, card.lang)}</p>"
+        if card.missing_columns:
+            body += f"<p class='ar-text'><strong>{labels['missing']}:</strong> {html.escape(', '.join(card.missing_columns))}</p>"
+        if card.nearest_columns:
+            body += f"<p class='ar-text'><strong>{labels['nearest']}:</strong> {html.escape(', '.join(card.nearest_columns))}</p>"
+        return (f"<section class='ar-card ar-answer' dir='{direction}' lang='{card.lang}' style='--across:{size[0]};--down:{size[1]}'>"
+                f"<h2 class='ar-title'>{html.escape(title)}</h2><p class='ar-subtitle'>{html.escape(card.question)}</p>{body}</section>")
+    title = f"<h2 class='ar-title'>{markup.inline(card.title, card.lang)}</h2>" if card.title else ""
+    subtitle = f"<p class='ar-subtitle'>{markup.inline(card.subtitle, card.lang)}</p>" if card.subtitle else ""
+    text = f"<p class='ar-text'>{markup.inline(card.text, card.lang)}</p>" if card.text else ""
+    if any(c.startswith("Numbers not found") for c in card.checks):
+        text += f"<p class='ar-note ar-warning'>{html.escape(labels['unchecked'])}</p>"
+    picture = ""
+    if chart is not None:
+        notes = "".join(f"<p class='ar-note'>{html.escape(n.replace(chr(8207), ''))}</p>" for n in chart.plan.notes
+                        if not n.startswith("Chosen from task"))
+        picture = chart.key_html() + chart.body + notes
+    return (f"<section class='ar-card ar-answer' dir='{direction}' lang='{card.lang}' style='--across:{size[0]};--down:{size[1]}'>"
+            f"{title}{subtitle}{text}{picture}</section>")
+
+
+def facts_line(card):
+    labels = LABELS[card.lang]
+    facts = card.facts
+    if not facts:
+        return ""
+    if "rows_used" in facts:
+        return labels["rows"].format(table=f"{facts['rows_in_table']:,}", used=f"{facts['rows_used']:,}", result=f"{facts['rows_in_result']:,}")
+    return labels["rows_short"].format(table=f"{facts['rows_in_table']:,}", result=f"{facts['rows_in_result']:,}")
+
+
+def data_line(card, lang=None):
+    """Where the card's data came from and when it was loaded: "Dubai Land Department (sales.csv), as of 2026-12-10 08:15"."""
+    data = card.data or {}
+    named, file, loaded = data.get("named_source"), data.get("source"), data.get("as_of")
+    where = f"{named} ({file})" if named and file and file != "a DataFrame" else (named or file or "")
+    if loaded:
+        where += f"{', ' if where else ''}{LABELS[lang or card.lang]['as_of']} {loaded}"
+    return where
+
+
+def page_source(cards, lang):
+    """The source line of a page when its author gave none: the cards' named source and the date of their data,
+    when every card that has a named source agrees. Otherwise nothing."""
+    data = [c.data for c in cards if getattr(c, "data", None) and c.data.get("named_source")]
+    names = {d["named_source"] for d in data}
+    if len(names) != 1:
+        return ""
+    dates = sorted(str(d["as_of"])[:10] for d in data if d.get("as_of"))
+    return names.pop() + (f", {LABELS[lang]['as_of']} {dates[-1]}" if dates else "")
+
+
+def workings_html(card):
+    """The workings, one click away: question, plan, query, row counts, checks, chart code and changes."""
+    labels = LABELS[card.lang]
+    parts = [f"<p><strong>{labels['question']}:</strong> {html.escape(card.question)}</p>"]
+    if card.outline:
+        parts.append(f"<p><strong>{labels['plan']}:</strong></p><ul>" + "".join(f"<li>{html.escape(l)}</li>" for l in card.outline) + "</ul>")
+    if card.sql:
+        parts.append(f"<p><strong>{labels['query']}:</strong></p><pre dir='ltr'>{html.escape(card.sql)}</pre>")
+    if card.facts:
+        parts.append(f"<p>{html.escape(facts_line(card))}</p>")
+    if card.task:
+        parts.append(f"<p><strong>{labels['task']}:</strong> <bdi>{html.escape(card.task)}</bdi></p>")
+    if card.checks:
+        parts.append(f"<p><strong>{labels['checks']}:</strong></p><ul>" + "".join(f"<li dir='ltr'>{html.escape(c)}</li>" for c in card.checks) + "</ul>")
+    if card.chart is not None:
+        parts.append(f"<p><strong>{labels['chart']}:</strong></p><pre dir='ltr'>{html.escape(card.chart.code)}</pre>")
+    if card.changes:
+        parts.append(f"<p><strong>{labels['changes']}:</strong></p><ol dir='ltr'>" +
+                     "".join(f"<li><code>{html.escape(json.dumps(c, ensure_ascii=False, default=str))}</code></li>" for c in card.changes) + "</ol>")
+    sent = (card.context or {}).get("sent") or {}
+    if sent:
+        steps = {"analyst": labels["sent_analyst"], "writer": labels["sent_writer"]}
+        parts.append(f"<p class='ar-note'>{labels['sent']}: " + " ".join(
+            f"<bdi dir='ltr'>{html.escape(steps[step])}: {html.escape(', '.join(sent[step]))}.</bdi>" for step in steps if sent.get(step)) + "</p>")
+    data = data_line(card)
+    if data:
+        parts.append(f"<p class='ar-note'>{labels['data']}: <bdi>{html.escape(data)}</bdi></p>")
+    model = card.settings.get("model", "")
+    parts.append(f"<p class='ar-note'>{labels['settings']}: <bdi>{html.escape(str(model))}</bdi> · {labels['documentation']}: "
+                 f"{html.escape(card.data.get('documentation') or labels['none'])}</p>")
+    direction = "rtl" if card.lang == "ar" else "ltr"
+    return (f"<details class='ar-workings' dir='{direction}' lang='{card.lang}'><summary>{labels['workings']}</summary>"
+            f"{''.join(parts)}</details>")
+
+
+def card_style(card):
+    if card.chart is not None:
+        return card.chart.style
+    from .charts.style import read_style
+    return read_style()
+
+
+def repr_html(card):
+    style = card_style(card)
+    across = card.size[0]
+    width = across * (float(style["canvas_width"]) - 2 * float(style["gap"])) / 3 + (across - 1) * float(style["gap"])
+    return (f"<style>{chart_css(style)}{card_css(style)}</style><div class='ar-grid'>{card_html(card)}</div>"
+            f"<div style='max-width:{width:.0f}px'>{workings_html(card)}</div>")
+
+
+def card_text(card):
+    if card.status in ("cannot answer", "failed"):
+        lines = [LABELS["en"]["cannot" if card.status == "cannot answer" else "failed"] + ".", card.reason]
+        if card.missing_columns:
+            lines.append("Not in the data: " + ", ".join(card.missing_columns))
+        if card.nearest_columns:
+            lines.append("Nearest columns: " + ", ".join(card.nearest_columns))
+        return "\n".join(l for l in lines if l)
+    lines = [markup.plain(card.title), markup.plain(card.subtitle), "", markup.plain(card.text), ""]
+    if card.chart is not None:
+        lines.append(f"Chart: {card.chart.plan.chart_type}. " + facts_line(card))
+    if data_line(card, "en"):
+        lines.append("Data: " + data_line(card, "en"))
+    if card.checks:
+        lines += ["Checks:"] + [f"  - {c}" for c in card.checks]
+    lines.append("Workings: card.outline, card.sql, card.result, card.chart.plan, card.log")
+    return "\n".join(lines)
+
+
+def card_css(style):
+    return f"""
+.ar-text {{ font-size: {style.px('card_subtitle_size') + 1}px; line-height: 1.45; margin: 8px 0 0 0; color: {style['text_colour']}; }}
+.ar-warning {{ color: {style['highlight_text_colour']}; }}
+.ar-mark {{ background: none; color: {style['highlight_text_colour']}; font-weight: 700; }}
+.ar-workings {{ font-family: '{style['font']}', sans-serif; font-size: 13px; color: {style['text_colour']}; margin: 8px 0 20px 0; }}
+.ar-workings summary {{ cursor: pointer; color: {style['muted_colour']}; }}
+.ar-workings pre {{ background: #F4F6F5; padding: 8px 10px; border-radius: 4px; white-space: pre-wrap; font-size: 12px; text-align: left; }}
+.ar-workings ul, .ar-workings ol {{ margin: 4px 0; }}
+.ar-textcard {{ font-size: {style.px('card_subtitle_size') + 1}px; line-height: 1.5; overflow: auto; }}
+.ar-textcard h3 {{ font-size: {style.px('card_title_size')}px; margin: 0 0 6px 0; }}
+.ar-textcard h4, .ar-textcard h5 {{ font-size: {style.px('card_subtitle_size') + 2}px; margin: 10px 0 4px 0; }}
+.ar-textcard p {{ margin: 0 0 8px 0; }}
+.ar-textcard ul, .ar-textcard ol {{ margin: 0 0 8px 0; padding-inline-start: 20px; }}
+.ar-textcard a {{ color: inherit; }}
+"""

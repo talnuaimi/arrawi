@@ -1,0 +1,192 @@
+{
+ "_note": "Recorded sample replies, not live model output. They stand in for the model in the tests, so the tests need no key. Every number in them comes from the made-up table in simulated_sales.py. Keys are step | question | change (analyst) or answer language (writer).",
+ "analyst|Which areas sold the most flats?|": {
+  "possible": true,
+  "reason": null,
+  "missing_columns": [],
+  "nearest_columns": [],
+  "outline": [
+   "Count flat sales in each area (property_sub_type = Flat).",
+   "Rank the areas from most to fewest sales."
+  ],
+  "sql": "SELECT area, COUNT(*) AS flats_sold\nFROM sales\nWHERE property_sub_type = 'Flat'\nGROUP BY area\nORDER BY flats_sold DESC",
+  "task": "cn_repeat.total"
+ },
+ "writer|Which areas sold the most flats?|en": [
+  {
+   "title": "Al Waha sold the most flats",
+   "subtitle": "Flat sales by area, August to October 2026",
+   "text": "==Al Waha led with 450 flats==, ahead of Creek Side.",
+   "highlight": "Al Waha",
+   "unit": null
+  },
+  {
+   "title": "Al Waha sold the most flats",
+   "subtitle": "Number of flat sales by area, August to October 2026",
+   "text": "==Al Waha led with 420 flats==, 21% of all 2,031 flat sales, ahead of Creek Side with 330. Flats sold in 14 areas.",
+   "highlight": "Al Waha",
+   "unit": null
+  }
+ ],
+ "writer|Which areas sold the most flats?|ar": {
+  "title": "الواحة الأعلى في مبيعات الشقق",
+  "subtitle": "عدد مبيعات الشقق حسب المنطقة، أغسطس إلى أكتوبر 2026",
+  "text": "تصدّرت ==Al Waha بـ 420 شقة==، أي 21% من 2,031 عملية بيع، تليها Creek Side بـ 330 شقة.",
+  "highlight": "Al Waha",
+  "unit": null
+ },
+ "analyst|Which areas sold the most flats?|only off-plan sales": {
+  "possible": true,
+  "reason": null,
+  "missing_columns": [],
+  "nearest_columns": [],
+  "outline": [
+   "Count off-plan flat sales in each area.",
+   "Rank the areas from most to fewest sales."
+  ],
+  "sql": "SELECT area, COUNT(*) AS flats_sold\nFROM sales\nWHERE property_sub_type = 'Flat' AND registration_type = 'Off-Plan'\nGROUP BY area\nORDER BY flats_sold DESC",
+  "task": "cn_repeat.total"
+ },
+ "writer|Which areas sold the most flats?|en|off": {
+  "title": "Al Waha leads off-plan flat sales",
+  "subtitle": "Number of off-plan flat sales by area, August to October 2026",
+  "text": "Every one of the 420 flats sold in ==Al Waha== was off-plan. Creek Side comes second with 231.",
+  "highlight": "Al Waha",
+  "unit": null
+ },
+ "analyst|كم متوسط سعر الشقة على الخارطة مقارنة بالشقة الجاهزة؟|": {
+  "possible": true,
+  "reason": null,
+  "missing_columns": [],
+  "nearest_columns": [],
+  "outline": [
+   "وسيط سعر الشقة (amount_aed) لكل نوع تسجيل: على الخارطة وجاهزة.",
+   "عدد المبيعات في كل نوع."
+  ],
+  "sql": "SELECT registration_type, MEDIAN(amount_aed) AS median_price_aed, COUNT(*) AS sales\nFROM sales\nWHERE property_sub_type = 'Flat'\nGROUP BY registration_type\nORDER BY median_price_aed DESC",
+  "task": "cn_repeat.mean"
+ },
+ "writer|كم متوسط سعر الشقة على الخارطة مقارنة بالشقة الجاهزة؟|ar": {
+  "title": "الشقة على الخارطة أرخص من الجاهزة",
+  "subtitle": "وسيط سعر الشقة بالدرهم حسب نوع التسجيل، أغسطس إلى أكتوبر 2026",
+  "text": "بلغ وسيط سعر ==الشقة على الخارطة 1,132,000 درهم==، أي أقل بنسبة 24.3% من الشقة الجاهزة (1,494,500 درهم).",
+  "highlight": "Off-Plan",
+  "unit": "{} درهم"
+ },
+ "analyst|How did the number of sales change from month to month?|": {
+  "possible": true,
+  "reason": null,
+  "missing_columns": [],
+  "nearest_columns": [],
+  "outline": [
+   "Count all sales in each month (transaction_month)."
+  ],
+  "sql": "SELECT transaction_month AS month, COUNT(*) AS sales\nFROM sales\nGROUP BY transaction_month\nORDER BY month",
+  "task": "nt.compare"
+ },
+ "writer|How did the number of sales change from month to month?|en": {
+  "title": "Sales dipped in September and recovered in October",
+  "subtitle": "Number of property sales per month, 2026",
+  "text": "Sales fell from 793 in August to 704 in September, then rose to ==874 in October==, the busiest month.",
+  "highlight": null,
+  "unit": null
+ },
+ "analyst|Show me sales by the nationality of the buyer|": {
+  "possible": false,
+  "reason": "The table does not record the buyer's nationality, only the number of buyers.",
+  "missing_columns": [
+   "buyer_nationality"
+  ],
+  "nearest_columns": [
+   "buyers",
+   "area"
+  ],
+  "outline": [],
+  "sql": null,
+  "task": null
+ },
+ "analyst|How many villas were sold?|": [
+  {
+   "possible": true,
+   "reason": null,
+   "missing_columns": [],
+   "nearest_columns": [],
+   "outline": [
+    "Count the rows where property_sub_type is villa."
+   ],
+   "sql": "SELECT COUNT(*) AS villas_sold FROM sales WHERE property_sub_type = 'villa'",
+   "task": "t.count"
+  },
+  {
+   "possible": true,
+   "reason": null,
+   "missing_columns": [],
+   "nearest_columns": [],
+   "outline": [
+    "Count the rows where property_sub_type is Villa."
+   ],
+   "sql": "SELECT COUNT(*) AS villas_sold FROM sales WHERE property_sub_type = 'Villa'",
+   "task": "t.count"
+  }
+ ],
+ "writer|How many villas were sold?|en": {
+  "title": "250 villas were sold",
+  "subtitle": "Villa sales, August to October 2026",
+  "text": "==250 villas== were sold over the three months.",
+  "highlight": null,
+  "unit": null
+ },
+ "analyst|Is a bigger flat more expensive, area by area?|": {
+  "possible": true,
+  "reason": null,
+  "missing_columns": [],
+  "nearest_columns": [],
+  "outline": [
+   "For each area with at least 50 flat sales: the median flat size and the median price.",
+   "Compare the two across areas."
+  ],
+  "sql": "SELECT area, MEDIAN(property_size_sqm) AS median_size_sqm, MEDIAN(amount_aed) AS median_price_aed\nFROM sales\nWHERE property_sub_type = 'Flat' AND property_size_sqm > 0\nGROUP BY area\nHAVING COUNT(*) >= 50\nORDER BY median_price_aed DESC",
+  "task": "cnn.relate"
+ },
+ "writer|Is a bigger flat more expensive, area by area?|en": {
+  "title": "Areas with bigger flats mostly charge more",
+  "subtitle": "Median flat size (square metres) and median price (AED), 11 areas",
+  "text": "Across 11 areas, bigger flats usually cost more, but location matters as much: ==Palm Gardens flats have a median of 173 square metres and AED 5.2 million==.",
+  "highlight": "PALM GARDENS",
+  "unit": null
+ },
+ "analyst|Compare flat prices by number of rooms, off-plan against ready|": {
+  "possible": true,
+  "reason": null,
+  "missing_columns": [],
+  "nearest_columns": [],
+  "outline": [
+   "Median flat price for each number of rooms, split by off-plan and ready."
+  ],
+  "sql": "SELECT rooms, registration_type, MEDIAN(amount_aed) AS median_price_aed\nFROM sales\nWHERE property_sub_type = 'Flat' AND rooms IN ('Studio', '1 B/R', '2 B/R', '3 B/R')\nGROUP BY rooms, registration_type\nORDER BY rooms, registration_type",
+  "task": "ccn.compare"
+ },
+ "writer|Compare flat prices by number of rooms, off-plan against ready|en": {
+  "title": "Ready flats cost more at every size",
+  "subtitle": "Median flat price (AED) by number of rooms",
+  "text": "A ready studio's median price is AED 765,000 against AED 562,000 for an off-plan one; ==3-bedroom ready flats reach AED 2.2 million==.",
+  "highlight": null,
+  "unit": "AED {}"
+ },
+ "documenter": {
+  "columns": [
+   {
+    "column_name": "transaction_number",
+    "description": "The registration number of the sale.",
+    "dataType": "identifier",
+    "notes": "A few numbers appear twice."
+   },
+   {
+    "column_name": "amount_aed",
+    "description": "The amount registered for the sale, in UAE dirhams.",
+    "dataType": "number",
+    "notes": ""
+   }
+  ]
+ }
+}
