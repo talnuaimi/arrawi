@@ -62,3 +62,14 @@ def test_the_model_never_highlights_words():
         arrawi.use(model="claude-haiku-5-5")
     assert card.title == "Al Waha sold the most" and card.subtitle == "Sales by area" and card.text == "Al Waha led."
     assert card.reword(text="==Al Waha== led.").text == "==Al Waha== led."        # the author may highlight
+
+
+def test_a_missing_day_keeps_an_empty_slot():
+    chart = draw(month_of_days(), "column", top=40)
+    assert "No data for 9 Aug: left empty, not zero." in chart.plan.notes
+    assert re.search(r">9<", chart.svg)                       # its label is on the axis, with no column above it
+
+
+def test_uneven_dates_get_no_slots():
+    frame = pd.DataFrame({"day": pd.to_datetime(["2026-01-01", "2026-01-02", "2026-03-30"]), "n": [1, 2, 3]})
+    assert not any(n.startswith("No data") for n in draw(frame, "column").plan.notes)

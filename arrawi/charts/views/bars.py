@@ -96,6 +96,8 @@ def prepare(plan, table, kinds, canvas):
     check_unique(frame, keys, [category] + ([plan.breakdown] if grouped else []) + ([plan.panels] if plan.panels else []))
     if dates is not None:
         frame = frame.sort_values("_when", kind="stable")
+        if not grouped and not plan.panels:
+            frame = _empty_slots(frame, plan, canvas)
     if plan.chart_type.startswith("stacked") and (frame["value"] < 0).any():
         raise ChartProblem("stacked bars add parts together, so every value must be zero or more. Some are below zero: use grouped_bar instead.")
 
@@ -157,11 +159,11 @@ def prepare(plan, table, kinds, canvas):
         frame["value"] = (frame["value"] / sums.where(sums != 0)).fillna(0) * 100
         canvas.fmt = NumberFormat(frame["value"], canvas.lang, "{}%", 0 if plan.decimals is None else plan.decimals, short=False)
     else:
-        shown_values = frame["value"].tolist()
+        shown_values = frame["value"].dropna().tolist()
         if plan.chart_type.startswith("stacked"):
             shown_values += frame.groupby("cat")["value"].sum().tolist()
         canvas.fmt = NumberFormat(shown_values, canvas.lang, plan.unit, plan.decimals, canvas.short, canvas.style.thousands_letter)
-    frame["label"] = [canvas.fmt.text(v) for v in frame["value"]]
+    frame["label"] = [canvas.fmt.text(v) if pd.notna(v) else "" for v in frame["value"]]
     frame["marked"] = frame["group" if grouped and plan.chart_type != "dot" else "cat"].isin(marked) if marked else False
     frame = frame.drop(columns=[c for c in ("_when",) if c in frame])
     frame.attrs.update(order=order, groups=groups, marked=marked, number=number, category=category)
@@ -320,6 +322,32 @@ def _label_layers(plan, frame, canvas, encoding, flat, grouped, stacked, groups,
             layer["transform"] = [{"filter": test}] + layer.get("transform", [])
             layers.append(layer)
     return layers
+
+
+def _empty_slots(frame, plan, canvas):
+    """A period the result has no row for keeps its place on the axis, empty: missing is shown, never drawn as 0."""
+    when = pd.to_datetime(frame["_when"]).dropna()
+    if len(when) < 2:
+        return frame
+    grain = language.grain_of(when)
+    if grain not in language.FREQUENCY or grain == "hour":
+        return frame
+    every = pd.date_range(when.min(), when.max(), freq=language.FREQUENCY[grain])
+    if not set(when).issubset(set(every)) or len(every) > 3 * len(when):
+        return frame                                         # uneven dates: no regular slots to fill
+    missing = [d for d in every if d not in set(when)]
+    if not missing:
+        return frame
+    year = when.dt.year.nunique() == 1
+    names = [language.date_text(d, grain, canvas.lang, with_year=not year) for d in missing]
+    if not year or grain not in ("day", "week", "month"):
+        names = [language.date_text(d, grain, canvas.lang) for d in missing]
+    empty = pd.DataFrame({"cat": names, "value": float("nan"), "_when": missing})
+    frame = pd.concat([frame, empty], ignore_index=True).sort_values("_when", kind="stable")
+    listed = ", ".join(language.plain(n) for n in names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
+    plan.notes.append(f"No data for {listed}: left empty, not zero." if canvas.lang != "ar"
+                      else language.shown(f"لا بيانات لـ {listed}: تُرك فارغًا، لا صفرًا."))
+    return frame
 
 
 def _short_dates(names, dates, plan, canvas):
