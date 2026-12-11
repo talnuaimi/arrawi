@@ -2,6 +2,8 @@
 
 Time, or an ordered category, goes across; otherwise the column with fewer values goes across. An empty cell stays empty, not zero.
 """
+import re
+
 import pandas as pd
 
 from .. import language
@@ -85,7 +87,10 @@ def prepare(plan, table, kinds, canvas):
         down_order = down_order[:most_down]
     frame = frame[frame["across"].isin(across_order) & frame["down"].isin(down_order)]
     canvas.fmt = NumberFormat(frame["value"], canvas.lang, plan.unit, plan.decimals, canvas.short, canvas.style.thousands_letter)
-    frame["label"] = [canvas.fmt.text(v) for v in frame["value"]]
+    in_cells = canvas.fmt
+    if plan.unit and re.search(r"[^\W\d_]", str(plan.unit).replace("{}", "")):      # a word ("{} sales", "AED {}"): said once in the key
+        in_cells = NumberFormat(frame["value"], canvas.lang, None, plan.decimals, canvas.short, canvas.style.thousands_letter)
+    frame["label"] = [in_cells.text(v) for v in frame["value"]]
     cell_width = (canvas.width - 90) / max(1, len(across_order))
     cell_height = (canvas.height - 24) / max(1, len(down_order))
     widest = max(len(language.plain(t)) for t in frame["label"]) * canvas.style.px("axis_label_size") * 0.6 + 4
@@ -123,6 +128,7 @@ def spec(plan, frame, canvas):
                "encoding": {"x": x, "y": y, "color": {"field": "value", "type": "quantitative", "scale": scale, "legend": None}}}]
     if plan.labels:
         layers.append({"mark": {"type": "text", "baseline": "middle", "fontSize": style.px("axis_label_size"), "fontWeight": 500},
-                       "encoding": {"x": x, "y": y, "text": {"field": "label", "type": "nominal"}, "color": {"condition": {"test": "datum.ink === '#FFFFFF'", "value": "#FFFFFF"}, "value": "#1A1A1A"}}})
+                       "encoding": {"x": x, "y": y, "text": {"field": "label", "type": "nominal"}, "color": {"field": "ink", "type": "nominal", "legend": None,
+                                                                                                                 "scale": {"domain": ["#FFFFFF", "#1A1A1A"], "range": ["#FFFFFF", "#1A1A1A"]}}}})   # the ink itself: white on dark cells everywhere
     canvas.key = [(f"{language.plain(canvas.fmt.text(low))}", colours[0], "square"), (f"{language.plain(canvas.fmt.text(high))}", colours[-1], "square")]
     return {"width": canvas.width, "height": canvas.height, "data": {"values": frame.to_dict("records")}, "layer": layers}

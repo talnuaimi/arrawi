@@ -334,3 +334,14 @@ def test_a_text_over_its_word_limit_after_the_retries_loses_its_last_sentence():
     card = _asked_card(frame, "SELECT gender, n FROM t", "Who leads?", "cn.rank", words=words)
     assert card.text.endswith("given to look at here.") and not any(c.startswith("Too many words") for c in card.checks)
     assert any(c.startswith("Last sentence of the text left out: it had ") and c.endswith("most 40.") for c in card.checks)
+
+
+def test_a_heatmap_says_its_unit_once_in_the_key_and_plain_numbers_in_the_cells():
+    frame = pd.DataFrame({"day": ["Mon", "Mon", "Tue", "Tue"], "rooms": ["Studio", "1 bedroom"] * 2, "sales": [956, 844, 749, 2]})
+    chart = draw(frame, chart_type="heatmap", x="day", y="rooms", value="sales", labels=True, unit="{} sales")
+    cells = chart.specification["data"]["values"]
+    assert sorted(c["label"] for c in cells) == ["2", "749", "844", "956"]
+    assert [k[0] for k in chart.key] == ["2 sales", "956 sales"]
+    shares = draw(frame.assign(sales=[45, 30, 20, 5]), chart_type="heatmap", x="day", y="rooms", value="sales", labels=True, unit="{}%")
+    values = shares.specification["data"]["values"]
+    assert sorted(c["label"] for c in values) == ["20%", "30%", "45%", "5%"]     # a sign, not a word: kept in each cell
