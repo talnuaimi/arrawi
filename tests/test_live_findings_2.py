@@ -206,3 +206,21 @@ def test_the_writer_is_not_told_about_dates_the_query_did_not_use():
     card, sent = _card_with("SELECT SUM(n) AS n FROM t", "", frame)
     writer = [m for s, m in sent if s == "writer"][0]
     assert "2021-11-09" not in writer and "loaded" not in writer.split("Query:")[0]
+
+
+def test_a_card_whose_words_failed_is_whole_again_after_a_reword_that_works():
+    english = {"title": "Sales rose", "subtitle": "Sales", "text": "Sales rose.", "unit": ""}
+    arabic = {"title": "ارتفعت المبيعات", "subtitle": "المبيعات", "text": "ارتفعت المبيعات.", "unit": ""}
+    frame = pd.DataFrame({"area": ["A", "B"], "n": [1, 2]})
+    card, _ = _card_with("SELECT area, n FROM t", "", frame, answer_in="ar", replies=[english] * 3 + [arabic])
+    assert card.status == "failed" and card.failed_step == "words"
+    again = card.reword(answer_in="ar")
+    assert again.status == "answered" and again.failed_step is None and again.chart is not None and again.text == "ارتفعت المبيعات."
+
+
+def test_a_title_in_the_wrong_language_is_caught_too():
+    mixed = {"title": "Sales rose in August", "subtitle": "المبيعات", "text": "ارتفعت المبيعات.", "unit": ""}
+    arabic = {"title": "ارتفعت المبيعات", "subtitle": "المبيعات", "text": "ارتفعت المبيعات.", "unit": ""}
+    frame = pd.DataFrame({"area": ["A", "B"], "n": [1, 2]})
+    card, sent = _card_with("SELECT area, n FROM t", "", frame, answer_in="ar", replies=[mixed, arabic])
+    assert card.title == "ارتفعت المبيعات" and len([s for s, _ in sent if s == "writer"]) == 2

@@ -211,7 +211,8 @@ def word_problems(card):
             missing += unsourced_numbers(part, card.result, extra_numbers(card) + asked, counts=asked)
         if missing:
             problems.append("Numbers not found in the result: " + ", ".join(dict.fromkeys(missing)) + ".")
-    if card.text and language_of(markup.plain(card.text), _names_in(card.result)) not in (None, card.answer_in):
+    if any(part and language_of(markup.plain(part), _names_in(card.result)) not in (None, card.answer_in)
+           for part in (card.title, card.text)):                # the title too: never an English headline over Arabic words
         problems.append(f"The text is not in {LANGUAGE_NAMES[card.answer_in]}.")
     over = [f"{name} has {markup.word_count(getattr(card, name))} words (most {card.words[name]})"
             for name in ("title", "subtitle", "text") if markup.word_count(getattr(card, name)) > card.words[name]]

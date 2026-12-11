@@ -47,6 +47,8 @@ def first_chart(card, chart_type=None, plan=None):
                                   title=sizing[0], subtitle=sizing[1], **base, **options)
                 if base.get("chart_type") is None and chart_type:
                     card.checks.append(f"The chart {chart_type} did not fit this result, so Arrawi chose one: {last}")
+                elif not base and card.task and not chart_type and last:   # the chart rule the analyst named did not fit: said, not hidden
+                    card.checks.append(f"The chart rule {card.task} did not fit this result, so Arrawi chose from the result's shape: {last}")
                 return
             except ChartProblem as problem:
                 last = str(problem)

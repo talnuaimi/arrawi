@@ -298,6 +298,11 @@ class Card:
         if max_words is not None:
             card.words = _words(max_words)
         card._write()
+        if card.status == "failed" and card.failed_step == "words":   # the words failed before and are written now: the card is whole
+            card.status, card.failed_step, card.reason = "answered", None, ""
+            if card.chart is None:
+                card._draw()
+                return card
         if card.chart is not None:
             card.chart = card.chart.copy(lang=card.answer_in, title=card.title, subtitle=f"{card.subtitle} {markup.plain(card.text)}")
         return card
