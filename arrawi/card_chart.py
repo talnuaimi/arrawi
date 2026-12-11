@@ -47,6 +47,10 @@ def first_chart(card, chart_type=None, plan=None):
                                   title=sizing[0], subtitle=sizing[1], **base, **options)
                 if base.get("chart_type") is None and chart_type:
                     card.checks.append(f"The chart {chart_type} did not fit this result, so Arrawi chose one: {last}")
+                    card.chart.plan.notes.insert(0, f"A {chart_type.replace('_', ' ')} chart does not fit this result, so this is a "
+                                                    f"{card.chart.plan.chart_type.replace('_', ' ')} chart instead: {last}"
+                                                 if card.answer_in != "ar" else
+                                                 f"الرسم المطلوب ({chart_type}) لا يناسب هذه النتيجة، فهذا رسم آخر يناسبها.")
                 elif not base and card.task and not chart_type and last:   # the chart rule the analyst named did not fit: said, not hidden
                     card.checks.append(f"The chart rule {card.task} did not fit this result, so Arrawi chose from the result's shape: {last}")
                 return

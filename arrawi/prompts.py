@@ -47,6 +47,7 @@ Rules:
 - Write text values exactly as they appear in the data (the listed values show the spelling and capitals).
 - A single number is one row. Time goes in time order; other groups largest first.
 - task: the chart rule that fits the result, from the list below. Put the result columns in the order the task gives.
+- chart: only when the person names a kind of chart ("a column chart of ...", "as a pie", "رسم أعمدة"), that chart; else an empty string.
 - If the table has the same names in two languages (such as name_ar and name_en), use the column in {language} for names in the result.
 - When possible is false, sql and task are empty strings. When possible is true, reason is an empty string.
 - reason and outline are in {language}.
@@ -69,8 +70,9 @@ def analyst_form():
             "outline": {"type": "array", "items": {"type": "string"}},
             "sql": {"type": "string", "description": "one SELECT; empty when possible is false"},
             "task": {"type": "string", "enum": choices(task_ids() + [NONE]), "description": "a chart rule; empty when possible is false"},
+            "chart": {"type": "string", "enum": choices(CHART_TYPES + [NONE]), "description": "the chart the person named, or empty"},
         },
-        "required": ["possible", "reason", "missing_columns", "nearest_columns", "outline", "sql", "task"],
+        "required": ["possible", "reason", "missing_columns", "nearest_columns", "outline", "sql", "task", "chart"],
         "additionalProperties": False,
     }
 

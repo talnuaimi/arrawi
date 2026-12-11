@@ -224,3 +224,43 @@ def test_a_title_in_the_wrong_language_is_caught_too():
     frame = pd.DataFrame({"area": ["A", "B"], "n": [1, 2]})
     card, sent = _card_with("SELECT area, n FROM t", "", frame, answer_in="ar", replies=[mixed, arabic])
     assert card.title == "ارتفعت المبيعات" and len([s for s, _ in sent if s == "writer"]) == 2
+
+
+def test_a_year_in_the_table_name_counts_as_found():
+    import arrawi
+    frame = pd.DataFrame({"fee": [1000000, 2590400]})
+    sent = []
+
+    def model(system, message, form, step=None):
+        if step == "analyst":
+            return {"possible": True, "reason": "", "missing_columns": [], "nearest_columns": [], "outline": ["x"],
+                    "sql": "SELECT SUM(fee) AS total FROM arrivals_summer2025", "task": "n.total"}
+        return {"title": "Summer 2025 fees total 3,590,400", "subtitle": "Fees", "text": "Fees in summer 2025 add up to 3,590,400.", "unit": ""}
+    arrawi.use(model=model)
+    card = arrawi.Table(frame, name="arrivals_summer2025").ask("Total fees?")
+    assert not any(c.startswith("Numbers not found") for c in card.checks)
+
+
+def _named_chart_card(chart, sql, frame):
+    import arrawi
+
+    def model(system, message, form, step=None):
+        if step == "analyst":
+            assert "chart" in form["properties"]
+            return {"possible": True, "reason": "", "missing_columns": [], "nearest_columns": [], "outline": ["x"], "sql": sql,
+                    "task": "c.shares", "chart": chart}
+        return {"title": "Result", "subtitle": "Measured", "text": "A result.", "unit": ""}
+    arrawi.use(model=model)
+    return arrawi.Table(frame, name="t").ask("Draw a chart")
+
+
+def test_a_chart_named_in_the_question_comes_back():
+    frame = pd.DataFrame({"gender": ["F", "M", "T"], "n": [3, 2, 1]})
+    card = _named_chart_card("column", "SELECT gender, n FROM t", frame)
+    assert card.chart.plan.chart_type == "column" and card.asked_chart == "column"
+
+
+def test_a_named_chart_that_cannot_be_drawn_says_so_plainly():
+    frame = pd.DataFrame({"n": [3, 2, 1]})
+    card = _named_chart_card("line", "SELECT SUM(n) AS n FROM t", frame)
+    assert card.chart.plan.chart_type == "number" and "A line chart does not fit this result" in card.chart.plan.notes[0]

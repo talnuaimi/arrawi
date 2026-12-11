@@ -46,6 +46,7 @@ def analyse(card, correction=None):
             card.outline = list(reply.get("outline") or [])
             return
         card.outline, card.sql, card.task = list(reply.get("outline") or []), reply.get("sql"), reply.get("task")
+        card.asked_chart = _known_chart(reply.get("chart"))        # a chart the person named in the question, used first
         card.query_by = "model"
         try:
             result, warnings, facts = guard.run(card.sql, card.source)
@@ -187,6 +188,8 @@ def facts_for_writer(card):
 
 def extra_numbers(card):
     extra = [card.facts.get("rows_in_table"), card.facts.get("rows_used"), card.facts.get("rows_in_result")]
+    if card.sql:                                               # numbers in the query and the table's name: ..._summer2025, WHERE year = 2024
+        extra += [int(n) for n in re.findall(r"\d{1,9}", card.sql)]
     if card.result is not None:
         for column in card.result.columns:                     # numbers inside text values: "summer 2025", "2025/26"
             if _is_text(card.result[column]):
@@ -302,6 +305,12 @@ def _with_separators(text, result, extra=()):
 def _unmarked(text):
     """The model's words without highlight marks: highlighted words are the author's choice, made with reword(text=...)."""
     return re.sub(r"==(.*?)==", r"\1", text).replace("==", "")
+
+
+def _known_chart(value):
+    from .charts.plan import CHART_TYPES
+    value = str(value or "").strip().lower()
+    return value if value in CHART_TYPES else None
 
 
 def _known_task(value):
