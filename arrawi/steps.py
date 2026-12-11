@@ -8,6 +8,7 @@ import pandas as pd
 from . import guard, markup
 from .checks import language_of, numbers_in, unsourced_numbers
 from .model import call
+from .problem import ArrawiProblem
 from .table import LONGEST_NOTE, clip, number_for_model
 from .prompts import ANALYST, LANGUAGE_NAMES, WRITER, analyst_form, task_list, writer_form
 
@@ -83,8 +84,11 @@ def write(card):
     table_text = shown.to_csv(index=False, float_format=number_for_model)
     if long:
         lines = table_text.splitlines()
-        table_text = "\n".join(lines[:half + 1] + [f"... {total - 2 * half} rows in between left out here: they are in the result ..."]
+        table_text = "\n".join(lines[:half + 1] + [f"... {total - 2 * half:,} more rows, not shown to you here (never mention this to the reader) ..."]
                                + lines[half + 1:])
+        summary = _summary_of(card.result)
+        if summary:
+            table_text += "\n\nSummary of all " + f"{total:,} rows (use these for spread, typical values, lowest and highest):\n" + summary
     documented = []
     if card.source is not None and card.context.get("documentation", True):
         for column in card.result.columns:
@@ -104,12 +108,24 @@ def write(card):
         card.log.append(record)
         card.title, card.subtitle, card.text = (str(reply.get(k) or "").strip() for k in ("title", "subtitle", "text"))
         card.title, card.subtitle, card.text = (_unmarked(t) for t in (card.title, card.subtitle, card.text))
-        card.title, card.subtitle, card.text = (_with_separators(t, card.result) for t in (card.title, card.subtitle, card.text))
+        facts = [card.facts.get(k) for k in ("rows_in_table", "rows_used", "rows_in_result")]
+        card.title, card.subtitle, card.text = (_with_separators(t, card.result, facts) for t in (card.title, card.subtitle, card.text))
         card.highlight, card.unit = None, _text_or_none(reply.get("unit"))   # nothing is highlighted unless you ask: redraw(highlight=...)
         problems = word_problems(card)
         if not problems:
             break
         message += "\nYour last answer could not be used: " + " ".join(problems) + "\nWrite it again.\n"
+    wrong_language = f"The text is not in {LANGUAGE_NAMES[card.answer_in]}."
+    if wrong_language in problems:                      # one more try, then a plain refusal: never a card in the wrong language
+        reply, record = call("writer", system, message + f"\nWrite every word in {LANGUAGE_NAMES[card.answer_in]}.\n", writer_form())
+        card.log.append(record)
+        card.title, card.subtitle, card.text = (_unmarked(str(reply.get(k) or "").strip()) for k in ("title", "subtitle", "text"))
+        card.title, card.subtitle, card.text = (_with_separators(t, card.result, facts) for t in (card.title, card.subtitle, card.text))
+        card.unit = _text_or_none(reply.get("unit"))
+        problems = word_problems(card)
+        if wrong_language in problems:
+            raise ArrawiProblem(f"the model wrote in another language, not {LANGUAGE_NAMES[card.answer_in]}, three times. "
+                                "Try again; if it keeps happening, try another model with arrawi.use(model=...).")
     card.checks = [c for c in card.checks if not c.startswith(("Numbers not found", "Too many words", "The text is not in"))]
     card.checks += problems
 
@@ -125,15 +141,43 @@ def sent_to(step, card, described=False):
     if step == "analyst":
         return (["column names and kinds", "number of rows"] + (["documentation"] if documentation else [])
                 + (["summary of each column", "spelling hints if a text value matches nothing"] if stats else []))
-    return (["question, plan and query", f"result (up to {ROWS_TO_WRITER} rows)", "number of rows in the table and used by the query"]
-            + (["documentation of the result's columns"] if described else []) + (["date range of the table"] if stats and card.source is not None and card.source.date_spans() else []))
+    return (["question, plan and query", f"result (up to {ROWS_TO_WRITER} rows: the first and last {ROWS_TO_WRITER // 2}, with a summary of all of them)", "number of rows in the table and used by the query"]
+            + (["documentation of the result's columns"] if described else []) + (["date range of the dates the query used"] if stats and _used_spans(card) else []))
+
+
+def _summary_numbers(result):
+    """{column: {name: value}} for each number column of a long result: count, lowest, quartiles, highest, average."""
+    numbers = {}
+    for column in result.columns:
+        values = result[column]
+        if pd.api.types.is_numeric_dtype(values) and not pd.api.types.is_bool_dtype(values) and values.notna().any():
+            v = values.dropna().astype(float)
+            numbers[column] = {"count": int(len(v)), "lowest": v.min(), "quarter": v.quantile(0.25), "median": v.median(),
+                               "three quarters": v.quantile(0.75), "highest": v.max(), "average": v.mean()}
+    return numbers
+
+
+def _summary_of(result):
+    lines = []
+    for column, facts in _summary_numbers(result).items():
+        lines.append(f"- {column}: " + ", ".join(f"{name} {number_for_model(value)}" for name, value in facts.items()))
+    return "\n".join(lines)
+
+
+def _used_spans(card):
+    """The date ranges of the date columns the query used, when they span more than one day: no trivia about a load date."""
+    if card.source is None:
+        return {}
+    sql = (card.sql or "").lower()
+    return {c: (a, b) for c, (a, b) in card.source.date_spans().items()
+            if a != b and re.search(r"(?<![\w])" + re.escape(str(c).lower()) + r"(?![\w])", sql)}
 
 
 def facts_for_writer(card):
     facts = card.facts
     line = f"\nThe whole table has {facts.get('rows_in_table', 0):,} rows."
     if card.source is not None and card.context.get("stats", True):      # the table's date range is a summary fact
-        spans = card.source.date_spans()
+        spans = _used_spans(card)
         if spans:
             line += " Dates in the table: " + "; ".join(f"{c} from {a} to {b}" for c, (a, b) in spans.items()) + "."
     if "rows_used" in facts:
@@ -143,6 +187,14 @@ def facts_for_writer(card):
 
 def extra_numbers(card):
     extra = [card.facts.get("rows_in_table"), card.facts.get("rows_used"), card.facts.get("rows_in_result")]
+    if card.result is not None:
+        for column in card.result.columns:                     # numbers inside text values: "summer 2025", "2025/26"
+            if _is_text(card.result[column]):
+                for value in card.result[column].dropna().astype(str).head(5000):
+                    extra += [int(n) for n in re.findall(r"\d{1,9}", value)]
+        if len(card.result) > ROWS_TO_WRITER:
+            for facts in _summary_numbers(card.result).values():
+                extra += [float(v) for v in facts.values()]
     if card.source is not None:
         for first, last in card.source.date_spans().values():
             extra += list(range(int(first[:4]), int(last[:4]) + 1))
@@ -214,7 +266,7 @@ MONTH_WORDS = {m for names in (["January", "February", "March", "April", "May", 
                for m in names}
 
 
-def _with_separators(text, result):
+def _with_separators(text, result, extra=()):
     """A number from the result written by the model without separators (2673) gets them (2,673), as in the table
     beside it. Only numbers that are in the result, and never one that may be a year: when the result holds years
     (a date column, or a column named for years) no number from 1000 to 2100 is touched; otherwise one after a
@@ -222,6 +274,7 @@ def _with_separators(text, result):
     if not text:
         return text
     values, has_years = _whole_values(result)
+    values |= {abs(int(n)) for n in extra if isinstance(n, (int, float)) and n == n and abs(n) >= 1000 and float(n).is_integer()}
     if not values:
         return text
 

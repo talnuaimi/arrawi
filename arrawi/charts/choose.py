@@ -123,6 +123,15 @@ def _check_pie(plan, table, kinds, task):
     if len(table) > most or not measures or (table[measures[0]] < 0).any():
         plan.chart_type = "bar"
         plan.notes.append("Bars, not a pie: a pie needs 5 parts or fewer, all zero or more.")
+    elif _not_parts(measures[0]):
+        plan.chart_type = "bar"
+        plan.notes.append(f"Bars, not a pie: {measures[0]!r} looks like an average or a rate, and those are not parts of a whole.")
+
+
+def _not_parts(column):
+    from .views.common import _NOT_ADDITIVE
+    name = str(column).lower()
+    return any(word in name for word in _NOT_ADDITIVE if word not in ("share", "percent", "pct", "نسبة"))
 
 
 def _from_shape(table, kinds):

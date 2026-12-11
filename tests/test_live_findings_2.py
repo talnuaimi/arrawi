@@ -93,7 +93,7 @@ def test_the_writer_sees_the_newest_rows_of_a_long_result():
     frame = pd.DataFrame({"y": [1900 + i for i in range(65) for _ in range(2)]})
     table = arrawi.Table(frame, name="t")
     table.ask("How many books each year?")
-    assert "1964" in seen["message"] and "1900" in seen["message"] and "rows in between left out" in seen["message"]
+    assert "1964" in seen["message"] and "1900" in seen["message"] and "more rows, not shown to you here" in seen["message"]
 
 
 def test_a_mistyped_old_date_is_left_out_not_a_crash():
@@ -146,3 +146,63 @@ def test_a_number_code_named_by_a_count_task_is_drawn_as_counts_not_a_scatter():
     chart = draw(g, task="c.frequency")
     assert chart.plan.chart_type in ("bar", "column") and re.findall(r">([1-6])</text>", chart.svg) == ["1", "2", "3", "4", "5", "6"]
     assert not any("Pearson" in n for n in chart.plan.notes)
+
+
+# From Tufool's first live battery run (findings 2 to 7)
+
+def _card_with(sql, task, frame, text="Counted.", answer_in=None, replies=None):
+    import arrawi
+    sent = []
+
+    def model(system, message, form, step=None):
+        sent.append((step, message))
+        if step == "analyst":
+            return {"possible": True, "reason": "", "missing_columns": [], "nearest_columns": [], "outline": ["x"], "sql": sql, "task": task}
+        if replies:
+            return replies.pop(0)
+        return {"title": "Result", "subtitle": "Measured", "text": text, "unit": ""}
+    arrawi.use(model=model)
+    table = arrawi.Table(frame, name="t")
+    kwargs = {"answer_in": answer_in} if answer_in else {}
+    return table.ask("A question?", **kwargs), sent
+
+
+def test_no_pie_of_averages():
+    chart = draw(pd.DataFrame({"gender": ["F", "M", "T"], "rate": [1.43, 0.23, 0.5]}), task="c.shares")
+    assert chart.plan.chart_type != "pie"
+    frame = pd.DataFrame({"gender": ["F", "M", "F", "M"], "value": [1.0, 2.0, 3.0, 4.0]})
+    card, _ = _card_with("SELECT gender, AVG(value) AS value FROM t GROUP BY gender", "c.shares", frame)
+    assert card.chart.plan.chart_type != "pie"
+
+
+def test_a_long_raw_result_gives_the_writer_a_summary_and_a_gap_line_not_for_the_reader():
+    frame = pd.DataFrame({"v": range(1000)})
+    card, sent = _card_with("SELECT v FROM t", "n.spread", frame)
+    writer = [m for s, m in sent if s == "writer"][0]
+    assert "Summary of all 1,000 rows" in writer and "never mention this to the reader" in writer and "median 499.5" in writer
+
+
+def test_row_counts_in_sentences_get_commas():
+    frame = pd.DataFrame({"v": range(12000)})
+    card, _ = _card_with("SELECT COUNT(*) AS n FROM t WHERE v < 2583", "", frame, text="2583 of the 12000 rows.")
+    assert "2,583" in card.text and "12,000" in card.text
+
+
+def test_numbers_inside_text_values_count_as_found():
+    frame = pd.DataFrame({"season": ["2024/25", "summer 2025"], "goals": [10, 12]})
+    card, _ = _card_with("SELECT season, goals FROM t", "", frame, text="In summer 2025 there were 12 goals, 10 in 2024/25.")
+    assert not any(c.startswith("Numbers not found") for c in card.checks)
+
+
+def test_words_that_stay_in_the_wrong_language_are_refused_plainly():
+    english = {"title": "Sales rose", "subtitle": "Sales by month", "text": "Sales rose in the last month.", "unit": ""}
+    frame = pd.DataFrame({"n": [1, 2]})
+    card, _ = _card_with("SELECT SUM(n) AS n FROM t", "", frame, answer_in="ar", replies=[english] * 3)
+    assert card.status == "failed" and "another language" in card.reason and card.sql
+
+
+def test_the_writer_is_not_told_about_dates_the_query_did_not_use():
+    frame = pd.DataFrame({"loaded": pd.to_datetime(["2021-11-09"] * 3), "day": pd.to_datetime(["2024-01-01", "2024-02-01", "2024-03-01"]), "n": [1, 2, 3]})
+    card, sent = _card_with("SELECT SUM(n) AS n FROM t", "", frame)
+    writer = [m for s, m in sent if s == "writer"][0]
+    assert "2021-11-09" not in writer and "loaded" not in writer.split("Query:")[0]

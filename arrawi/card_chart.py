@@ -1,5 +1,7 @@
 """The card's chart: the first one, picked by code from the analyst's chart rule or the shape of the result,
 and the same chart at another size for a page."""
+import re
+
 import pandas as pd
 
 from . import markup
@@ -25,8 +27,11 @@ def first_chart(card, chart_type=None, plan=None):
     if card.unit and isinstance(card.unit, str) and card.unit.count("{}") == 1:
         extra["unit"] = card.unit
     tries = []
+    averaged = bool(card.sql and re.search(r"\b(avg|average|mean|median)\s*\(", card.sql, re.IGNORECASE))
     if chart_type:
         tries.append({"chart_type": chart_type})
+    elif card.task and averaged and str(card.task).endswith(".shares"):
+        card.checks.append(f"Not drawn as parts of a whole ({card.task}): the query takes averages, and averages are not parts of a whole.")
     elif card.task:
         tries.append({"task": card.task})
     tries.append({})
