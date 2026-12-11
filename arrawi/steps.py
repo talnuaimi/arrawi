@@ -127,8 +127,29 @@ def write(card):
         if wrong_language in problems:
             raise ArrawiProblem(f"the model wrote in another language, not {LANGUAGE_NAMES[card.answer_in]}, three times. "
                                 "Try again; if it keeps happening, try another model with arrawi.use(model=...).")
-    card.checks = [c for c in card.checks if not c.startswith(("Numbers not found", "Too many words", "The text is not in"))]
+    problems = _within_words(card, problems)
+    card.checks = [c for c in card.checks if not c.startswith(("Numbers not found", "Too many words", "The text is not in",
+                                                               "Last sentence"))]
     card.checks += problems
+
+
+def _within_words(card, problems):
+    """A text still over its word limit after the retries loses whole sentences from the end, while one is left:
+    the words limit holds, and no sentence is cut in the middle or changed. Said on the card."""
+    most = card.words["text"]
+    if markup.word_count(card.text) <= most:
+        return problems
+    sentences = re.findall(r".+?(?:[.!?؟](?=\s|$)|$)\s*", card.text.strip(), re.DOTALL)
+    dropped = 0
+    while len(sentences) > 1 and markup.word_count("".join(sentences)) > most:
+        sentences.pop()
+        dropped += 1
+    if not dropped or markup.word_count("".join(sentences)) > most:
+        return problems
+    before = markup.word_count(card.text)
+    card.text = "".join(sentences).strip()
+    problems = word_problems(card)
+    return problems + [f"Last sentence{'s' if dropped > 1 else ''} of the text left out: it had {before} words, most {most}."]
 
 
 def sent_to(step, card, described=False):
@@ -211,7 +232,8 @@ def word_problems(card):
         missing = []
         asked = _asked_numbers(card)
         for part in (card.title, card.subtitle, card.text):
-            missing += unsourced_numbers(part, card.result, extra_numbers(card) + asked, counts=asked)
+            missing += unsourced_numbers(part, card.result, extra_numbers(card) + asked, counts=asked,
+                                         totals=[card.facts.get("rows_in_table"), card.facts.get("rows_used")])
         if missing:
             problems.append("Numbers not found in the result: " + ", ".join(dict.fromkeys(missing)) + ".")
     if any(part and language_of(markup.plain(part), _names_in(card.result)) not in (None, card.answer_in)

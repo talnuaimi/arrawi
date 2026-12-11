@@ -61,11 +61,17 @@ def _colour_is_a_column(options, table):
         raise ChartProblem(f"colour= takes a colour, such as colour=\"teal\". For a colour for each group of {value}, write breakdown={value!r}.")
 
 
-def codes_as_names(table, kinds, task=None):
-    """When the task names a category (such as c.frequency, a count for each name) and the result has no name column,
-    a short run of different whole numbers in the first column (generation 1 to 6) is the names, in their own order:
-    drawn as the count chart the task asks for, never as a scatter with a correlation."""
-    if not task or not str(task).split(".")[0].startswith("c") or len(table.columns) < 2:
+NAME_CHARTS = ("bar", "column", "pie", "dot", "line", "area")
+
+
+def codes_as_names(table, kinds, task=None, chart_type=None):
+    """When the task names a category (such as c.frequency, a count for each name), or the person asked for a chart of
+    names (a bar, column, pie, dot, line or area chart), and the result has no name column, a short run of different whole numbers
+    in the first column (generation 1 to 6) is the names, in their own order: drawn as the count chart asked for,
+    never as a scatter with a correlation."""
+    named = chart_type is not None and chart_name(chart_type) in NAME_CHARTS
+    by_task = chart_type is None and task and str(task).split(".")[0].startswith("c")
+    if not (named or by_task) or len(table.columns) < 2:
         return kinds
     if any(kinds.get(c) in ("C", "T") for c in table.columns):
         return kinds
@@ -96,8 +102,7 @@ def draw(table, chart_type=None, *, task=None, size=(2, 1), lang="en", documenta
     check_option_names(options)
     lang = _language(lang)
     kinds = column_types(table, documentation)
-    if chart_type is None and "chart_type" not in options:
-        kinds = codes_as_names(table, kinds, task)
+    kinds = codes_as_names(table, kinds, task, chart_type if chart_type is not None else options.get("chart_type"))
     if chart_type is None and "chart_type" in options:
         chart_type = options.pop("chart_type")
     if chart_type is None:
@@ -266,6 +271,9 @@ class Chart:
                     elif name not in ROLES:
                         values[name] = Plan.__dataclass_fields__[name].default
                 given = [g for g in kept if g not in ("x", "y")]
+                if new_type == "pie" and "top" not in options and (values.get("top") or 0) >= len(self.table):
+                    values["top"] = None                                # "every row" (top 10 of 10) is not 10 slices: the pie keeps its own
+                    given = [g for g in given if g != "top"]
                 for name in ("breakdown", "panels"):
                     if name not in ACCEPTS[new_type]:
                         values[name] = None

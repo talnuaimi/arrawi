@@ -264,3 +264,73 @@ def test_a_named_chart_that_cannot_be_drawn_says_so_plainly():
     frame = pd.DataFrame({"n": [3, 2, 1]})
     card = _named_chart_card("line", "SELECT SUM(n) AS n FROM t", frame)
     assert card.chart.plan.chart_type == "number" and "A line chart does not fit this result" in card.chart.plan.notes[0]
+
+
+# Re-check run (11 Dec): the same questions through table.ask, the way the live notebook asks them
+
+
+def _asked_card(frame, sql, question, task="", chart="", words=None, name="t"):
+    import arrawi
+    reply = words or {"title": "Result", "subtitle": "Measured", "text": "A result.", "unit": ""}
+
+    def model(system, message, form, step=None):
+        if step == "analyst":
+            return {"possible": True, "reason": "", "missing_columns": [], "nearest_columns": [], "outline": ["x"], "sql": sql,
+                    "task": task, "chart": chart}
+        return dict(reply)
+    arrawi.use(model=model)
+    return arrawi.Table(frame, name=name).ask(question)
+
+
+GENERATIONS = pd.DataFrame({"generation": [1] * 6 + [2] * 4 + [3] * 5 + [4] * 3 + [5] * 6 + [6] * 2, "name": list("abcdefghijklmnopqrstuvwxyz")})
+PER_GENERATION = "SELECT generation AS generation, COUNT(*) AS {} FROM t WHERE generation IS NOT NULL GROUP BY generation ORDER BY generation"
+
+
+@pytest.mark.parametrize("task,chart,expected", [("c.frequency", "column", "column"), ("c.frequency", "", "bar"),
+                                                 ("c.frequency", "bar", "bar"), ("", "column", "column"),
+                                                 ("c.frequency", "line", "line"), ("", "pie", "pie")])
+@pytest.mark.parametrize("count", ["count", "pokemon_count"])
+def test_a_count_for_each_number_code_asked_through_ask_is_never_a_scatter(task, chart, expected, count):
+    card = _asked_card(GENERATIONS, PER_GENERATION.format(count), "chart of the number of pokemon per generation", task, chart)
+    assert card.chart.plan.chart_type == expected
+    assert not any("correlation" in note or "does not fit" in note for note in card.chart.plan.notes)
+    assert not any("did not fit" in check for check in card.checks)
+
+
+def test_a_share_of_the_rows_in_the_table_is_found():
+    frame = pd.DataFrame({"language": ["ara"] * 2583 + ["eng"] * 7417})
+    words = {"title": "2,583 Arabic books", "subtitle": "Of all books",
+             "text": "There are 2,583 Arabic books out of 10,000, about 26% of all books.", "unit": ""}
+    card = _asked_card(frame, "SELECT COUNT(*) AS value FROM t WHERE language = 'ara'", "How many books are in Arabic?", "n.total",
+                       words=words)
+    assert not any(check.startswith("Numbers not found") for check in card.checks)
+    words["text"] = "There are 2,583 Arabic books out of 10,000, about 41% of all books."
+    card = _asked_card(frame, "SELECT COUNT(*) AS value FROM t WHERE language = 'ara'", "How many books are in Arabic?", "n.total",
+                       words=words)
+    assert "Numbers not found in the result: 41%." in card.checks
+
+
+def test_a_top_10_asked_for_shows_all_10_even_on_a_full_card():
+    frame = pd.DataFrame({"community": [f"Community number {i}" for i in range(30)], "spaces": [10000 - 300 * i for i in range(30)]})
+    long_words = {"title": "Community number 0 has the most parking spaces, well ahead of the rest of the list",
+                  "subtitle": "The ten communities with the most parking spaces in the city",
+                  "text": "Community number 0 has 10,000 spaces, followed by Community number 1 and Community number 2. The rest of the ten "
+                          "trail some way behind the first three on the list.", "unit": ""}
+    sql = "SELECT community, SUM(spaces) AS spaces FROM t GROUP BY community ORDER BY spaces DESC LIMIT 10"
+    card = _asked_card(frame, sql, "Top 10 communities with the most parking spaces", "cn.rank", words=long_words)
+    assert card.chart.plan.chart_type == "bar" and not any("of 10 shown" in note for note in card.chart.plan.notes)
+    pie = card.redraw(chart_type="pie")
+    assert pie.chart.plan.top is None                                        # a pie keeps its own few slices
+    unasked = _asked_card(frame, sql, "Which communities have the most parking spaces?", "cn.rank", words=long_words)
+    assert unasked.chart.plan.top is None                                    # 10 not asked for: the card fits what it can
+
+
+def test_a_text_over_its_word_limit_after_the_retries_loses_its_last_sentence():
+    frame = pd.DataFrame({"gender": ["F", "M"], "n": [3, 2]})
+    words = {"title": "Women lead", "subtitle": "Count by gender",
+             "text": "Women number 3 and men number 2, so women lead by one in this small table of people counted here today. "
+                     "Men are fewer than women in every part of the table that we were given to look at here. "
+                     "The table holds only two groups.", "unit": ""}
+    card = _asked_card(frame, "SELECT gender, n FROM t", "Who leads?", "cn.rank", words=words)
+    assert card.text.endswith("given to look at here.") and not any(c.startswith("Too many words") for c in card.checks)
+    assert any(c.startswith("Last sentence of the text left out: it had ") and c.endswith("most 40.") for c in card.checks)

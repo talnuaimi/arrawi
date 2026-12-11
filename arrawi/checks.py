@@ -102,7 +102,7 @@ def _is_share(name, column):
     return len(column) > 0 and bool(np.all(np.abs(column) <= 100)) and bool(np.any(column != np.round(column)))
 
 
-def sources(result, extra=(), asked=()):
+def sources(result, extra=(), asked=(), totals=()):
     """Every number an answer may use, in two lists: (plain numbers, percentages).
 
     Plain: the result's numbers, totals, averages, medians, row counts, the dates' parts, numbers inside names,
@@ -165,14 +165,18 @@ def sources(result, extra=(), asked=()):
                     percent += [((a - b) / np.abs(b) * 100).ravel(), (a / b * 100).ravel()]   # "sold 41% of those listed"
     given = np.array([float(v) for v in extra if v is not None], dtype=float)
     wanted = np.array([float(v) for v in asked if v is not None], dtype=float)
+    whole = np.array([float(v) for v in totals if v], dtype=float)
+    if 0 < len(base) <= 20 and len(whole):                             # "2,583 of the 10,000 books, about 26%": a short result
+        percent.append((base[:, None] / whole[None, :] * 100).ravel())   # as a share of the rows the writer was told of
     return _finite(plain + [given, wanted]), _finite(percent + [wanted])
 
 
-def unsourced_numbers(text, result, extra=(), counts=()):
+def unsourced_numbers(text, result, extra=(), counts=(), totals=()):
     """The numbers in the text that do not come from the result, as written.
 
     extra: other numbers the text may use (row counts of the table, the years the data covers).
     counts: small whole numbers the question or the query asked for ("top 5"), allowed as counts.
+    totals: row counts the writer was told (rows in the table); a short result may be written as a share of them.
     A number written with a minus sign must be below zero in the result; a number written without one may be
     the size of a fall ("fell by 120" for -120)."""
     lists = None
@@ -182,7 +186,7 @@ def unsourced_numbers(text, result, extra=(), counts=()):
         if value in free and not is_percent and "." not in written:
             continue
         if lists is None:
-            signed = sources(result, extra, counts)
+            signed = sources(result, extra, counts, totals)
             lists = [(allowed, np.unique(np.abs(allowed))) for allowed in signed]
         signed, sizes = lists[1] if is_percent else lists[0]
         allowed = signed if written.lstrip().startswith("-") else sizes
