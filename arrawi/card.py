@@ -109,6 +109,7 @@ def _looks_like_sql(question):
 def _finish(card, chart_type=None):
     """Words and chart for a card whose query has run. If one of them fails, the card is still given back, with the
     query and its result on it, so the work is not lost; card.reason says which step failed."""
+    chart_type = chart_type or getattr(card, "asked_chart", None)
     for name, step in (("words", lambda: card._write()), ("chart", lambda: card._draw(chart_type=chart_type))):
         try:
             step()
@@ -134,6 +135,7 @@ class Card:
         self.status, self.reason = "new", ""
         self.missing_columns, self.nearest_columns = [], []
         self.outline, self.sql, self.task = [], None, None
+        self.asked_chart = None                                  # a chart the person named in the question
         self.query_by = None                 # who wrote the query: "model" or "you"
         self.failed_step = None              # "words" or "chart" when the query ran but a later step failed
         self.result, self.facts = None, {}
@@ -317,7 +319,7 @@ class Card:
                 "language_given": self.language_given, "status": self.status, "reason": self.reason,
                 "missing_columns": self.missing_columns, "nearest_columns": self.nearest_columns,
                 "title": self.title, "subtitle": self.subtitle, "text": self.text, "highlight": self.highlight, "unit": self.unit,
-                "outline": self.outline, "sql": self.sql, "task": self.task, "query_by": self.query_by,
+                "outline": self.outline, "sql": self.sql, "task": self.task, "asked_chart": self.asked_chart, "query_by": self.query_by,
                 "failed_step": self.failed_step, "facts": self.facts, "result": result,
                 "chart": self.chart.plan.to_dict() if self.chart is not None else None,
                 "chart_style": self.chart.style_changes() if self.chart is not None else {},
@@ -374,7 +376,7 @@ class Card:
         card = cls(saved["question"], table=table, asked_in=saved["asked_in"], answer_in=saved["answer_in"],
                    size=tuple(saved.get("size", (2, 1))), words=saved.get("words"), context=saved.get("context"))
         for name in ("language_given", "status", "reason", "missing_columns", "nearest_columns", "title", "subtitle", "text",
-                     "highlight", "unit", "outline", "sql", "task", "query_by", "failed_step", "facts", "checks", "changes",
+                     "highlight", "unit", "outline", "sql", "task", "asked_chart", "query_by", "failed_step", "facts", "checks", "changes",
                      "settings", "data", "log", "made"):
             if name in saved:
                 setattr(card, name, saved[name])

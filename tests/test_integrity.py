@@ -418,7 +418,8 @@ def test_pictures_of_number_table_and_date_range_cards_show_their_content(tmp_pa
 # ----------------------------------------------------------------------------------------------------------------------
 def switch_ask(**settings):
     frame = pd.DataFrame({"kind": ["Flat", "Villa", "Flat"], "day": pd.to_datetime(["2020-01-01", "2022-06-01", "2024-01-01"]), "n": [1, 2, 3]})
-    model = StandIn(lambda attempt: "SELECT SUM(n) AS n FROM data WHERE kind = 'flat'" if attempt == 1 else "SELECT SUM(n) AS n FROM data WHERE kind = 'Flat'")
+    model = StandIn(lambda attempt: "SELECT SUM(n) AS n FROM data WHERE kind = 'flat' AND day IS NOT NULL" if attempt == 1
+                    else "SELECT SUM(n) AS n FROM data WHERE kind = 'Flat' AND day IS NOT NULL")
     arrawi.use(model=model)
     table = arrawi.Table(frame, documentation={"kind": "KIND-DOCUMENTED", "n": "N-DOCUMENTED"})
     card = table.ask("How many flats?", **settings)
@@ -431,7 +432,7 @@ def test_with_both_switches_on_every_step_gets_documentation_and_summary():
     assert "N-DOCUMENTED" in writer and "2020-01-01" in writer
     assert card.context["sent"]["analyst"] == ["column names and kinds", "number of rows", "documentation", "summary of each column",
                                                "spelling hints if a text value matches nothing"]
-    assert "documentation of the result's columns" in card.context["sent"]["writer"] and "date range of the table" in card.context["sent"]["writer"]
+    assert "documentation of the result's columns" in card.context["sent"]["writer"] and "date range of the dates the query used" in card.context["sent"]["writer"]
     assert "Sent to the model" in card.workings_html()
 
 
@@ -442,9 +443,9 @@ def test_stats_off_sends_no_fact_about_the_tables_values_to_any_step_or_retry():
     assert "2020" not in analyst + writer and "2024" not in analyst + writer         # no date range, to either step
     assert "KIND-DOCUMENTED" in analyst and "N-DOCUMENTED" in writer                  # documentation is its own switch
     assert card.context["sent"]["analyst"] == ["column names and kinds", "number of rows", "documentation"]
-    assert "date range of the table" not in card.context["sent"]["writer"]
+    assert "date range of the dates the query used" not in card.context["sent"]["writer"]
     again = card.reword(max_words=30)                                               # a later step keeps to the same switches
-    assert again.context["stats"] is False and "date range of the table" not in again.context["sent"]["writer"]
+    assert again.context["stats"] is False and "date range of the dates the query used" not in again.context["sent"]["writer"]
 
 
 def test_documentation_off_sends_no_documentation_to_any_step():

@@ -3,6 +3,7 @@ import html
 import json
 import math
 import os
+import re
 
 import pandas as pd
 
@@ -61,6 +62,26 @@ def _colour_is_a_column(options, table):
         raise ChartProblem(f"colour= takes a colour, such as colour=\"teal\". For a colour for each group of {value}, write breakdown={value!r}.")
 
 
+def codes_as_names(table, kinds, task=None):
+    """A short run of whole numbers in the first column (generation 1 to 6, level 1 to 10) beside a number is a set
+    of names in their own order, not a measure: drawn as columns, never as a scatter with a correlation. Also when
+    the task names a category (c.frequency) and the result has no name column."""
+    if len(table.columns) < 2 or any(kinds.get(c) in ("C", "T") for c in table.columns):
+        return kinds
+    first = table.columns[0]
+    values = pd.to_numeric(table[first], errors="coerce")
+    if values.isna().any() or len(values) > 30 or len(values) < 2 or not (values == values.round()).all() or values.duplicated().any():
+        return kinds
+    ordered = values.sort_values().astype(int).tolist()
+    steps_of_one = all(b - a == 1 for a, b in zip(ordered, ordered[1:]))
+    named = bool(task) and str(task).split(".")[0].startswith("c")
+    code_like = re.search(r"(generation|gen|level|grade|rank|class|group|tier|stage|round|season|phase|category|code|type|"
+                          r"جيل|مستوى|درجة|مرحلة|فئة|رمز|نوع)", str(first).lower()) is not None
+    if named or (steps_of_one and code_like):
+        kinds = {**kinds, first: "C"}
+    return kinds
+
+
 def draw(table, chart_type=None, *, task=None, size=(2, 1), lang="en", documentation=None, style=None, title="", subtitle="",
          colours=None, **options):
     """Draw one chart from a result table.
@@ -81,6 +102,8 @@ def draw(table, chart_type=None, *, task=None, size=(2, 1), lang="en", documenta
     check_option_names(options)
     lang = _language(lang)
     kinds = column_types(table, documentation)
+    if chart_type is None and "chart_type" not in options:
+        kinds = codes_as_names(table, kinds, task)
     if chart_type is None and "chart_type" in options:
         chart_type = options.pop("chart_type")
     if chart_type is None:

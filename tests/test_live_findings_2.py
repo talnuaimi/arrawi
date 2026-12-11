@@ -93,7 +93,7 @@ def test_the_writer_sees_the_newest_rows_of_a_long_result():
     frame = pd.DataFrame({"y": [1900 + i for i in range(65) for _ in range(2)]})
     table = arrawi.Table(frame, name="t")
     table.ask("How many books each year?")
-    assert "1964" in seen["message"] and "1900" in seen["message"] and "rows in between left out" in seen["message"]
+    assert "1964" in seen["message"] and "1900" in seen["message"] and "more rows, not shown to you here" in seen["message"]
 
 
 def test_a_mistyped_old_date_is_left_out_not_a_crash():
