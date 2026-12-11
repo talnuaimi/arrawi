@@ -2,7 +2,7 @@
 
 Data narratives in Arabic and English. Ask a question about a table; get a card with the answer, a chart and the workings.
 
-**Early release (0.1.2).** The tests run on recorded sample replies, without a key. Runs against a live model are only
+**Early release (0.1.3).** The tests run on recorded sample replies, without a key. Runs against a live model are only
 starting, so expect rough edges and please report them as issues.
 
 ## Install

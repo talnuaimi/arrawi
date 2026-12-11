@@ -203,7 +203,8 @@ def facts_for_writer(card):
         if spans:
             line += " Dates in the table: " + "; ".join(f"{c} from {a} to {b}" for c, (a, b) in spans.items()) + "."
     if "rows_used" in facts:
-        line += f" The query used {facts['rows_used']:,} of them."
+        line += (f" Rows that passed the query's filters: {facts['rows_used']:,} (counted before any grouping or LIMIT,"
+                 " so not what the result's rows cover).")
     return line + "\n"
 
 
