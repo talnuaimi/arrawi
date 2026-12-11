@@ -61,6 +61,21 @@ def _colour_is_a_column(options, table):
         raise ChartProblem(f"colour= takes a colour, such as colour=\"teal\". For a colour for each group of {value}, write breakdown={value!r}.")
 
 
+def codes_as_names(table, kinds, task=None):
+    """When the task names a category (such as c.frequency, a count for each name) and the result has no name column,
+    a short run of different whole numbers in the first column (generation 1 to 6) is the names, in their own order:
+    drawn as the count chart the task asks for, never as a scatter with a correlation."""
+    if not task or not str(task).split(".")[0].startswith("c") or len(table.columns) < 2:
+        return kinds
+    if any(kinds.get(c) in ("C", "T") for c in table.columns):
+        return kinds
+    first = table.columns[0]
+    values = pd.to_numeric(table[first], errors="coerce")
+    if values.isna().any() or not 2 <= len(values) <= 30 or not (values == values.round()).all() or values.duplicated().any():
+        return kinds
+    return {**kinds, first: "C"}
+
+
 def draw(table, chart_type=None, *, task=None, size=(2, 1), lang="en", documentation=None, style=None, title="", subtitle="",
          colours=None, **options):
     """Draw one chart from a result table.
@@ -81,6 +96,8 @@ def draw(table, chart_type=None, *, task=None, size=(2, 1), lang="en", documenta
     check_option_names(options)
     lang = _language(lang)
     kinds = column_types(table, documentation)
+    if chart_type is None and "chart_type" not in options:
+        kinds = codes_as_names(table, kinds, task)
     if chart_type is None and "chart_type" in options:
         chart_type = options.pop("chart_type")
     if chart_type is None:

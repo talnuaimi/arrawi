@@ -133,3 +133,16 @@ def test_long_names_under_columns_are_slanted_not_cut():
 def test_one_number_redrawn_says_what_to_do():
     with pytest.raises(ChartProblem, match="single number"):
         draw(pd.DataFrame({"value": [5]})).redraw(chart_type="bar")
+
+
+def test_the_analyst_is_told_to_use_names_in_the_answer_language():
+    from arrawi.prompts import ANALYST
+    assert "name_ar and name_en" in ANALYST.format(language="Arabic", table="t", tasks="")
+
+
+def test_a_number_code_named_by_a_count_task_is_drawn_as_counts_not_a_scatter():
+    import re
+    g = pd.DataFrame({"generation": [1, 2, 3, 4, 5, 6], "pokemon_count": [166, 106, 160, 121, 165, 82]})
+    chart = draw(g, task="c.frequency")
+    assert chart.plan.chart_type in ("bar", "column") and re.findall(r">([1-6])</text>", chart.svg) == ["1", "2", "3", "4", "5", "6"]
+    assert not any("Pearson" in n for n in chart.plan.notes)

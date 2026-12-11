@@ -47,6 +47,7 @@ Rules:
 - Write text values exactly as they appear in the data (the listed values show the spelling and capitals).
 - A single number is one row. Time goes in time order; other groups largest first.
 - task: the chart rule that fits the result, from the list below. Put the result columns in the order the task gives.
+- If the table has the same names in two languages (such as name_ar and name_en), use the column in {language} for names in the result.
 - When possible is false, sql and task are empty strings. When possible is true, reason is an empty string.
 - reason and outline are in {language}.
 
