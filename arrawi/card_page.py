@@ -25,10 +25,13 @@ LABELS = {
 }
 
 
-def card_html(card, size=None, chart=None, with_result=False):
+def card_html(card, size=None, chart=None, with_result=False, author=False):
     """The card for a page: the answer first. size is the place it gets on the grid.
     with_result: the result under the words, closed, so a number pointed at can mark its cells (a card on its own;
-    on a dashboard's grid the words still say the row and column)."""
+    on a dashboard's grid the words still say the row and column).
+    author: the notebook view for the person making the card, which also names any number that could not be traced
+    to the result. A published page (saved card, dashboard, narrative, picture) shows only the traced numbers; the
+    untraced ones are listed in its folded workings, and card.checks keeps them all."""
     size = card_size(size or card.size)
     labels = LABELS[card.lang]
     direction = "rtl" if card.lang == "ar" else "ltr"
@@ -48,8 +51,8 @@ def card_html(card, size=None, chart=None, with_result=False):
     title = f"<h2 class='ar-title'>{markup.inline(card.title, card.lang)}</h2>" if card.title else ""
     subtitle = f"<p class='ar-subtitle'>{markup.inline(card.subtitle, card.lang)}</p>" if card.subtitle else ""
     key = number_sources.new_key()
-    text = f"<p class='ar-text'>{number_sources.marked(markup.inline(card.text, card.lang), card, key)}</p>" if card.text else ""
-    line = number_sources.unchecked_line(card)              # the same numbers as the card's own check, said calmly in grey
+    text = f"<p class='ar-text'>{number_sources.marked(markup.inline(card.text, card.lang), card, key, author)}</p>" if card.text else ""
+    line = number_sources.unchecked_line(card) if author else ""     # for the author only: the same numbers as the card's own check
     if line:
         text += f"<p class='ar-note'>{line}</p>"
     picture = ""
@@ -153,7 +156,7 @@ def repr_html(card):
     shown = (f"<div style='max-width:{width:.0f}px;margin:6px 0 0 0;font-size:12px;font-family:&quot;{style['font']}&quot;, sans-serif;color:{style['muted_colour']}' dir='ltr'>"
              f"{html.escape(LABELS[card.lang]['as_code'])}:<pre dir='ltr' style='white-space:pre-wrap;font-size:12px;background:#f4f4f4;"
              f"padding:6px 8px;margin:4px 0 0;color:#1A1A1A'>{html.escape(code)}</pre></div>") if code else ""
-    return for_notebook(f"<style>{chart_css(style)}{card_css(style)}</style><div class='ar-grid'>{card_html(card, with_result=True)}</div>"
+    return for_notebook(f"<style>{chart_css(style)}{card_css(style)}</style><div class='ar-grid'>{card_html(card, with_result=True, author=True)}</div>"
                         f"{shown}<div style='max-width:{width:.0f}px'>{workings_html(card)}</div>", style["font"])
 
 

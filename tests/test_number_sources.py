@@ -72,17 +72,6 @@ def test_marks_have_words_for_people_without_a_mouse_or_script(cards):
     assert "class='ar-sources'" in html and "data-cell=" in html and "<script>" in html
 
 
-def test_unchecked_number_is_grey_words_not_red(cards):
-    html = card_page.card_html(cards["odd"], with_result=True)
-    assert "Not checked against the result: <bdi dir='ltr'>15%</bdi>" in html
-    assert "ar-n-unchecked" in html
-    assert "ar-highlight" not in html.split("Not checked")[0][-200:]
-    css = number_sources.CSS
-    unchecked_rule = [line for line in css.splitlines() if "ar-n-unchecked" in line]
-    assert all("red" not in line and "wavy" not in line for line in unchecked_rule)
-    assert "?" not in re.sub(r"<script.*?</script>", "", html, flags=re.S).split("Not checked")[1][:80]
-
-
 def test_no_unchecked_line_when_every_number_is_checked(cards):
     assert "Not checked" not in card_page.card_html(cards["top"], with_result=True)
     assert number_sources.unchecked_line(cards["top"]) == ""
@@ -93,35 +82,6 @@ def test_arabic_unchecked_line():
         lang = "ar"
         checks = ["Numbers not found in the result: 58%."]
     assert number_sources.unchecked_line(Fake()).startswith("لم يُتحقّق منه مقابل النتيجة")
-
-
-def test_saved_page_has_the_result_table_dashboard_does_not(cards, tmp_path):
-    page = tmp_path / "card.html"
-    cards["top"].save(str(page))
-    assert "class='ar-sources'" in page.read_text(encoding="utf-8")
-    dash = tmp_path / "dash.html"
-    arrawi.Dashboard(title="Flats", layout="A B", cards={"A": cards["top"], "B": cards["odd"]}, file=str(dash))
-    text = dash.read_text(encoding="utf-8")
-    assert "ar-n-checked" in text and "Not checked against the result" in text
-    assert "class='ar-sources'" not in text
-
-
-def test_narrative_marks_numbers_and_says_not_checked(cards, tmp_path):
-    file = tmp_path / "story.html"
-    arrawi.Narrative(title="Flats", cards=[cards["top"], cards["odd"], cards["price"]], file=str(file))
-    text = file.read_text(encoding="utf-8")
-    assert text.count("class='ar-sources'") == 3
-    assert "Not checked against the result: <bdi dir='ltr'>15%</bdi>" in text
-    assert "لم يُتحقّق" not in text   # the unchecked number is in the English card only
-
-
-def test_saved_picture_says_not_checked_in_grey(cards, tmp_path):
-    file = tmp_path / "odd.svg"
-    cards["odd"].save(str(file))
-    svg = file.read_text(encoding="utf-8")
-    assert "Not checked against the result: 15%" in svg
-    line = [part for part in svg.split("<text") if "Not checked against" in part][0]
-    assert "#C9442B" not in line
 
 
 def test_nothing_sent_or_checked_changes(cards):
@@ -143,6 +103,48 @@ def test_small_whole_numbers_are_free_and_unmarked():
     found = kinds(Fake())
     assert found.get("420") == "tied"
     assert "3" not in found or found["3"] in ("free", "tied")
+
+
+# ---- Tufool, 12 Dec: the reader sees only the traced numbers; the author sees the list ---------------------------------
+def test_the_author_sees_the_unchecked_number_in_grey_not_red(cards):
+    html = cards["odd"]._repr_html_()
+    assert "Not checked against the result: <bdi dir='ltr'>15%</bdi>. Only you see this line" in html
+    assert "ar-n-unchecked" in html
+    unchecked_rule = [line for line in number_sources.CSS.splitlines() if "ar-n-unchecked" in line]
+    assert all("red" not in line and "wavy" not in line for line in unchecked_rule)
+
+
+def test_a_published_page_says_nothing_about_unchecked_numbers(cards, tmp_path):
+    page = tmp_path / "card.html"
+    cards["odd"].save(str(page))
+    saved = page.read_text(encoding="utf-8")
+    words = saved.split("<p class='ar-text'>")[1].split("</p>")[0]
+    assert "Not checked against" not in saved and "class='ar-n ar-n-unchecked" not in saved and "15%" in words
+    assert "Numbers not found in the result: 15%." in saved                     # in the folded workings, for anyone who opens them
+    assert cards["odd"].checks == ["Numbers not found in the result: 15%."]       # the record is kept as it was
+    assert "class='ar-sources'" in saved and "ar-n-checked" in saved
+
+
+def test_dashboard_marks_traced_numbers_without_a_table_or_a_not_checked_line(cards, tmp_path):
+    dash = tmp_path / "dash.html"
+    arrawi.Dashboard(title="Flats", layout="A B", cards={"A": cards["top"], "B": cards["odd"]}, file=str(dash))
+    text = dash.read_text(encoding="utf-8")
+    assert "ar-n-checked" in text and "class='ar-sources'" not in text
+    assert "Not checked against" not in text and "class='ar-n ar-n-unchecked" not in text
+
+
+def test_narrative_marks_traced_numbers_and_says_nothing_about_the_rest(cards, tmp_path):
+    file = tmp_path / "story.html"
+    arrawi.Narrative(title="Flats", cards=[cards["top"], cards["odd"], cards["price"]], file=str(file))
+    text = file.read_text(encoding="utf-8")
+    assert text.count("class='ar-sources'") == 3 and "ar-n-checked" in text
+    assert "Not checked against" not in text and "لم يُتحقّق" not in text and "class='ar-n ar-n-unchecked" not in text
+
+
+def test_saved_picture_matches_the_published_page(cards, tmp_path):
+    file = tmp_path / "odd.svg"
+    cards["odd"].save(str(file))
+    assert "Not checked" not in file.read_text(encoding="utf-8")
 
 
 # ---- review and bug bash ---------------------------------------------------------------------------------------------

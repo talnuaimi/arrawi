@@ -139,9 +139,6 @@ class Narrative:
         key = number_sources.new_key()
         words = (f"<p class='ar-lede'>{inline(item.subtitle, lang)}</p>" if item.subtitle else "") + \
                 (f"<p>{number_sources.marked(inline(item.text, lang), item, key)}</p>" if item.text else "")
-        line = number_sources.unchecked_line(item)
-        if line:
-            words += f"<p class='ar-note'>{line}</p>"
         if "class='ar-n " in words:
             words += number_sources.SCRIPT
         small = item.chart is not None and item.chart.plan.chart_type in SMALL_CHARTS

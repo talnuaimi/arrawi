@@ -26,7 +26,7 @@ WORDS = {
            "several": "Could come from more than one place: {options}", "or": " or ",
            "checked": "Checked: it follows from the result or from facts about the data.",
            "not_checked": "Not checked: {n} was not found in this card's result. It may come from somewhere else, such as another card or the author.",
-           "line": "Not checked against the result: {numbers}", "result": "The result the words come from",
+           "line": "Not checked against the result: {numbers}. Only you see this line: pages you save or publish do not show it.", "result": "The result the words come from",
            "first_rows": "The first {shown} of {total} rows."},
     "ar": {"cell": "خلية واحدة: الصف {row}، {column}.", "total": "محسوب: مجموع {column}، كل الصفوف ({rows}).",
            "share": "محسوب: \u2066{a} ÷ {total}\u2069، و{total} مجموع {column}.", "change": "محسوب: \u2066({hi} − {lo}) ÷ {b}\u2069، {column}.",
@@ -34,7 +34,7 @@ WORDS = {
            "several": "قد يأتي من أكثر من موضع: {options}", "or": " أو ",
            "checked": "تُحقّق منه: يأتي من النتيجة أو من معلومات عن البيانات.",
            "not_checked": "لم يُتحقّق منه: لم يوجد {n} في نتيجة هذه البطاقة. قد يأتي من مكان آخر، مثل بطاقة أخرى أو من الكاتب.",
-           "line": "لم يُتحقّق منه مقابل النتيجة: {numbers}", "result": "النتيجة التي جاءت منها الأرقام",
+           "line": "لم يُتحقّق منه مقابل النتيجة: {numbers}. هذا السطر يظهر لك وحدك، ولا يظهر في الصفحات التي تحفظها أو تنشرها.", "result": "النتيجة التي جاءت منها الأرقام",
            "first_rows": "أول {shown} من {total} صفًا."},
 }
 
@@ -191,14 +191,15 @@ def _attribute(text):
     return html.escape(text, quote=True).encode("ascii", "xmlcharrefreplace").decode("ascii")
 
 
-def marked(text_html, card, key):
-    """The card's words as HTML (from markup.inline), with each tied or checked number wrapped so a reader can point at it."""
+def marked(text_html, card, key, author=False):
+    """The card's words as HTML (from markup.inline), with each traced number wrapped so a reader can point at it.
+    A number that could not be traced is left as plain words, except for the author (the notebook view), who can point at it."""
     found = sources(card)
     if not found:
         return text_html
     out, at = [], 0
     for entry in found:
-        if entry["kind"] == "free":
+        if entry["kind"] == "free" or (entry["kind"] == "not_checked" and not author):
             continue
         where, length = _find_in_text(text_html, entry["written"], at)
         if where < 0:
