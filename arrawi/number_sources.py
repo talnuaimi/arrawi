@@ -133,6 +133,11 @@ def _ties(result, value, tolerance, percent, words):
     return found
 
 
+def _is_year(written, value, percent):
+    """A number written like a year: four digits, no separator or decimals, 1900 to 2100."""
+    return not percent and re.fullmatch(r"(19|20)\d\d|2100", written) is not None
+
+
 def _pairs(rows):
     """The pairs of rows the card's own check compares: the first three rows and the last with every other, and each row with the next."""
     count = len(rows)
@@ -165,6 +170,11 @@ def sources(card):
             ties = _ties(result, value, tolerance, percent, words)
         except Exception:                                   # the marks are a help for the reader: they never stop a card showing
             ties = []
+        if _is_year(written, value, percent):               # a year is marked only when it is a value in the result;
+            ties = [t for t in ties if t[0].startswith(words["cell"].split("{")[0])]
+            if not ties:                                    # the period the data covers is left plain
+                out.append({"written": written, "kind": "free", "say": "", "cells": []})
+                continue
         if not ties:
             out.append({"written": written, "kind": "checked", "say": words["checked"], "cells": []})
         elif len(ties) == 1:

@@ -222,3 +222,14 @@ def test_a_pinned_number_lets_go_on_a_click_elsewhere_or_esc():
     script = number_sources.SCRIPT
     assert "'Escape'" in script and "document.addEventListener('click'" in script
     assert "lang === 'ar' ? 'rtl' : 'ltr'" in script
+
+
+def test_a_year_is_marked_only_when_it_is_a_value_in_the_result():
+    covered = fake(pd.DataFrame({"month": ["Aug", "Sep"], "sales": [793, 704]}), "Sales fell from 793 in August 2026 to 704.")
+    assert kinds(covered) == {"793": "tied", "2026": "free", "704": "tied"}
+    assert "2026" not in wrapped(covered) and number_sources.unchecked_line(covered) == ""
+    in_result = fake(pd.DataFrame({"year": [2025, 2026], "sales": [1500, 2031]}), "In 2026 sales reached 2,031.")
+    assert kinds(in_result)["2026"] == "tied" and "2026" in wrapped(in_result)
+    near = fake(pd.DataFrame({"a": ["x", "y"], "n": [2000, 26]}), "A gap of 2026 is not a year here: 2,026 is.")
+    assert kinds(near)["2026"] == "free"
+
