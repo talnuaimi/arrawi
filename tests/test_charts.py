@@ -599,6 +599,8 @@ def test_prompt_that_changes_nothing_says_so():
         chart.redraw(prompt="make the bars blue", model=lambda system, message, schema: dict(empty))
     again = chart.redraw(prompt="make the bars blue", top=3, model=lambda system, message, schema: dict(empty))   # typed options still count
     assert again.plan.top == 3
+    same = chart.redraw(prompt="make this a bar chart", model=lambda system, message, schema: {**empty, "chart_type": chart.plan.chart_type})
+    assert same.code == chart.code and same.plan.notes[0] == "The chart already is that way: nothing in the request changes it."
 
 
 def test_saved_png_has_a_white_background(tmp_path):

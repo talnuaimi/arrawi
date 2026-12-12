@@ -13,6 +13,13 @@ from arrawi.charts import draw  # noqa: E402
 from arrawi.charts.plan import ChartProblem  # noqa: E402
 from arrawi.steps import _with_separators  # noqa: E402
 
+
+@pytest.fixture(autouse=True)
+def _default_model_after():
+    yield
+    import arrawi
+    arrawi.use(model="claude-haiku-5-5")                  # a stand-in model never leaks into the next test
+
 BANDS = ["Under 40", "40 to 60", "60 to 80", "80 to 120", "120 and over"]
 
 
@@ -345,3 +352,33 @@ def test_a_heatmap_says_its_unit_once_in_the_key_and_plain_numbers_in_the_cells(
     shares = draw(frame.assign(sales=[45, 30, 20, 5]), chart_type="heatmap", x="day", y="rooms", value="sales", labels=True, unit="{}%")
     values = shares.specification["data"]["values"]
     assert sorted(c["label"] for c in values) == ["20%", "30%", "45%", "5%"]     # a sign, not a word: kept in each cell
+
+
+def test_a_redraw_prompt_for_what_the_card_already_shows_comes_back_with_a_note_and_its_code():
+    import arrawi
+    frame = pd.DataFrame({"area": ["A", "B", "C"], "sales": [30, 20, 10]})
+    mode = {}
+
+    def model(system, message, form, step=None):
+        if step == "analyst":
+            return {"possible": True, "reason": "", "missing_columns": [], "nearest_columns": [], "outline": ["x"],
+                    "sql": "SELECT area, sales FROM t", "task": "cn.rank", "chart": ""}
+        if step == "writer":
+            return {"title": "A leads", "subtitle": "Sales", "text": "A has 30.", "unit": ""}
+        reply = {}
+        for name, field in form["properties"].items():
+            reply[name] = "keep" if "keep" in (field.get("enum") or []) else [] if field.get("type") == "array" else \
+                (-1 if name == "decimals" else 0) if field.get("type") == "integer" else ""
+        reply.update(possible=True, **mode)
+        return reply
+    arrawi.use(model=model)
+    card = arrawi.Table(frame, name="t").ask("Sales by area").redraw(chart_type="column")
+    mode["chart_type"] = "column"
+    again = card.redraw(prompt="make it a column chart")
+    assert again.chart.code == card.chart.code and again.chart.plan.notes[0].startswith("The chart already is that way")
+    assert "As code: card.redraw(chart_type='column', x='area', y='sales')" in repr(again) and "As code" in again._repr_html_()
+    assert "As code" not in repr(card) and "As code" not in card._repr_html_()        # typed redraws: the code is what you typed
+    mode.clear()
+    from arrawi.charts.prompt import NothingChanged
+    with pytest.raises(NothingChanged):
+        card.redraw(prompt="make the title shorter")

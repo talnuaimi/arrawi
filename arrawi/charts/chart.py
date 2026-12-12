@@ -309,6 +309,9 @@ class Chart:
             chart.plan.notes.append(f"Left out from the chart before, because it does not fit a {chart.plan.chart_type.replace('_', ' ')} chart: {left}."
                                     if chart.plan.lang != "ar" else language.shown(f"تُرك من الرسم السابق لأنه لا يناسب هذا الرسم: {left}."))
         chart.check_colours(options)
+        if prompt is not None and chart.code == self.code:              # asked for what the chart already is: a note, not an error
+            from .prompt import ALREADY
+            chart.plan.notes.insert(0, ALREADY["ar" if chart.plan.lang == "ar" else "en"])
         return chart
 
     def copy(self, title=None, subtitle=None, on_grid=None, **plan_changes):

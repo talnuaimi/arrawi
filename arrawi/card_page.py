@@ -11,14 +11,14 @@ LABELS = {
     "en": {"workings": "How this was worked out", "question": "Question", "plan": "Plan", "query": "Query", "checks": "Checks",
            "rows": "Rows in the data: {table} · Rows used: {used} · Rows in the result: {result}",
            "rows_short": "Rows in the data: {table} · Rows in the result: {result}",
-           "chart": "Chart as code", "changes": "Changes", "cannot": "Arrawi cannot answer this from the data",
+           "chart": "Chart as code", "as_code": "As code", "changes": "Changes", "cannot": "Arrawi cannot answer this from the data",
            "failed": "Arrawi could not work this out", "missing": "Not in the data", "nearest": "Nearest columns",
            "settings": "Model", "sent": "Sent to the model", "sent_analyst": "for the query", "sent_writer": "for the words", "documentation": "Documentation", "data": "Data", "as_of": "as of", "none": "none", "task": "Chart rule",
            "unchecked": "Some numbers in this text were not found in the result. See how this was worked out."},
     "ar": {"workings": "كيف حُسبت الإجابة", "question": "السؤال", "plan": "الخطة", "query": "الاستعلام", "checks": "الفحوص",
            "rows": "صفوف البيانات: {table} · الصفوف المستخدمة: {used} · صفوف النتيجة: {result}",
            "rows_short": "صفوف البيانات: {table} · صفوف النتيجة: {result}",
-           "chart": "الرسم كسطر برمجي", "changes": "التعديلات", "cannot": "لا يستطيع الراوي الإجابة عن هذا من البيانات",
+           "chart": "الرسم كسطر برمجي", "as_code": "كسطر برمجي", "changes": "التعديلات", "cannot": "لا يستطيع الراوي الإجابة عن هذا من البيانات",
            "failed": "تعذّر على الراوي حساب الإجابة", "missing": "غير موجود في البيانات", "nearest": "أقرب الأعمدة",
            "settings": "النموذج", "sent": "ما أُرسل إلى النموذج", "sent_analyst": "للاستعلام", "sent_writer": "للنص", "documentation": "التوثيق", "data": "البيانات", "as_of": "بتاريخ", "none": "لا يوجد", "task": "قاعدة الرسم",
            "unchecked": "بعض الأرقام في هذا النص غير موجودة في النتيجة. انظر كيف حُسبت الإجابة."},
@@ -130,12 +130,25 @@ def card_style(card):
     return read_style()
 
 
+def prompt_code(card):
+    """After redraw(prompt=...): the same chart as a line of code, to copy and change. None otherwise."""
+    last = card.changes[-1] if card.changes else {}
+    redraw = last.get("redraw") if isinstance(last, dict) else None
+    if isinstance(redraw, dict) and redraw.get("prompt") is not None and last.get("code"):
+        return last["code"]
+    return None
+
+
 def repr_html(card):
     style = card_style(card)
     across = card.size[0]
     width = across * (float(style["canvas_width"]) - 2 * float(style["gap"])) / 3 + (across - 1) * float(style["gap"])
+    code = prompt_code(card)
+    shown = (f"<div style='max-width:{width:.0f}px;margin:6px 0 0 0;font-size:12px;font-family:&quot;{style['font']}&quot;, sans-serif;color:{style['muted_colour']}' dir='ltr'>"
+             f"{html.escape(LABELS[card.lang]['as_code'])}:<pre dir='ltr' style='white-space:pre-wrap;font-size:12px;background:#f4f4f4;"
+             f"padding:6px 8px;margin:4px 0 0;color:#1A1A1A'>{html.escape(code)}</pre></div>") if code else ""
     return for_notebook(f"<style>{chart_css(style)}{card_css(style)}</style><div class='ar-grid'>{card_html(card)}</div>"
-                        f"<div style='max-width:{width:.0f}px'>{workings_html(card)}</div>", style["font"])
+                        f"{shown}<div style='max-width:{width:.0f}px'>{workings_html(card)}</div>", style["font"])
 
 
 def card_text(card):
@@ -155,6 +168,8 @@ def card_text(card):
         lines.append("Data: " + data_line(card, "en"))
     if card.checks:
         lines += ["Checks:"] + [f"  - {c}" for c in card.checks]
+    if prompt_code(card):
+        lines.append("As code: " + prompt_code(card))
     lines.append("Workings: card.outline, card.sql, card.result, card.chart.plan, card.log")
     return "\n".join(lines)
 

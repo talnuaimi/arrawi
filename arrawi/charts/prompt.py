@@ -216,6 +216,9 @@ def _options(reply, chart):
     return options
 
 
+ALREADY = {"en": "The chart already is that way: nothing in the request changes it.",
+           "ar": "الرسم على هذا النحو أصلًا، فلا شيء في الطلب يغيّره."}
+
 NOTHING_CHANGED = ("nothing changed. Either the chart already is that way, or redraw has no setting for what you asked. "
                    "redraw changes the chart: its type, columns, order, top, labels, highlight, colours, breakdown and panels. "
                    "For the title or the words use card.reword(title=\"...\"). For other rows (a filter, an average) use "
@@ -223,7 +226,8 @@ NOTHING_CHANGED = ("nothing changed. Either the chart already is that way, or re
 
 
 class NothingChanged(ChartProblem):
-    """The request in words left the chart exactly as it was."""
+    """The request in words named nothing redraw can change. (When it names settings the chart already has, the chart
+    comes back as it is, with ALREADY as a note.)"""
 
 
 def options_from_prompt(prompt, chart, model=None, log=None, typed=None):
@@ -248,7 +252,7 @@ def options_from_prompt(prompt, chart, model=None, log=None, typed=None):
         try:
             options = {**_options(reply, chart), **(typed or {})}
             drawn = chart.redraw(**options)                           # drawn once as a check: the same checks as typed options
-            if not typed and drawn.code == chart.code:
+            if not typed and drawn.code == chart.code and not options:   # the form fits nothing asked: say what redraw can do
                 raise NothingChanged(NOTHING_CHANGED)
             return options
         except NothingChanged:

@@ -268,6 +268,9 @@ class Card:
         else:
             card = None
         new_chart = chart.redraw(**options)
+        if prompt is not None and new_chart.code == chart.code:      # asked for what the chart already is: no error, a note
+            from .charts.prompt import ALREADY
+            new_chart.plan.notes.insert(0, ALREADY["ar" if new_chart.plan.lang == "ar" else "en"])
         change = {"redraw": {"prompt": prompt, "options": options} if prompt is not None else options, "code": new_chart.code}
         card = card._next(change) if card is not None else self._next(change)
         card.chart = new_chart
