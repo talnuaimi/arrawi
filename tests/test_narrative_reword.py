@@ -137,3 +137,33 @@ def test_the_narrator_is_told_its_rules():
     for rule in ("Code checks every number", "no causes, no forecasts", "never as ١ ٢ ٣", "no marks such as ** or =="):
         assert rule in NARRATOR
     assert json.dumps(narrator_form())
+
+
+def test_a_number_the_card_could_not_check_stays_not_checked_after_reword(tmp_path):
+    # the card's own words carry 3,100, which its check could not find; reworded words that repeat it must not pass
+    from arrawi import number_sources
+    arrawi.use(model=RECORDED)
+    table = arrawi.Table(sales(), name="sales", documentation=DOCUMENTATION)
+    odd = table.ask("How did the number of sales change from month to month?").reword(
+        text="Sales fell from 793 in August to 704 in September, then rose to 874 in October, with 3,100 sales in all.")
+    assert number_sources.not_checked(odd) == ["3,100"]
+    made = arrawi.Narrative(title="Sales", cards=[odd])
+    reply = {"title": "", "subtitle": "", "opening": "", "closing": "",
+             "items": [{"title": "October was the busiest month", "subtitle": odd.subtitle,
+                        "text": "Sales dipped to 704 in September and rose to 874 in October, 3,100 sales in all."}]}
+    arrawi.use(model=_stand_in(reply))
+    after = made.reword()
+    card = after.cards[0]
+    assert card is odd or number_sources.not_checked(card) == ["3,100"]
+    assert "3,100" in " ".join(after.changes[-1]["checks"])
+    arrawi.use(model="claude-haiku-5-5")
+
+
+def test_place_names_in_english_do_not_make_arabic_words_count_as_english(narrative):
+    reply = copy.deepcopy(SMOOTH)
+    reply["items"][0]["text"] = "تصدّرت Al Waha بـ 420 شقة، تلتها Creek Side بـ 330 ثم Harbour Point بـ 260."
+    reply["items"][0]["title"] = "Al Waha Creek Side Harbour Point: 420"
+    from arrawi.narrative_words import _checked_card
+    card = narrative.cards[0]
+    problems = _checked_card(card, "تصدّرت Al Waha Creek Side Harbour Point", "", reply["items"][0]["text"], "ar")
+    assert not [p for p in problems if p.startswith("Not in")]

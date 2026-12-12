@@ -15,7 +15,7 @@ from .checks import language_of, unsourced_numbers
 from .dashboard import TextCard
 from .model import ArrawiProblem, call
 from .prompts import LANGUAGE_NAMES
-from .steps import _asked_numbers, _is_text, _unmarked, _with_separators, extra_numbers
+from .steps import _asked_numbers, _is_text, _names_in, _unmarked, _with_separators, extra_numbers
 from .table import LONGEST_NOTE, clip, number_for_model
 
 OPENING_WORDS = 50
@@ -116,7 +116,8 @@ def _checked_card(item, title, subtitle, text, lang):
         missing += unsourced_numbers(part, item.result, extra + asked, counts=asked, totals=totals)
     if missing:
         problems.append("Numbers not found in the result: " + ", ".join(dict.fromkeys(missing)) + ".")
-    if any(markup.plain(part).strip() and language_of(markup.plain(part)) not in (None, lang) for part in (title, text)):
+    names = _names_in(item.result)                      # place and column names in either language, as the card's own check
+    if any(markup.plain(part).strip() and language_of(markup.plain(part), names) not in (None, lang) for part in (title, text)):
         problems.append(f"Not in {LANGUAGE_NAMES[lang]}.")
     words = item.words
     over = [f"{name} has {markup.word_count(value)} words (most {most})"
@@ -130,9 +131,13 @@ def _checked_card(item, title, subtitle, text, lang):
 
 
 def _numbers_of(card):
-    """Numbers already in a card's own words (they were checked when the card was made): the new words may repeat them."""
+    """Numbers already in a card's own words that its check found: the new words may repeat them. A number the check
+    could not find is never let through this way, so it stays "not checked" after a reword."""
     from .checks import numbers_in
-    return [value for part in (card.title, card.subtitle, card.text) for _, value, _, _ in numbers_in(part or "")]
+    from .number_sources import not_checked
+    unchecked = set(not_checked(card))
+    return [value for part in (card.title, card.subtitle, card.text) for written, value, _, _ in numbers_in(part or "")
+            if written not in unchecked]
 
 
 def _checked_frame(text, cards, most, lang, name):
@@ -147,7 +152,7 @@ def _checked_frame(text, cards, most, lang, name):
         missing = found if missing is None else missing & found
     if missing:
         problems.append(f"{name}: numbers not found in any card: {', '.join(sorted(missing))}.")
-    if language_of(markup.plain(text)) not in (None, lang):
+    if language_of(markup.plain(text), [name for card in cards for name in _names_in(card.result)]) not in (None, lang):
         problems.append(f"{name}: not in {LANGUAGE_NAMES[lang]}.")
     if markup.word_count(text) > most:
         problems.append(f"{name}: {markup.word_count(text)} words (most {most}).")
@@ -176,6 +181,7 @@ def reword(narrative, prompt=None, answer_in=None, file=None):
         reply, record = call("narrator", system, message, narrator_form())
         log.append(record)
         written = reply.get("items") if isinstance(reply.get("items"), list) else []
+        written = [entry if isinstance(entry, dict) else {} for entry in written]
         if len(written) != len(items):
             problems = [f"items has {len(written)} entries; it needs {len(items)}, one for each item in order."]
         else:
@@ -191,6 +197,7 @@ def reword(narrative, prompt=None, answer_in=None, file=None):
             break
         message += "\n\nYour last answer could not be used: " + " ".join(problems) + "\nWrite it again.\n"
     written = reply.get("items") if isinstance(reply.get("items"), list) else []
+    written = [entry if isinstance(entry, dict) else {} for entry in written]
     if len(written) != len(items):
         raise ArrawiProblem("the model did not give back one entry for each item, twice. Try again; nothing was changed.")
 

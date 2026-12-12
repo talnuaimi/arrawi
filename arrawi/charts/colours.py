@@ -169,6 +169,7 @@ def readable(colour, background="#FFFFFF", ratio=READABLE_TEXT):
     (or lightened on a dark background) just enough to be read on the background. The marks keep the colour as given."""
     if contrast(colour, background) >= ratio:
         return colour
+    colour, background = colour_value(colour), colour_value(background)     # a short code (#fff) or a name, as a full code
     towards = "#000000" if luminance(background) > 0.18 else "#FFFFFF"
     for step in range(1, 21):
         shade = mixed(colour, towards, step / 20)
