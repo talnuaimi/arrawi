@@ -129,7 +129,7 @@ def write(card):
                                 "Try again; if it keeps happening, try another model with arrawi.use(model=...).")
     problems = _within_words(card, problems)
     card.checks = [c for c in card.checks if not c.startswith(("Numbers not found", "Too many words", "The text is not in",
-                                                               "Last sentence"))]
+                                                               "Last sentence", "Currency not given"))]
     card.checks += problems
 
 
@@ -162,9 +162,16 @@ def sent_to(step, card, described=False):
     documentation, stats = card.context.get("documentation", True), card.context.get("stats", True)
     if step == "analyst":
         return (["column names and kinds", "number of rows"] + (["documentation"] if documentation else [])
-                + (["summary of each column", "spelling hints if a text value matches nothing"] if stats else []))
+                + (["summary of each column", "shape of the table (empty rows, what one row is, names written more than one way)",
+                   "spelling hints if a text value matches nothing"] if stats else []))
     return (["question, plan and query", f"result (up to {ROWS_TO_WRITER} rows: the first and last {ROWS_TO_WRITER // 2}, with a summary of all of them)", "number of rows in the table and used by the query"]
-            + (["documentation of the result's columns"] if described else []) + (["date range of the dates the query used"] if stats and _used_spans(card) else []))
+            + (["documentation of the result's columns"] if described else []) + (["date range of the dates the query used"] if stats and _used_spans(card) else [])
+            + (["shape of the table (empty rows, what one row is)"] if stats and card.source is not None and _shape_line(card.source) else []))
+
+
+def _shape_line(table):
+    from .shape import writer_lines
+    return writer_lines(table)
 
 
 def _summary_numbers(result):
@@ -202,6 +209,11 @@ def facts_for_writer(card):
         spans = _used_spans(card)
         if spans:
             line += " Dates in the table: " + "; ".join(f"{c} from {a} to {b}" for c, (a, b) in spans.items()) + "."
+    if card.source is not None and card.context.get("stats", True):      # what the rows are: empty rows, what one row is
+        from .shape import writer_lines
+        shape_line = writer_lines(card.source)
+        if shape_line:
+            line += " " + shape_line
     if "rows_used" in facts:
         line += (f" Rows that passed the query's filters: {facts['rows_used']:,} (counted before any grouping or LIMIT,"
                  " so not what the result's rows cover).")
@@ -221,10 +233,41 @@ def extra_numbers(card):
             for facts in _summary_numbers(card.result).values():
                 extra += [float(v) for v in facts.values()]
     if card.source is not None:
+        extra.append(_rows_with_data(card))
         for first, last in card.source.date_spans().values():
             extra += list(range(int(first[:4]), int(last[:4]) + 1))
             extra += [int(first[8:10]), int(last[8:10])] if len(first) >= 10 else []
     return extra
+
+
+def _rows_with_data(card):
+    """The rows that are not empty in every column, when the table has empty rows and the writer was told of them."""
+    if card.source is None or not card.context.get("stats", True):
+        return None
+    from .shape import shape
+    found = shape(card.source)
+    return found["rows_with_data"] if found["empty_rows"] else None
+
+
+def currency_problem(card):
+    """A currency the words name that the data does not give (in column names, documentation, units, the question or
+    the result): "AED 470,000" for prices in Saudi riyals. None when there is none."""
+    from .shape import unsupported_currencies
+    words = " ".join(str(getattr(card, k) or "") for k in ("title", "subtitle", "text", "unit"))
+    givens = [card.question]
+    if card.source is not None:
+        givens += [card.source.name, getattr(card.source, "source", "") or ""] + [str(c) for c in card.source.columns]
+        givens += list(getattr(card.source, "units", {}).values())
+        if card.context.get("documentation", True):
+            givens += [" ".join(str(v) for v in entry.values()) for entry in card.source.documentation.values()]
+    if card.result is not None:
+        givens += [str(c) for c in card.result.columns]
+        givens += [" ".join(card.result[c].dropna().astype(str).head(200)) for c in card.result.columns if _is_text(card.result[c])]
+    found = unsupported_currencies(words, givens)
+    if found:
+        return ("Currency not given by the data: " + ", ".join(found) + ". Leave the currency out, or use the one the "
+                "documentation or the column names give.")
+    return None
 
 
 def word_problems(card):
@@ -234,9 +277,12 @@ def word_problems(card):
         asked = _asked_numbers(card)
         for part in (card.title, card.subtitle, card.text):
             missing += unsourced_numbers(part, card.result, extra_numbers(card) + asked, counts=asked,
-                                         totals=[card.facts.get("rows_in_table"), card.facts.get("rows_used")])
+                                         totals=[card.facts.get("rows_in_table"), card.facts.get("rows_used"), _rows_with_data(card)])
         if missing:
             problems.append("Numbers not found in the result: " + ", ".join(dict.fromkeys(missing)) + ".")
+        currency = currency_problem(card)
+        if currency:
+            problems.append(currency)
     if any(part and language_of(markup.plain(part), _names_in(card.result)) not in (None, card.answer_in)
            for part in (card.title, card.text)):                # the title too: never an English headline over Arabic words
         problems.append(f"The text is not in {LANGUAGE_NAMES[card.answer_in]}.")

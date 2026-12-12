@@ -431,6 +431,7 @@ def test_with_both_switches_on_every_step_gets_documentation_and_summary():
     assert "KIND-DOCUMENTED" in analyst and "'Flat'" in analyst and "Did you mean 'Flat'" in analyst
     assert "N-DOCUMENTED" in writer and "2020-01-01" in writer
     assert card.context["sent"]["analyst"] == ["column names and kinds", "number of rows", "documentation", "summary of each column",
+                                               "shape of the table (empty rows, what one row is, names written more than one way)",
                                                "spelling hints if a text value matches nothing"]
     assert "documentation of the result's columns" in card.context["sent"]["writer"] and "date range of the dates the query used" in card.context["sent"]["writer"]
     assert "Sent to the model" in card.workings_html()
