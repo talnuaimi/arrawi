@@ -14,6 +14,7 @@ Cards lose their boxes: a card's title is a heading, its words are a paragraph a
 import html
 import os
 
+from . import number_sources
 from .card import LABELS, Card, card_css
 from .charts.chart import Chart
 from .charts.layout import card_pixels, card_size
@@ -135,13 +136,18 @@ class Narrative:
                 words += f"<p><strong>{labels['missing']}:</strong> {html.escape(', '.join(item.missing_columns))}</p>"
             return self._passage(lang, heading, words, "", False, "")
         heading = f"<h2>{inline(item.title, lang)}</h2>" if item.title else ""
+        key = f"c{id(item):x}"
         words = (f"<p class='ar-lede'>{inline(item.subtitle, lang)}</p>" if item.subtitle else "") + \
-                (f"<p>{inline(item.text, lang)}</p>" if item.text else "")
-        if any(c.startswith("Numbers not found") for c in item.checks):
-            words += f"<p class='ar-note ar-warning'>{html.escape(labels['unchecked'])}</p>"
+                (f"<p>{number_sources.marked(inline(item.text, lang), item, key)}</p>" if item.text else "")
+        line = number_sources.unchecked_line(item)
+        if line:
+            words += f"<p class='ar-note'>{line}</p>"
+        if "class='ar-n " in words:
+            words += number_sources.SCRIPT
         small = item.chart is not None and item.chart.plan.chart_type in SMALL_CHARTS
         figure = self._figure(item.chart, small) if item.chart is not None else ""
-        return self._passage(lang, heading, words, figure, small, item.workings_html() if self.workings else "")
+        return self._passage(lang, heading, words, figure, small,
+                             (number_sources.result_table(item, key) + item.workings_html()) if self.workings else "")
 
     @staticmethod
     def _passage(lang, heading, words, figure, small, workings):

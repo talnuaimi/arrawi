@@ -2,7 +2,7 @@
 import html
 import json
 
-from . import markup
+from . import markup, number_sources
 from .card_chart import resized
 from .charts.layout import card_size
 from .charts.page import css as chart_css, for_notebook
@@ -25,8 +25,10 @@ LABELS = {
 }
 
 
-def card_html(card, size=None, chart=None):
-    """The card for a page: the answer first. size is the place it gets on the grid."""
+def card_html(card, size=None, chart=None, with_result=False):
+    """The card for a page: the answer first. size is the place it gets on the grid.
+    with_result: the result under the words, closed, so a number pointed at can mark its cells (a card on its own;
+    on a dashboard's grid the words still say the row and column)."""
     size = card_size(size or card.size)
     labels = LABELS[card.lang]
     direction = "rtl" if card.lang == "ar" else "ltr"
@@ -45,16 +47,20 @@ def card_html(card, size=None, chart=None):
                 f"<h2 class='ar-title'>{html.escape(title)}</h2><p class='ar-subtitle'>{html.escape(card.question)}</p>{body}</section>")
     title = f"<h2 class='ar-title'>{markup.inline(card.title, card.lang)}</h2>" if card.title else ""
     subtitle = f"<p class='ar-subtitle'>{markup.inline(card.subtitle, card.lang)}</p>" if card.subtitle else ""
-    text = f"<p class='ar-text'>{markup.inline(card.text, card.lang)}</p>" if card.text else ""
-    if any(c.startswith("Numbers not found") for c in card.checks):
-        text += f"<p class='ar-note ar-warning'>{html.escape(labels['unchecked'])}</p>"
+    key = f"c{id(card):x}"
+    text = f"<p class='ar-text'>{number_sources.marked(markup.inline(card.text, card.lang), card, key)}</p>" if card.text else ""
+    line = number_sources.unchecked_line(card)              # the same numbers as the card's own check, said calmly in grey
+    if line:
+        text += f"<p class='ar-note'>{line}</p>"
     picture = ""
     if chart is not None:
         notes = "".join(f"<p class='ar-note'>{html.escape(n.replace(chr(8207), ''))}</p>" for n in chart.plan.notes
                         if not n.startswith("Chosen from task"))
         picture = chart.key_html() + chart.body + notes
+    sources = number_sources.result_table(card, key) if with_result else ""
+    script = number_sources.SCRIPT if "class='ar-n " in text else ""
     return (f"<section class='ar-card ar-answer' dir='{direction}' lang='{card.lang}' style='--across:{size[0]};--down:{size[1]}'>"
-            f"{title}{subtitle}{text}{picture}</section>")
+            f"{title}{subtitle}{text}{picture}{sources}</section>{script}")
 
 
 def facts_line(card):
@@ -147,7 +153,7 @@ def repr_html(card):
     shown = (f"<div style='max-width:{width:.0f}px;margin:6px 0 0 0;font-size:12px;font-family:&quot;{style['font']}&quot;, sans-serif;color:{style['muted_colour']}' dir='ltr'>"
              f"{html.escape(LABELS[card.lang]['as_code'])}:<pre dir='ltr' style='white-space:pre-wrap;font-size:12px;background:#f4f4f4;"
              f"padding:6px 8px;margin:4px 0 0;color:#1A1A1A'>{html.escape(code)}</pre></div>") if code else ""
-    return for_notebook(f"<style>{chart_css(style)}{card_css(style)}</style><div class='ar-grid'>{card_html(card)}</div>"
+    return for_notebook(f"<style>{chart_css(style)}{card_css(style)}</style><div class='ar-grid'>{card_html(card, with_result=True)}</div>"
                         f"{shown}<div style='max-width:{width:.0f}px'>{workings_html(card)}</div>", style["font"])
 
 
@@ -175,6 +181,10 @@ def card_text(card):
 
 
 def card_css(style):
+    return _card_css(style) + number_sources.CSS
+
+
+def _card_css(style):
     return f"""
 .ar-text {{ font-size: {style.px('card_subtitle_size') + 1}px; line-height: 1.45; margin: 8px 0 0 0; color: {style['text_colour']}; }}
 .ar-warning {{ color: {style['highlight_text_colour']}; }}

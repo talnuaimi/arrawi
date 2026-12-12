@@ -360,7 +360,7 @@ class Card:
         page = (f"<!DOCTYPE html><html lang='{self.lang}' dir='{direction}'><head><meta charset='utf-8'>"
                 f"<title>{html.escape(markup.plain(self.title) or self.question)}</title><style>{font_faces()}\n"
                 f"body {{ margin: 0 16px; background: #F7F8F7; }}{chart_css(style)}{card_css(style)}</style></head><body>"
-                f"<div class='ar-page'><div class='ar-grid'>{self.html()}</div>{self.workings_html()}</div></body></html>")
+                f"<div class='ar-page'><div class='ar-grid'>{card_page.card_html(self, with_result=True)}</div>{self.workings_html()}</div></body></html>")
         with open(path, "w", encoding="utf-8") as file:
             file.write(page)
         return path

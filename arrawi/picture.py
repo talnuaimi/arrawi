@@ -10,7 +10,7 @@ import html
 import re
 import unicodedata
 
-from . import markup
+from . import markup, number_sources
 from .card_page import LABELS
 from .charts import language, render
 from .charts.layout import card_pixels
@@ -265,8 +265,10 @@ def card_svg(card):
     if card.text:
         sheet.gap(6)
         sheet.text(card.text, style.px("card_subtitle_size"), dark, line_height=1.5)
-    if any(c.startswith("Numbers not found") for c in card.checks):
-        sheet.text(labels["unchecked"], style.px("note_size"), "#C63131")
+    unchecked = number_sources.not_checked(card)
+    if unchecked:                                       # the same numbers as the card's check, in grey, never red
+        words = number_sources.WORDS["ar" if card.lang == "ar" else "en"]["line"]
+        sheet.text(words.format(numbers=("، " if card.lang == "ar" else ", ").join(unchecked)), style.px("note_size"), muted)
     chart = card.chart
     if chart is not None and getattr(chart, "svg", None):
         sheet.key(chart.key)
