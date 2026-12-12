@@ -47,7 +47,7 @@ def card_html(card, size=None, chart=None, with_result=False):
                 f"<h2 class='ar-title'>{html.escape(title)}</h2><p class='ar-subtitle'>{html.escape(card.question)}</p>{body}</section>")
     title = f"<h2 class='ar-title'>{markup.inline(card.title, card.lang)}</h2>" if card.title else ""
     subtitle = f"<p class='ar-subtitle'>{markup.inline(card.subtitle, card.lang)}</p>" if card.subtitle else ""
-    key = f"c{id(card):x}"
+    key = number_sources.new_key()
     text = f"<p class='ar-text'>{number_sources.marked(markup.inline(card.text, card.lang), card, key)}</p>" if card.text else ""
     line = number_sources.unchecked_line(card)              # the same numbers as the card's own check, said calmly in grey
     if line:

@@ -136,7 +136,7 @@ class Narrative:
                 words += f"<p><strong>{labels['missing']}:</strong> {html.escape(', '.join(item.missing_columns))}</p>"
             return self._passage(lang, heading, words, "", False, "")
         heading = f"<h2>{inline(item.title, lang)}</h2>" if item.title else ""
-        key = f"c{id(item):x}"
+        key = number_sources.new_key()
         words = (f"<p class='ar-lede'>{inline(item.subtitle, lang)}</p>" if item.subtitle else "") + \
                 (f"<p>{number_sources.marked(inline(item.text, lang), item, key)}</p>" if item.text else "")
         line = number_sources.unchecked_line(item)

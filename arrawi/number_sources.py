@@ -9,26 +9,28 @@ simply "checked".
 import html
 import json
 import re
+import uuid
 
+import numpy as np
 import pandas as pd
 
-from .checks import FREE_NUMBERS, numbers_in
+from .checks import FREE_NUMBERS, PAIRED_ROWS, _is_share, numbers_in
 
 ROWS_SHOWN = 50            # rows of the result shown under the words for the marks: a longer result is cut, the words still say the row
 MOST_PAIRS = 60            # differences and shares are looked for between the first rows only (a long result would be slow)
 
 WORDS = {
     "en": {"cell": "One cell: row {row}, {column}.", "total": "Worked out: the total of {column}, all {rows} rows.",
-           "share": "Worked out: {a} ÷ the total {total} of {column}.", "change": "Worked out: ({hi} − {lo}) ÷ {b}, {column}.",
-           "difference": "Worked out: {a} − {b}, {column}.", "rows": "The number of rows in the result.",
+           "share": "Worked out: \u2066{a} ÷ the total {total}\u2069 of {column}.", "change": "Worked out: \u2066({hi} − {lo}) ÷ {b}\u2069, {column}.",
+           "difference": "Worked out: \u2066{a} − {b}\u2069, {column}.", "rows": "The number of rows in the result.",
            "several": "Could come from more than one place: {options}", "or": " or ",
            "checked": "Checked: it follows from the result or from facts about the data.",
            "not_checked": "Not checked: {n} was not found in this card's result. It may come from somewhere else, such as another card or the author.",
            "line": "Not checked against the result: {numbers}", "result": "The result the words come from",
            "first_rows": "The first {shown} of {total} rows."},
     "ar": {"cell": "خلية واحدة: الصف {row}، {column}.", "total": "محسوب: مجموع {column}، كل الصفوف ({rows}).",
-           "share": "محسوب: {a} ÷ المجموع {total} في {column}.", "change": "محسوب: ({hi} − {lo}) ÷ {b}، {column}.",
-           "difference": "محسوب: {a} − {b}، {column}.", "rows": "عدد صفوف النتيجة.",
+           "share": "محسوب: \u2066{a} ÷ {total}\u2069، و{total} مجموع {column}.", "change": "محسوب: \u2066({hi} − {lo}) ÷ {b}\u2069، {column}.",
+           "difference": "محسوب: \u2066{a} − {b}\u2069، {column}.", "rows": "عدد صفوف النتيجة.",
            "several": "قد يأتي من أكثر من موضع: {options}", "or": " أو ",
            "checked": "تُحقّق منه: يأتي من النتيجة أو من معلومات عن البيانات.",
            "not_checked": "لم يُتحقّق منه: لم يوجد {n} في نتيجة هذه البطاقة. قد يأتي من مكان آخر، مثل بطاقة أخرى أو من الكاتب.",
@@ -46,49 +48,105 @@ def not_checked(card):
     return list(dict.fromkeys(found))
 
 
+LTR, END, NAME = "\u2066", "\u2069", "\u2068"     # a worked-out sum reads left to right, and a column name keeps its own direction, in either language
+
+
+def _plain_numbers(*values):
+    """Numbers for one label, each with the same number of decimal places (as few as show them, at most 4)."""
+    def places(value):
+        text = f"{abs(value):.4f}".rstrip("0")
+        return len(text.split(".")[1]) if "." in text else 0
+    finite = [v for v in values if np.isfinite(v)]
+    decimals = max((places(v) for v in finite), default=0)
+    return [f"{v:,.{decimals}f}" if np.isfinite(v) else str(v) for v in values]
+
+
 def _plain_number(value):
-    return f"{value:,.0f}" if abs(value - round(value)) < 1e-9 else f"{value:,.2f}"
+    return _plain_numbers(value)[0]
+
+
+def _name(column):
+    return f"{NAME}{column}{END}"
+
+
+def _numeric(result):
+    """[(position, name, numbers as floats)] for every number column; by position, so two columns of one name both count."""
+    out = []
+    for position in range(result.shape[1]):
+        series = result.iloc[:, position]
+        if pd.api.types.is_bool_dtype(series):
+            continue
+        if not pd.api.types.is_numeric_dtype(series):
+            if series.dtype != object or not len(series.dropna()):
+                continue
+            converted = pd.to_numeric(series, errors="coerce")          # numbers kept as objects, such as Decimal
+            if converted.notna().sum() != series.notna().sum():
+                continue
+            series = converted
+        numbers = pd.to_numeric(series, errors="coerce").astype("float64")
+        out.append((position, str(result.columns[position]), numbers.where(np.isfinite(numbers))))
+    return out
 
 
 def _ties(result, value, tolerance, percent, words):
-    """[(words, [(row, column), ...])] for one number."""
-    numeric = [c for c in result.columns if pd.api.types.is_numeric_dtype(result[c]) and not pd.api.types.is_bool_dtype(result[c])]
+    """[(words, [(row, column position), ...])] for one number: the plainest source found, in this order: one cell,
+    the row count, a total, a share of a total, a change or a difference between rows the card's check compares.
+    A plainer source found stops the search, so a coincidence between two far rows never hides the cell itself."""
+    columns = _numeric(result)
     found = []
-    if not percent:
-        for column in numeric:
-            for row, cell in result[column].items():
-                if pd.notna(cell) and abs(float(cell) - value) <= tolerance:
-                    found.append((words["cell"].format(row=row + 1, column=column), [(row, column)]))
-        if found:
-            return found
-        for column in numeric:
-            if abs(float(result[column].sum()) - value) <= tolerance and len(result) > 1:
-                return [(words["total"].format(column=column, rows=len(result)), [(r, column) for r in result.index])]
-    for column in numeric:
-        cells = result[column].dropna().head(MOST_PAIRS)
-        total = float(result[column].sum())
-        for row, cell in cells.items():
-            cell = float(cell)
-            if percent and total and abs(cell / total * 100 - value) <= tolerance:
-                found.append((words["share"].format(a=_plain_number(cell), total=_plain_number(total), column=column), [(row, column)]))
-        for a_row, a in cells.items():
-            for b_row, b in cells.items():
-                a, b = float(a), float(b)
-                if a_row == b_row or not b:
-                    continue
-                if percent and abs(abs(a - b) / abs(b) * 100 - value) <= tolerance:
-                    found.append((words["change"].format(hi=_plain_number(max(a, b)), lo=_plain_number(min(a, b)), b=_plain_number(b), column=column), [(a_row, column), (b_row, column)]))
-                if not percent and a > b and abs((a - b) - value) <= tolerance:
-                    found.append((words["difference"].format(a=_plain_number(a), b=_plain_number(b), column=column), [(a_row, column), (b_row, column)]))
-    if not found and not percent and len(result) == value:
-        found.append((words["rows"], []))
+    for position, name, numbers in columns:                     # one cell (a percentage may already be in a column, as 24.3 or 0.243)
+        values = numbers.to_numpy()
+        if percent:
+            share = _is_share(name, values[np.isfinite(values)])
+            near = ((np.abs(values - value) <= tolerance) & share) | ((np.abs(values) <= 1.5) & (np.abs(values * 100 - value) <= tolerance))
+        else:
+            near = np.abs(values - value) <= tolerance
+        for row in np.flatnonzero(near)[:3]:
+            found.append((words["cell"].format(row=row + 1, column=_name(name)), [(int(row), position)]))
+    if found:
+        return found
+    if not percent and len(result) == value and value == round(value):
+        return [(words["rows"], [])]
+    for position, name, numbers in columns:
+        total = float(numbers.sum())
+        if not percent and len(result) > 1 and abs(total - value) <= tolerance:
+            return [(words["total"].format(column=_name(name), rows=len(result)), [(r, position) for r in range(len(result))])]
+        if percent and total:
+            for row in np.flatnonzero(np.abs(numbers.to_numpy() / total * 100 - value) <= tolerance)[:3]:
+                found.append((words["share"].format(**dict(zip(("a", "total"), _plain_numbers(float(numbers.iloc[row]), total))),
+                                                    column=_name(name)), [(int(row), position)]))
+    if found:
+        return found
+    rows = list(range(len(result))) if len(result) <= PAIRED_ROWS else list(range(PAIRED_ROWS)) + list(range(len(result) - 3, len(result)))
+    for position, name, numbers in columns:
+        values = numbers.to_numpy()
+        for a_row, b_row in _pairs(rows):
+            a, b = values[a_row], values[b_row]
+            if not (np.isfinite(a) and np.isfinite(b)) or not b:
+                continue
+            if percent and abs(abs(a - b) / abs(b) * 100 - value) <= tolerance:
+                found.append((words["change"].format(**dict(zip(("hi", "lo", "b"), _plain_numbers(max(a, b), min(a, b), b))),
+                                                     column=_name(name)), [(a_row, position), (b_row, position)]))
+            if not percent and a > b and abs((a - b) - value) <= tolerance:
+                found.append((words["difference"].format(**dict(zip(("a", "b"), _plain_numbers(a, b))), column=_name(name)),
+                              [(a_row, position), (b_row, position)]))
     return found
+
+
+def _pairs(rows):
+    """The pairs of rows the card's own check compares: the first three rows and the last with every other, and each row with the next."""
+    count = len(rows)
+    pairs = {(i, j) for i in [0, 1, 2, count - 1] if 0 <= i < count for j in range(count) if i != j}
+    pairs |= {(i, i + 1) for i in range(count - 1)}
+    pairs |= {(j, i) for i, j in pairs}
+    return [(rows[i], rows[j]) for i, j in sorted(pairs)]
 
 
 def sources(card):
     """Every number in card.text, in order: {"written", "kind", "say", "cells"}. kind is "tied" (one or more possible
     sources, said in words), "checked" (the check found it, the matching cannot show the cells), "not_checked", or
-    "free" (a small count such as "the top 3", left plain)."""
+    "free" (a small count such as "the top 3", left plain). cells are (row, column position) pairs.
+    Never fails: a result the matching cannot read leaves the numbers "checked" or "not checked" as the card's check says."""
     if card.result is None or not card.text:
         return []
     words = WORDS["ar" if card.lang == "ar" else "en"]
@@ -98,12 +156,15 @@ def sources(card):
     out = []
     for written, value, tolerance, percent in numbers_in(card.text):
         if written in unchecked:
-            out.append({"written": written, "kind": "not_checked", "say": words["not_checked"].format(n=written), "cells": []})
+            out.append({"written": written, "kind": "not_checked", "say": words["not_checked"].format(n=f"{LTR}{written}{END}"), "cells": []})
             continue
         if not percent and "." not in written and value == round(value) and 1 <= value <= small:
             out.append({"written": written, "kind": "free", "say": "", "cells": []})
             continue
-        ties = _ties(result, value, tolerance, percent, words)
+        try:
+            ties = _ties(result, value, tolerance, percent, words)
+        except Exception:                                   # the marks are a help for the reader: they never stop a card showing
+            ties = []
         if not ties:
             out.append({"written": written, "kind": "checked", "say": words["checked"], "cells": []})
         elif len(ties) == 1:
@@ -115,40 +176,68 @@ def sources(card):
     return out
 
 
+def _attribute(text):
+    """Text for an HTML attribute, in plain ASCII: a page shown without its character set still reads ÷ and − and Arabic."""
+    return html.escape(text, quote=True).encode("ascii", "xmlcharrefreplace").decode("ascii")
+
+
 def marked(text_html, card, key):
     """The card's words as HTML (from markup.inline), with each tied or checked number wrapped so a reader can point at it."""
     found = sources(card)
     if not found:
         return text_html
     out, at = [], 0
-    for number, entry in enumerate(found):
-        if entry["kind"] in ("free",):
+    for entry in found:
+        if entry["kind"] == "free":
             continue
-        where = _find_in_text(text_html, entry["written"], at)
+        where, length = _find_in_text(text_html, entry["written"], at)
         if where < 0:
             continue
-        cells = json.dumps([[int(r), str(c)] for r, c in entry["cells"][:ROWS_SHOWN * 3]], ensure_ascii=False)
+        cells = json.dumps([[int(r), int(c)] for r, c in entry["cells"][:ROWS_SHOWN * 3] if r < ROWS_SHOWN])
         look = "ar-n-checked" if entry["kind"] != "not_checked" else "ar-n-unchecked"
-        say = html.escape(entry["say"], quote=True)
+        say = _attribute(entry["say"])
         out.append(text_html[at:where])
-        out.append(f"<span class='ar-n {look}' tabindex='0' role='button' data-card='{key}' data-cells='{html.escape(cells, quote=True)}' "
-                   f"title='{say}' aria-label='{html.escape(entry['written'], quote=True)}. {say}'>{text_html[where:where + len(entry['written'])]}</span>")
-        at = where + len(entry["written"])
+        out.append(f"<span class='ar-n {look}' tabindex='0' role='button' data-card='{key}' data-cells='{cells}' "
+                   f"title='{say}' aria-label='{_attribute(entry['written'])}. {say}'>{text_html[where:where + length]}</span>")
+        at = where + length
     out.append(text_html[at:])
     return "".join(out)
 
 
+_ARABIC_INDIC = str.maketrans("0123456789,.", "٠١٢٣٤٥٦٧٨٩٬٫")
+_LEADING = re.compile(r"-?[\d.,]+(?:[eE][-+]?\d+)?")
+
+
+def _spellings(written):
+    """The ways the number may stand in the HTML: as the check read it, with the minus sign −, in Arabic-Indic digits,
+    and its digits alone (an Arabic scale word such as مليون sits outside the number's own isolate)."""
+    out = [written]
+    digits = _LEADING.match(written)
+    for form in [written] + ([digits.group(0)] if digits and digits.group(0) != written else []):
+        out += [form, form.replace("-", "\u2212", 1) if form.startswith("-") else form]
+        out += [variant.translate(_ARABIC_INDIC) for variant in out[-2:]]
+    return list(dict.fromkeys(out))
+
+
 def _find_in_text(text_html, written, start):
-    """Where the number starts in the HTML, outside tags, and not inside a longer number."""
-    for match in re.finditer(re.escape(written), text_html[start:]):
-        where = start + match.start()
-        before, after = text_html[:where], text_html[where + len(written):]
-        if before.rfind("<") > before.rfind(">"):
-            continue
-        if (before and (before[-1].isdigit() or before[-1] in ".,")) or (after and after[0].isdigit()):
-            continue
-        return where
-    return -1
+    """(where, length) of the number in the HTML, outside tags, not inside a longer number or a word such as Q3; (-1, 0)
+    if not there. The earliest of its spellings wins, so the numbers are wrapped in the order they are written."""
+    best = (-1, 0)
+    for form in _spellings(written):
+        for match in re.finditer(re.escape(form), text_html[start:]):
+            where = start + match.start()
+            if best[0] >= 0 and where >= best[0]:
+                break
+            before, after = text_html[:where], text_html[where + len(form):]
+            if before.rfind("<") > before.rfind(">"):
+                continue
+            if before and (before[-1].isalnum() or before[-1] in "_.,٫٬") and not re.search(r"(AED|SAR|QAR|KWD|BHD|OMR|EGP|USD|EUR|GBP)$", before):
+                continue
+            if after and (after[0].isdigit() or (after[0] in ".,٫٬" and after[1:2].isdigit())):
+                continue
+            best = (where, len(form))
+            break
+    return best
 
 
 def unchecked_line(card):
@@ -162,26 +251,45 @@ def unchecked_line(card):
 
 
 def result_table(card, key):
-    """The result under the words, closed, with each cell named so a pointed-at number can mark it."""
-    if card.result is None or not any(s["cells"] for s in sources(card)):
+    """The result under the words, closed, with each cell named by row and column position so a pointed-at number can mark it."""
+    found = sources(card) if card.result is not None else []
+    if not any(s["cells"] for s in found):
         return ""
     words = WORDS["ar" if card.lang == "ar" else "en"]
     result = card.result.reset_index(drop=True)
     shown = result.head(ROWS_SHOWN)
     head = "".join(f"<th>{html.escape(str(c))}</th>" for c in shown.columns)
 
-    def cell(value):
-        if isinstance(value, float) and value == value:
-            return _plain_number(value)
+    decimals = {}                                           # one number of decimal places for each column, as on a chart
+    for position in range(shown.shape[1]):
+        series = shown.iloc[:, position]
+        if pd.api.types.is_float_dtype(series):
+            sample = _plain_numbers(*[float(v) for v in series.dropna()]) if series.notna().any() else ["0"]
+            decimals[position] = len(sample[0].split(".")[1]) if "." in sample[0] else 0
+
+    def cell(value, position):
+        if value is None or (isinstance(value, float) and value != value) or value is pd.NaT or value is pd.NA:
+            return ""
+        if isinstance(value, (bool, np.bool_)):
+            return str(value)
+        if isinstance(value, (int, np.integer)):
+            return f"{int(value):,}"
+        if isinstance(value, (float, np.floating)):
+            return f"{float(value):,.{decimals.get(position, 2)}f}" if np.isfinite(value) else str(value)
         if hasattr(value, "strftime"):
             return str(value)[:10] if str(value).endswith("00:00:00") else str(value)
-        return "" if value is None or (isinstance(value, float) and value != value) else f"{value:,}" if isinstance(value, int) else str(value)
+        return str(value)
     rows = "".join("<tr><td class='ar-r'>" + str(r + 1) + "</td>" + "".join(
-        f"<td data-cell='{key}|{r}|{html.escape(str(c), quote=True)}'>{html.escape(cell(v))}</td>" for c, v in row.items()) + "</tr>"
+        f"<td data-cell='{key}|{r}|{c}'>{html.escape(cell(v, c))}</td>" for c, v in enumerate(row.tolist())) + "</tr>"
         for r, row in shown.iterrows())
     more = f"<p class='ar-note'>{words['first_rows'].format(shown=ROWS_SHOWN, total=f'{len(result):,}')}</p>" if len(result) > ROWS_SHOWN else ""
     return (f"<details class='ar-sources' data-card='{key}'><summary>{html.escape(words['result'])}</summary>"
             f"<table dir='ltr'><tr><th></th>{head}</tr>{rows}</table>{more}</details>")
+
+
+def new_key():
+    """A name for one card on one page, never shared with another card or another showing of the same card."""
+    return "c" + uuid.uuid4().hex[:12]
 
 
 CSS = """
@@ -190,7 +298,7 @@ CSS = """
 .ar-n-unchecked { text-decoration: none; cursor: default; }
 .ar-n:focus-visible { outline: 2px solid #1A1A1A; outline-offset: 2px; }
 .ar-n.ar-on { background: #E6EBE9; }
-.ar-n-tip { position: absolute; z-index: 5; max-width: 340px; background: #1A1A1A; color: #FFFFFF; font-size: 13px; line-height: 1.45;
+.ar-n-tip { position: absolute; z-index: 1000; font-family: 'IBM Plex Sans Arabic', system-ui, -apple-system, 'Segoe UI', sans-serif; max-width: 340px; background: #1A1A1A; color: #FFFFFF; font-size: 13px; line-height: 1.45;
             padding: 6px 9px; border-radius: 4px; pointer-events: none; }
 .ar-sources summary { font-size: 13px; cursor: pointer; }
 .ar-sources table { border-collapse: collapse; font-size: 12px; margin-top: 6px; }
@@ -204,24 +312,31 @@ CSS = """
 SCRIPT = """<script>(function(){
 if (window.__arrawiNumbers) return; window.__arrawiNumbers = true;
 let kept = null, tip = null;
+function box(el){ return document.querySelector('.ar-sources[data-card="' + el.dataset.card + '"]'); }
+function cells(el){ try { return JSON.parse(el.dataset.cells || '[]'); } catch (e) { return []; } }
 function clear(){ document.querySelectorAll('.ar-n.ar-on').forEach(s=>s.classList.remove('ar-on'));
   document.querySelectorAll('td.ar-cell-on').forEach(t=>t.classList.remove('ar-cell-on')); if (tip) { tip.remove(); tip = null; } }
+function unpin(){ kept = null; clear(); }
 function show(el){ clear(); el.classList.add('ar-on');
-  tip = document.createElement('div'); tip.className = 'ar-n-tip'; tip.textContent = el.dataset.say; tip.dir = el.closest('[dir]') ? el.closest('[dir]').dir : 'ltr'; tip.style.fontFamily = getComputedStyle(el).fontFamily;
+  const lang = (el.closest('[lang]') || document.documentElement).getAttribute('lang') || 'en';
+  tip = document.createElement('div'); tip.className = 'ar-n-tip'; tip.textContent = el.dataset.say;
+  tip.lang = lang; tip.dir = lang === 'ar' ? 'rtl' : 'ltr'; tip.style.fontFamily = getComputedStyle(el).fontFamily;
   document.body.appendChild(tip); const a = el.getBoundingClientRect();
   tip.style.top = (window.scrollY + a.bottom + 6) + 'px';
   tip.style.left = Math.max(8, Math.min(window.scrollX + a.left, window.scrollX + document.documentElement.clientWidth - tip.offsetWidth - 8)) + 'px';
-  const box = document.querySelector(`.ar-sources[data-card="${el.dataset.card}"]`);
-  JSON.parse(el.dataset.cells || '[]').forEach(([r, c]) => { if (!box) return;
-    const td = box.querySelector(`td[data-cell="${el.dataset.card}|${r}|${c}"]`); if (td) td.classList.add('ar-cell-on'); }); }
+  const b = box(el); if (!b) return;
+  cells(el).forEach(([r, c]) => { const td = b.querySelector('td[data-cell="' + el.dataset.card + '|' + r + '|' + c + '"]'); if (td) td.classList.add('ar-cell-on'); }); }
 function ready(){ document.querySelectorAll('.ar-n').forEach(el => { if (el.dataset.ready) return; el.dataset.ready = 1;
   el.dataset.say = el.getAttribute('title') || ''; el.removeAttribute('title');
   el.addEventListener('mouseenter', ()=>{ if (!kept) show(el); }); el.addEventListener('mouseleave', ()=>{ if (!kept) clear(); });
   el.addEventListener('focus', ()=>{ if (!kept) show(el); }); el.addEventListener('blur', ()=>{ if (!kept) clear(); });
-  const keep = ()=>{ kept = kept === el ? null : el; if (kept) { show(el);
-      const box = document.querySelector(`.ar-sources[data-card="${el.dataset.card}"]`); if (box && JSON.parse(el.dataset.cells||'[]').length) box.open = true; } else clear(); };
+  const keep = ()=>{ if (kept === el) { unpin(); return; } kept = el; show(el);
+      const b = box(el); if (b && cells(el).length) b.open = true; };
   el.addEventListener('click', keep);
   el.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); keep(); } }); }); }
+// a pinned number lets go when the reader clicks or taps anywhere else (the result table it marks excepted) or presses Esc
+document.addEventListener('click', e => { if (kept && !e.target.closest('.ar-n') && !e.target.closest('.ar-sources')) unpin(); }, true);
+document.addEventListener('keydown', e => { if (kept && (e.key === 'Escape' || e.key === 'Esc')) unpin(); });
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ready); else ready();
 new MutationObserver(ready).observe(document.documentElement, {childList: true, subtree: true});
 })();</script>"""

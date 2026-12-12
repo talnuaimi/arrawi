@@ -35,7 +35,7 @@ def kinds(card):
 
 
 def says(card):
-    return {s["written"]: s["say"] for s in number_sources.sources(card)}
+    return {s["written"]: re.sub("[\u2066-\u2069]", "", s["say"]) for s in number_sources.sources(card)}
 
 
 def test_cells_totals_shares_and_row_counts(cards):
@@ -44,7 +44,7 @@ def test_cells_totals_shares_and_row_counts(cards):
     assert found["420"] == "One cell: row 1, flats_sold."
     assert found["2,031"].startswith("Worked out: the total of flats_sold")
     assert found["14"] == "The number of rows in the result."
-    assert found["21%"].startswith("Could come from more than one place")
+    assert found["21%"] == "Worked out: 420 ÷ the total 2,031 of flats_sold."     # a share of the total wins over chance changes between rows
 
 
 def test_arabic_labels_and_a_change(cards):
@@ -143,3 +143,82 @@ def test_small_whole_numbers_are_free_and_unmarked():
     found = kinds(Fake())
     assert found.get("420") == "tied"
     assert "3" not in found or found["3"] in ("free", "tied")
+
+
+# ---- review and bug bash ---------------------------------------------------------------------------------------------
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+from arrawi import markup  # noqa: E402
+
+
+def fake(result, text, lang="en", checks=()):
+    class Fake:
+        pass
+    card = Fake()
+    card.result, card.text, card.lang, card.checks = result, text, lang, list(checks)
+    return card
+
+
+def wrapped(card):
+    return re.findall(r"<span class='ar-n [^>]*>(.*?)</span>", number_sources.marked(markup.inline(card.text, card.lang), card, "k"))
+
+
+def test_a_result_with_infinity_or_odd_types_never_stops_the_card():
+    card = fake(pd.DataFrame({"n": [np.inf, 420.0, np.nan], "d": pd.array([1, None, 3], dtype="Int64")}), "420 flats")
+    assert kinds(card) == {"420": "tied"}
+    assert "inf" in number_sources.result_table(card, "k")
+
+
+def test_two_columns_with_one_name_are_told_apart_by_position():
+    card = fake(pd.DataFrame([[1, 420, 330]], columns=["a", "n", "n"]), "420 and 330 flats")
+    found = number_sources.sources(card)
+    assert [s["cells"] for s in found] == [[(0, 1)], [(0, 2)]]
+
+
+def test_a_percentage_already_in_the_result_is_one_cell():
+    shares = fake(pd.DataFrame({"area": ["A", "B"], "share_pct": [24.3, 75.7]}), "A had 24.3% of sales.")
+    fractions = fake(pd.DataFrame({"area": ["A", "B"], "share": [0.243, 0.757]}), "A had 24.3% of sales.")
+    assert says(shares)["24.3%"] == "One cell: row 1, share_pct."
+    assert says(fractions)["24.3%"] == "One cell: row 1, share."
+
+
+def test_numbers_are_found_however_they_are_written():
+    assert wrapped(fake(pd.DataFrame({"n": [1_200_000]}), "بلغ 1.2 مليون درهم", "ar")) == ["1.2"]
+    assert wrapped(fake(pd.DataFrame({"n": [420]}), "باعت ٤٢٠ شقة", "ar")) == ["٤٢٠"]
+    assert wrapped(fake(pd.DataFrame({"n": [-120, 5]}), "fell by −120, then -120")) == ["−120", "-120"]
+
+
+def test_a_number_inside_a_word_is_not_wrapped():
+    card = fake(pd.DataFrame({"n": [420, 1]}), "Block Q420 sold 420 flats.")
+    html = number_sources.marked(markup.inline(card.text), card, "k")
+    assert "Q420" in html and html.count("class='ar-n ") == 1
+
+
+def test_each_showing_of_a_card_has_its_own_name(cards):
+    first, second = card_page.card_html(cards["top"], with_result=True), card_page.card_html(cards["top"], with_result=True)
+    name = re.compile(r"data-card='(c[0-9a-f]+)'")
+    assert set(name.findall(first)).isdisjoint(name.findall(second))
+
+
+def test_labels_survive_a_page_without_its_character_set(cards):
+    html = card_page.card_html(cards["price"], with_result=True)
+    for attribute in re.findall(r"(?:title|aria-label)='([^']*)'", html):
+        assert attribute.isascii()
+    assert "&#247;" in card_page.card_html(cards["top"], with_result=True)     # ÷
+
+
+def test_worked_out_sums_read_left_to_right_in_arabic(cards):
+    say = [s["say"] for s in number_sources.sources(cards["price"]) if s["written"] == "24.3%"][0]
+    assert "⁦(1,494,500 − 1,132,000) ÷ 1,494,500⁩" in say
+
+
+def test_label_numbers_and_table_cells_keep_one_number_of_decimals():
+    card = fake(pd.DataFrame({"a": ["x", "y"], "p": [24.3, 1.25]}), "24.3 then 1.25")
+    cells = re.findall(r"<td data-cell='k\|\d\|1'>([^<]*)", number_sources.result_table(card, "k"))
+    assert cells == ["24.30", "1.25"]
+
+
+def test_a_pinned_number_lets_go_on_a_click_elsewhere_or_esc():
+    script = number_sources.SCRIPT
+    assert "'Escape'" in script and "document.addEventListener('click'" in script
+    assert "lang === 'ar' ? 'rtl' : 'ltr'" in script
