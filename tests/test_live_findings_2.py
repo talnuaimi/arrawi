@@ -411,3 +411,9 @@ def test_highlighted_text_in_a_pale_colour_is_darkened_but_the_bar_keeps_it():
     assert chart.style["highlight_colour"] == "#FFFF00" and contrast(chart.style["highlight_text_colour"], "#FFFFFF") >= 4.5
     plain = draw(frame, "bar")
     assert not any("pale" in n for n in plain.plan.notes)                                   # Arrawi's own greys: no note
+
+
+def test_readable_takes_a_short_code_or_a_name():
+    from arrawi.charts.colours import contrast, readable
+    for given in ("#fff", "#ff0", "yellow"):
+        assert contrast(readable(given), "#FFFFFF") >= 4.5
