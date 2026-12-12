@@ -7,7 +7,7 @@ import os
 import pandas as pd
 
 from . import language, render
-from .colours import chosen_style, colour_choice, same
+from .colours import NAMES, TOO_PALE, chosen_style, colour_choice, colour_value, contrast, same
 from .columns import clean_dates, column_types
 from .direction import Direction
 from .layout import card_size, chart_space
@@ -175,6 +175,26 @@ class Chart:
             raise ChartProblem("highlight_colour= is the colour of what highlight= picks, so it needs highlight= as well, "
                                "for example highlight=\"Old Town\", highlight_colour=\"teal\". For one colour for everything use colour=.")
 
+    def _pale_colours(self):
+        """A colour the person chose that is nearly invisible on the card is said in a note (not refused)."""
+        plan, background = self.plan, self.style["card_background"]
+        chosen = [plan.colour, plan.highlight_colour]
+        for given in (plan.colours, self.colours):
+            chosen += list(given.values()) if isinstance(given, dict) else list(given) if isinstance(given, (list, tuple)) else []
+        said = set()
+        for colour in chosen:
+            if colour is None or str(colour) in said:
+                continue
+            said.add(str(colour))
+            try:
+                code = colour_value(colour)
+            except ChartProblem:
+                continue
+            if contrast(code, background) < TOO_PALE:
+                colour = colour if not str(colour).startswith("#") else next((n for n, c in NAMES.items() if c == code), colour)
+                plan.notes.append(f"{colour} is very pale on this background, so it may be hard to see. A darker colour reads better."
+                                  if plan.lang != "ar" else language.shown(f"اللون {colour} باهت جدًا على هذه الخلفية وقد يصعب رؤيته. لون أغمق أوضح."))
+
     def _note_names(self, frame):
         """The names on this chart that can take a colour of their own."""
         self.groups_coloured = "group" in frame and frame["group"].nunique() > 1 and self.plan.chart_type not in ("bar", "column")
@@ -220,6 +240,7 @@ class Chart:
                 return
             body = view.spec(plan, frame, canvas)
         self.key = canvas.key
+        self._pale_colours()
         if plan.gridlines is False:
             _no_gridlines(body, self.style["baseline_colour"])
         specification = {"$schema": "https://vega.github.io/schema/vega-lite/v5.json", **body, "config": config(self.style, plan.lang)}

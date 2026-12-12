@@ -7,7 +7,7 @@ import math
 import pandas as pd
 
 from .. import language
-from ..colours import fixed_colour, group_colours
+from ..colours import fixed_colour, group_colours, ink_on
 from ..language import NumberFormat
 from ..plan import ChartProblem
 from .common import apply_sort, categories, check_highlight, check_unique, need_kind, numbers
@@ -70,9 +70,7 @@ def prepare(plan, table, kinds, canvas):
 
 
 def _ink(colour):
-    r, g, b = (int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5))
-    light = 0.2126 * r + 0.7152 * g + 0.0722 * b
-    return "#1A1A1A" if light > 0.55 else "#FFFFFF"
+    return ink_on(colour)
 
 
 def domains(plan, frame, canvas):
@@ -108,7 +106,7 @@ def spec(plan, frame, canvas):
     if plan.labels:
         middle = radius * (0.78 if plan.donut else 0.66)
         text = {"type": "text", "radius": middle, "fontWeight": int(float(style["data_label_weight"])), "baseline": "middle", "align": "center"}
-        layers.append({"transform": [{"filter": "datum.share >= 6"}], "mark": text,
+        layers.append({"transform": [{"filter": "datum.share >= 6"}], "mark": text,      # one layer, so the slices' angles stay whole
                        "encoding": {"theta": angle, "order": sort, "text": {"field": "label", "type": "nominal"},
                                     "color": {"condition": {"test": "datum.ink === '#FFFFFF'", "value": "#FFFFFF"}, "value": "#1A1A1A"}}})
     canvas.key = [(f"{language.plain(n)}  {language.plain(frame.loc[frame['cat'] == n, 'label'].iloc[0])}", colours[n], "square") for n in order]

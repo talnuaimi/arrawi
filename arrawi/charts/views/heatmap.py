@@ -2,11 +2,13 @@
 
 Time, or an ordered category, goes across; otherwise the column with fewer values goes across. An empty cell stays empty, not zero.
 """
+import math
 import re
 
 import pandas as pd
 
 from .. import language
+from ..colours import at_value, ink_on
 from ..columns import as_dates, natural_order
 from ..language import NumberFormat
 from ..plan import ChartProblem
@@ -98,7 +100,6 @@ def prepare(plan, table, kinds, canvas):
         plan.labels = cell_width >= widest and cell_height >= canvas.style.px("axis_label_size") + 4
     low, high = float(frame["value"].min()), float(frame["value"].max())
     colours = canvas.style["heatmap_colours"]
-    frame["ink"] = ["#FFFFFF" if high > low and (v - low) / (high - low) > 0.6 else "#1A1A1A" for v in frame["value"]]
     frame.attrs.update(across=across_order, down=down_order)
     return frame
 
@@ -118,6 +119,11 @@ def spec(plan, frame, canvas):
     else:
         stops = [low + (high - low) * i / steps for i in range(steps + 1)] if high > low else [low - 1, low, low + 1][:steps + 1]
         scale = {"type": "linear", "domain": stops, "range": colours}
+    if plan.log and high > low:                                       # the text on each cell: white or dark, from the cell's own colour
+        place = [math.log(v) if v > 0 else math.log(low) for v in frame["value"]]
+        frame["ink"] = [ink_on(at_value([math.log(s) for s in stops], colours, v)) for v in place]
+    else:
+        frame["ink"] = [ink_on(at_value(stops, colours, v)) for v in frame["value"]]
     across = frame.attrs["across"]
     x = {"field": "across", "type": "ordinal", "sort": list(reversed(across)) if d.reverse_categories else across,
          "axis": {"title": plan.x_title, "labelAngle": 0, "labelOverlap": "greedy", "orient": "top", "labelColor": style["text_colour"],
@@ -127,8 +133,9 @@ def spec(plan, frame, canvas):
     layers = [{"mark": {"type": "rect", "stroke": style["card_background"], "strokeWidth": 1.5},
                "encoding": {"x": x, "y": y, "color": {"field": "value", "type": "quantitative", "scale": scale, "legend": None}}}]
     if plan.labels:
-        layers.append({"mark": {"type": "text", "baseline": "middle", "fontSize": style.px("axis_label_size"), "fontWeight": 500},
-                       "encoding": {"x": x, "y": y, "text": {"field": "label", "type": "nominal"}, "color": {"field": "ink", "type": "nominal", "legend": None,
-                                                                                                                 "scale": {"domain": ["#FFFFFF", "#1A1A1A"], "range": ["#FFFFFF", "#1A1A1A"]}}}})   # the ink itself: white on dark cells everywhere
+        for ink in ("#FFFFFF", "#1A1A1A"):                          # one layer per text colour: the colour is the mark's own
+            layers.append({"transform": [{"filter": f"datum.ink === '{ink}'"}],
+                           "mark": {"type": "text", "baseline": "middle", "fontSize": style.px("axis_label_size"), "fontWeight": 500, "color": ink},
+                           "encoding": {"x": x, "y": y, "text": {"field": "label", "type": "nominal"}}})
     canvas.key = [(f"{language.plain(canvas.fmt.text(low))}", colours[0], "square"), (f"{language.plain(canvas.fmt.text(high))}", colours[-1], "square")]
     return {"width": canvas.width, "height": canvas.height, "data": {"values": frame.to_dict("records")}, "layer": layers}

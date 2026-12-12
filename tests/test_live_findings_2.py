@@ -382,3 +382,32 @@ def test_a_redraw_prompt_for_what_the_card_already_shows_comes_back_with_a_note_
     from arrawi.charts.prompt import NothingChanged
     with pytest.raises(NothingChanged):
         card.redraw(prompt="make the title shorter")
+
+
+# Contrast (Tufool, 12 Dec): text that can be read on its colour, and a note for a colour too pale to see
+
+
+def test_contrast_follows_wcag():
+    from arrawi.charts.colours import contrast, ink_on, readable
+    assert round(contrast("#000000", "#FFFFFF"), 1) == 21.0 and round(contrast("#FFFF00", "#FFFFFF"), 2) == 1.07
+    assert ink_on("#FFFF00") == "#1A1A1A" and ink_on("#000080") == "#FFFFFF"
+    darker = readable("#FFFF00")
+    assert contrast(darker, "#FFFFFF") >= 4.5 and readable("#1A1A1A") == "#1A1A1A"
+
+
+def test_heatmap_cell_text_is_dark_on_a_pale_chosen_colour():
+    frame = pd.DataFrame({"day": ["Mon", "Mon", "Tue", "Tue"], "rooms": ["S", "1"] * 2, "sales": [956, 844, 749, 2]})
+    pale = draw(frame, chart_type="heatmap", x="day", y="rooms", value="sales", labels=True, colour="yellow")
+    assert {c["ink"] for c in pale.specification["data"]["values"]} == {"#1A1A1A"}         # never white on yellow
+    dark = draw(frame, chart_type="heatmap", x="day", y="rooms", value="sales", labels=True, colour="navy")
+    assert [c["ink"] for c in dark.specification["data"]["values"] if c["value"] == 956] == ["#FFFFFF"]
+    assert "yellow is very pale" in pale.plan.notes[-1] and not any("pale" in n for n in dark.plan.notes)
+
+
+def test_highlighted_text_in_a_pale_colour_is_darkened_but_the_bar_keeps_it():
+    from arrawi.charts.colours import contrast
+    frame = pd.DataFrame({"area": ["A", "B", "C"], "sales": [30, 20, 10]})
+    chart = draw(frame, "bar", highlight="B", highlight_colour="yellow")
+    assert chart.style["highlight_colour"] == "#FFFF00" and contrast(chart.style["highlight_text_colour"], "#FFFFFF") >= 4.5
+    plain = draw(frame, "bar")
+    assert not any("pale" in n for n in plain.plan.notes)                                   # Arrawi's own greys: no note

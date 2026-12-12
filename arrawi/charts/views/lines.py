@@ -8,7 +8,7 @@ import math
 import pandas as pd
 
 from .. import language
-from ..colours import group_colours
+from ..colours import group_colours, readable
 from ..columns import as_dates, natural_order
 from ..language import FREQUENCY, NumberFormat, grain_of, vega_date_format
 from ..plan import ChartProblem
@@ -449,7 +449,8 @@ def _end_labels(plan, frame, canvas, names, colours, x, y, low, high):
         if end["group"] in frame.attrs["marked"]:
             mark.update({"color": style["highlight_text_colour"], "fontWeight": 700})
         elif frame.attrs["several"]:
-            mark["color"] = colours.get(end["group"], style["text_colour"]) if not frame.attrs["marked"] else style["muted_colour"]
+            mark["color"] = readable(colours.get(end["group"], style["text_colour"]), style["card_background"]) \
+                if not frame.attrs["marked"] else style["muted_colour"]
         when = end["when"]
         if frame.attrs["timed"]:
             when = pd.Timestamp(when).strftime("%Y-%m-%dT%H:%M:%S")

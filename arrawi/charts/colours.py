@@ -101,6 +101,7 @@ def chosen_style(style, plan, fixed=None):
             values["palette"], values["breakdown_colours"], values["own_palette"] = chosen, "palette", chosen + rest
             if len(chosen) >= 2:
                 values["heatmap_colours"] = chosen
+    values["highlight_text_colour"] = readable(values["highlight_text_colour"], values["card_background"])
     return type(style)(values, getattr(style, "messages", ())), names or None
 
 
@@ -137,3 +138,51 @@ def mixed(light, dark, share):
     a = [int(light[i:i + 2], 16) for i in (1, 3, 5)]
     b = [int(dark[i:i + 2], 16) for i in (1, 3, 5)]
     return "#" + "".join(f"{round(x + (y - x) * share):02X}" for x, y in zip(a, b))
+
+
+# ---- contrast (WCAG 2): text that can be read on its colour ------------------------------------------------------------
+READABLE_TEXT = 4.5      # WCAG AA for ordinary text
+TOO_PALE = 1.5           # a chosen colour this close to the background is nearly invisible: said in a note
+
+
+def luminance(colour):
+    """Relative luminance of a colour code, 0 (black) to 1 (white), as WCAG defines it."""
+    colour = colour if _CODE.fullmatch(str(colour)) and len(str(colour)) == 7 else colour_value(colour)
+    parts = [int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+    parts = [p / 12.92 if p <= 0.03928 else ((p + 0.055) / 1.055) ** 2.4 for p in parts]
+    return 0.2126 * parts[0] + 0.7152 * parts[1] + 0.0722 * parts[2]
+
+
+def contrast(first, second):
+    """The WCAG contrast ratio of two colours: 1 (the same) to 21 (black on white)."""
+    a, b = sorted((luminance(first), luminance(second)), reverse=True)
+    return (a + 0.05) / (b + 0.05)
+
+
+def ink_on(colour, dark="#1A1A1A", light="#FFFFFF"):
+    """The text colour for words on a filled shape (a heatmap cell, a pie slice): white or dark, whichever reads better."""
+    return light if contrast(light, colour) > contrast(dark, colour) else dark
+
+
+def readable(colour, background="#FFFFFF", ratio=READABLE_TEXT):
+    """Text drawn in a colour of its own (a highlighted number, the name at a line's end): the same hue, darkened
+    (or lightened on a dark background) just enough to be read on the background. The marks keep the colour as given."""
+    if contrast(colour, background) >= ratio:
+        return colour
+    towards = "#000000" if luminance(background) > 0.18 else "#FFFFFF"
+    for step in range(1, 21):
+        shade = mixed(colour, towards, step / 20)
+        if contrast(shade, background) >= ratio:
+            return shade
+    return towards
+
+
+def at_value(stops, colours, value):
+    """The colour a linear scale gives a value (domain stops to colour stops), mixed the way the chart mixes it."""
+    if value <= stops[0]:
+        return colours[0]
+    for i in range(1, len(stops)):
+        if value <= stops[i]:
+            span = stops[i] - stops[i - 1]
+            return mixed(colours[i - 1], colours[i], (value - stops[i - 1]) / span if span else 1)
+    return colours[-1]

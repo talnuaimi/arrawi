@@ -80,12 +80,12 @@ def read_layout(layout):
 def page_colours(style, cards, colour, highlight_colour, colours):
     """A page's own colours: checked, put into the page style, and given to every chart on the page."""
     import copy
-    from .charts.colours import colour_choice, colour_value, mixed
+    from .charts.colours import colour_choice, colour_value, mixed, readable
     colour = colour_value(colour) if colour else None
     highlight_colour = colour_value(highlight_colour, "highlight_colour") if highlight_colour else None
     colours = colour_choice(colours) if colours else None
     if highlight_colour:
-        style = read_style(dict(style), highlight_colour=highlight_colour, highlight_text_colour=mixed(highlight_colour, "#000000", 0.15))
+        style = read_style(dict(style), highlight_colour=highlight_colour, highlight_text_colour=readable(mixed(highlight_colour, "#000000", 0.15), style["card_background"]))
     if not (colour or highlight_colour or colours):
         return style, cards
 
