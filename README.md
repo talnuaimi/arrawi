@@ -44,6 +44,11 @@ arrawi.Narrative(title="Flats in Dubai", subtitle="...", source="...",
                  file="flats-story.html")
 ```
 
+To make the cards read as one text, `story.reword()` asks the model for an opening, links between the cards and a
+closing (`story.reword(prompt="shorter")`, `story.reword(answer_in="ar")`). Words only: the charts stay the same, every
+number is checked against its card, and a card whose new words fail the check keeps its own. `story.changes` says what
+changed; the narrative you started from stays as it was.
+
 No documentation yet? `arrawi.draft_documentation(table)` writes a draft CSV for you to correct.
 
 ## Where the data comes from

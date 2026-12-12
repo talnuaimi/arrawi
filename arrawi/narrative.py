@@ -83,12 +83,29 @@ class Narrative:
             from .card_page import page_source
             self.source = page_source([c for c in self.cards if isinstance(c, Card)], self.lang)
         self.file = file
-        self.changes = []                     # later word changes go here, so the author can compare and go back
+        self.changes = []                     # word changes (narrative.reword) go here, so the author can compare and go back
+        self.log = []                         # the model calls of narrative.reword, as on a card
         if file:
             self.save(file)
             print(f"Narrative written to {file}.")
 
     # ------------------------------------------------------------------------------------------------------------------
+    def reword(self, prompt=None, answer_in=None, file=None):
+        """A new narrative whose cards read as one text: an opening, links between the cards, less repetition and a
+        closing. Words only: the charts, queries and results stay as they are. One model call (two if the first
+        answer fails the checks).
+
+        narrative.reword()                         smooth the words
+        narrative.reword(prompt="shorter, for a minister")   with your own wish for the words
+        narrative.reword(answer_in="ar")           the whole narrative in Arabic (or "en"), your own words too
+
+        Every number in the new words is checked against the card it belongs to (the opening and the closing against
+        all the cards). A card whose new words fail the checks keeps its own words, and narrative.changes says so.
+        Your own words (TextCards) stay as you wrote them, unless answer_in= puts the narrative into another language.
+        This narrative stays as it is. file: where to write the new one (left out: this file's name with -reworded)."""
+        from .narrative_words import reword
+        return reword(self, prompt=prompt, answer_in=answer_in, file=file)
+
     def _figure(self, chart, small=False):
         size = (1, 1) if small else self.chart_size
         chart = _plain_chart(chart, size)
@@ -186,7 +203,10 @@ class Narrative:
     def __repr__(self):
         lines = [f"<Narrative: {self.title or 'no title'}>"]
         for number, item in enumerate(self.cards, start=1):
-            kind = "your words" if isinstance(item, TextCard) else "chart" if isinstance(item, Chart) else "card"
+            kind = ("words by reword" if getattr(item, "by_model", False) else "your words") if isinstance(item, TextCard) \
+                else "chart" if isinstance(item, Chart) else "card"
             name = getattr(item, "title", "") or getattr(item, "question", "") or getattr(item, "text", "")
             lines.append(f"  {number}. {kind}: {str(name)[:60]}")
+        if self.changes and self.changes[-1].get("checks"):
+            lines += ["Checks on the last reword:"] + [f"  - {c}" for c in self.changes[-1]["checks"]]
         return "\n".join(lines)

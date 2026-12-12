@@ -122,7 +122,7 @@ def _takes_step(function):
 def call(step, system, message, schema, max_tokens=MAX_TOKENS, function=None):
     """One model step. Returns (reply, record), where record is what the card keeps in its log.
 
-    step       which step is asking: "analyst", "writer", "documenter" or "redraw"
+    step       which step is asking: "analyst", "writer", "documenter", "redraw" or "narrator"
     function   a stand-in for the model for this one call (else the one set with arrawi.use)
     A stand-in function is called as function(system, message, schema), with step=step as well if it takes step.
     """
