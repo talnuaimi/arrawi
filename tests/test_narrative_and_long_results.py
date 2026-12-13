@@ -1,0 +1,158 @@
+"""Faults found by asking, narrating and rewording on 18 datasets: two years compared, years under another name,
+a result too long to keep, right numbers the check refused, and reworded narratives that left a finding to a title
+the page does not show or kept a title in the old language. The model step is a stand-in, so these need no key."""
+import os
+import sys
+
+import pandas as pd
+import pytest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+
+import arrawi  # noqa: E402
+from arrawi import steps  # noqa: E402
+from arrawi.charts import draw  # noqa: E402
+from arrawi.checks import unsourced_numbers  # noqa: E402
+from arrawi.model import ArrawiProblem  # noqa: E402
+
+
+def fixed(analyst=None, writer=None, narrator=None):
+    replies = {"analyst": analyst, "writer": writer, "narrator": narrator}
+    seen = []
+
+    def reply(system, message, form, step="?"):
+        seen.append((step, system, message))
+        answer = replies[step]
+        return answer.pop(0) if isinstance(answer, list) else answer
+    reply.seen = seen
+    return reply
+
+
+def plan(sql, task):
+    return {"possible": True, "reason": "", "missing_columns": [], "nearest_columns": [], "outline": ["x"], "sql": sql, "task": task, "chart": ""}
+
+
+@pytest.fixture(autouse=True)
+def default_model():
+    yield
+    arrawi.use(model="claude-haiku-5-5")
+
+
+def test_two_years_under_another_name_are_compared_not_counted():
+    frame = pd.DataFrame({"country": list("abcdef"), "year": [1955] * 3 + [2005] * 3, "life": [50, 60, 66, 70, 74, 78]})
+    table = arrawi.Table(frame, name="health")
+    arrawi.use(model=fixed(plan("SELECT year AS time, AVG(life) AS avg_life FROM health WHERE year IN (1955, 2005) GROUP BY year ORDER BY year", "nt.change"),
+                           {"title": "Life expectancy rose", "subtitle": "Average, 1955 and 2005", "text": "It rose from 58.7 in 1955 to 74 in 2005.", "unit": ""}))
+    card = table.ask("How did average life expectancy change from 1955 to 2005?")
+    assert card.chart.plan.chart_type == "line" and card.chart.plan.x == "time"
+    assert not any("did not fit" in check for check in card.checks)
+    assert card.chart.plan.notes == []                                   # no "gaps": no year between the two is missing
+
+
+def test_values_every_five_years_are_one_unbroken_line():
+    every_five = pd.DataFrame({"year": list(range(1950, 2010, 5)), "life": [50 + i for i in range(12)]})
+    assert draw(every_five, task="nt.change").plan.notes == []
+    one_missing = pd.DataFrame({"year": [2000, 2001, 2003], "life": [50, 60, 70]})
+    assert any("Gaps" in note for note in draw(one_missing, task="nt.change").plan.notes)
+
+
+def test_a_number_that_is_not_about_time_is_not_taken_for_years():
+    frame = pd.DataFrame({"weight": [1950, 2010, 2075], "price": [3, 4, 5]})
+    assert draw(frame, task="nn.relate").plan.chart_type == "scatter"
+
+
+def test_a_year_under_another_name_gets_no_comma():
+    result = pd.DataFrame({"time": [1955, 2005], "avg": [4.9, 2.4]})
+    for text in ("نسبة الانخفاض بين عام 1955 وعام 2005", "from 58.6 years in 1955 to the 2005 figure"):
+        assert steps._with_separators(text, result) == text
+    counts = pd.DataFrame({"area": ["A", "B"], "sales": [1955, 2005]})
+    assert steps._with_separators("A had 1955 sales", counts) == "A had 1,955 sales"
+
+
+def test_a_long_result_keeps_rows_from_the_first_to_the_last():
+    big = pd.DataFrame({"carat": [i / 10000 for i in range(30000)], "price": [i * i for i in range(30000)]})
+    table = arrawi.Table(big, name="stones")
+    model = fixed(plan("SELECT carat AS x, price AS y FROM stones ORDER BY carat", "nn.relate"),
+                  {"title": "Price rises with weight", "subtitle": "Carat and price", "text": "Price rises with weight.", "unit": ""})
+    arrawi.use(model=model)
+    card = table.ask("How does price change as carat weight increases?")
+    assert 5000 < len(card.result) <= 10000
+    assert card.result["x"].max() > 2.99 and card.result["x"].min() == 0
+    assert card.result["x"].is_monotonic_increasing
+    assert card.facts["rows_before_cut"] == 30000 and card.facts["kept_one_in"] == 4
+    assert any("evenly spread" in check for check in card.checks)
+    assert "1 row in every 4" in [message for step, _, message in model.seen if step == "writer"][0]
+
+
+def test_two_shares_added_and_rows_left_out_are_found():
+    shares = pd.DataFrame({"size": ["1", "2", "3"], "share": [26.09359, 19.92546, 53.98095]})
+    table = arrawi.Table(shares, name="homes")
+    arrawi.use(model=fixed(writer={"title": "Size 3 is the largest group", "subtitle": "Share of households by size",
+                                   "text": "Size 1 holds about 26.1% and size 2 about 19.9%, together about 46.0%.", "unit": "{}%"}))
+    card = table.ask("How are households spread?", sql="SELECT size, share FROM homes ORDER BY share DESC")
+    assert not any("not found" in check for check in card.checks)
+    arrawi.use(model=fixed(writer={"title": "Size 3 is the largest group", "subtitle": "Share of households by size",
+                                   "text": "Size 1 and size 2 together hold about 51.0%.", "unit": "{}%"}))
+    wrong = table.ask("How are households spread?", sql="SELECT size, share FROM homes ORDER BY share DESC")
+    assert any("51.0%" in check for check in wrong.checks)
+
+    counted = pd.DataFrame({"year": [2017, 2018], "books": [996, 438]})
+    assert unsourced_numbers("The 102 books with no plain year are not counted.", counted, totals=[10000, 9898]) == []
+    assert unsourced_numbers("The 103 books with no plain year are not counted.", counted, totals=[10000, 9898]) == ["103"]
+
+
+def _story():
+    small = pd.DataFrame({"city": ["A", "B"], "sales": [10, 20]})
+    table = arrawi.Table(small, name="shops")
+    arrawi.use(model=fixed(plan("SELECT city, sales FROM shops ORDER BY sales DESC", "cn.rank"),
+                           {"title": "B sold the most, 20", "subtitle": "Sales by city", "text": "B sold 20 and A sold 10.", "unit": ""}))
+    card = table.ask("Which city sold the most?")
+    return arrawi.Narrative(title="Sales by city in 2025", subtitle="Two cities compared", cards=[card], file=None)
+
+
+ARABIC_ITEM = {"title": "المدينة B الأعلى مبيعا، 20", "subtitle": "المبيعات حسب المدينة", "text": "باعت المدينة B 20 وباعت المدينة A 10."}
+
+
+def test_a_translated_narrative_must_translate_its_title_and_subtitle():
+    story = _story()
+    left = {"title": "Sales by city in 2025", "subtitle": "Two cities compared", "opening": "", "closing": "", "items": [ARABIC_ITEM]}
+    done = {**left, "title": "المبيعات حسب المدينة في 2025", "subtitle": "مقارنة بين مدينتين"}
+    model = fixed(narrator=[left, done])
+    arrawi.use(model=model)
+    arabic = story.reword(answer_in="ar", file=None)
+    assert arabic.title == "المبيعات حسب المدينة في 2025" and arabic.subtitle == "مقارنة بين مدينتين"
+    assert "must be given in Modern Standard Arabic" in model.seen[-1][2]
+    arrawi.use(model=fixed(narrator=left))
+    with pytest.raises(ArrawiProblem, match="Nothing was changed"):
+        story.reword(answer_in="ar", file=None)
+
+
+def test_a_reworded_text_may_not_leave_its_number_to_a_title_nobody_sees():
+    story = _story()
+    leaning = {"title": "", "subtitle": "", "opening": "", "closing": "",
+               "items": [{"title": "B sold the most, 20", "subtitle": "Sales by city", "text": "That is more than A, which sold 10."}]}
+    standing = {**leaning, "items": [{"title": "B sold the most, 20", "subtitle": "Sales by city", "text": "B sold the most, 20, and A sold 10."}]}
+    model = fixed(narrator=[leaning, standing])
+    arrawi.use(model=model)
+    smooth = story.reword(file=None)
+    assert "B sold the most, 20, and A sold 10." in smooth.text and smooth.changes[-1]["checks"] == []
+    assert "the page does not show titles" in model.seen[-1][2]
+
+    arrawi.use(model=fixed(narrator=leaning))                             # twice the same: the card keeps its own words
+    kept = story.reword(file=None)
+    assert "B sold 20 and A sold 10." in kept.text
+    assert any("kept its own words" in check for check in kept.changes[-1]["checks"])
+
+    with_charts = arrawi.Narrative(title="Sales by city", cards=list(story.cards), file=None, charts=True)
+    arrawi.use(model=fixed(narrator=leaning))                             # titles are shown there, so the text may lean on them
+    assert with_charts.reword(file=None).changes[-1]["checks"] == []
+
+
+def test_the_opening_may_repeat_the_year_in_the_narratives_title():
+    story = _story()
+    reply = {"title": "", "subtitle": "", "opening": "In 2025, B sold the most.", "closing": "",
+             "items": [{"title": "B sold the most, 20", "subtitle": "Sales by city", "text": "B sold 20 and A sold 10."}]}
+    arrawi.use(model=fixed(narrator=reply))
+    smooth = story.reword(file=None)
+    assert smooth.text.count("In 2025, B sold the most.") == 1 and smooth.changes[-1]["checks"] == []

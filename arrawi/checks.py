@@ -149,8 +149,9 @@ def sources(result, extra=(), asked=(), totals=(), percent_columns=None):
     """Every number an answer may use, in two lists: (plain numbers, percentages).
 
     Plain: the result's numbers, totals, averages, medians, row counts, the dates' parts, numbers inside names,
-    differences between rows of the same column, and differences and ratios between columns of the same row.
-    Percentages: the result's own numbers (a column may already be a percentage), shares of a column's total,
+    differences between rows of the same column, differences and ratios between columns of the same row,
+    and the rows of the table the query left out.
+    Percentages: the result's own numbers (a column may already be a percentage), two of them added, shares of a column's total,
     percentage differences between rows of the same column, and one number as a percentage of another in the same column or the same row.
     Numbers are compared within a column (between rows) and within a row (between columns), never between a cell of one
     row and a cell of another column in another row.
@@ -203,6 +204,12 @@ def sources(result, extra=(), asked=(), totals=(), percent_columns=None):
                 a, b = _compared_pairs(column)
                 plain += [a - b, a / b]                                 # "120 more", "twice as many"
                 percent += [(a - b) / np.abs(b) * 100, a / b * 100]
+        for position in sorted(percent_columns):                       # two shares added: "26.1% and 19.9%, together 46.0%"
+            series = head.iloc[:, position]
+            if pd.api.types.is_numeric_dtype(series) and not pd.api.types.is_bool_dtype(series) and series.notna().sum() > 1:
+                a, b = _compared_pairs(series.dropna().to_numpy(dtype=float))
+                both = a + b
+                percent += [both, both[np.abs(both) <= 1.5] * 100]
         if len(columns) > 1:                                           # within a row, between columns
             rows = head[[c for c in head.columns if pd.api.types.is_numeric_dtype(head[c]) and not pd.api.types.is_bool_dtype(head[c])]] \
                 if len(set(head.columns)) == len(head.columns) else None
@@ -217,6 +224,8 @@ def sources(result, extra=(), asked=(), totals=(), percent_columns=None):
     whole = np.array([float(v) for v in totals if v], dtype=float)
     if 0 < len(base) <= 20 and len(whole):                             # "2,583 of the 10,000 books, about 26%": a short result
         percent.append((base[:, None] / whole[None, :] * 100).ravel())   # as a share of the rows the writer was told of
+    if len(whole) > 1:                                                 # "102 books are left out": the rows of the table
+        plain.append(np.abs(whole[:, None] - whole[None, :]).ravel())  # that did not pass the query's filters
     return _finite(plain + [given, wanted]), _finite(percent + [wanted])
 
 

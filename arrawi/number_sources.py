@@ -22,7 +22,7 @@ MOST_PAIRS = 60            # differences and shares are looked for between the f
 WORDS = {
     "en": {"cell": "One cell: row {row}, {column}.", "total": "Worked out: the total of {column}, all {rows} rows.",
            "share": "Worked out: \u2066{a} ÷ the total {total}\u2069 of {column}.", "change": "Worked out: \u2066({hi} − {lo}) ÷ {b}\u2069, {column}.",
-           "difference": "Worked out: \u2066{a} − {b}\u2069, {column}.", "rows": "The number of rows in the result.",
+           "difference": "Worked out: \u2066{a} − {b}\u2069, {column}.", "sum": "Worked out: \u2066{a} + {b}\u2069, {column}.", "rows": "The number of rows in the result.",
            "several": "Could come from more than one place: {options}", "or": " or ",
            "checked": "Checked: it follows from the result or from facts about the data.",
            "not_checked": "Not checked: {n} was not found in this card's result. It may come from somewhere else, such as another card or the author.",
@@ -30,7 +30,7 @@ WORDS = {
            "first_rows": "The first {shown} of {total} rows."},
     "ar": {"cell": "خلية واحدة: الصف {row}، {column}.", "total": "محسوب: مجموع {column}، كل الصفوف ({rows}).",
            "share": "محسوب: \u2066{a} ÷ {total}\u2069، و{total} مجموع {column}.", "change": "محسوب: \u2066({hi} − {lo}) ÷ {b}\u2069، {column}.",
-           "difference": "محسوب: \u2066{a} − {b}\u2069، {column}.", "rows": "عدد صفوف النتيجة.",
+           "difference": "محسوب: \u2066{a} − {b}\u2069، {column}.", "sum": "محسوب: \u2066{a} + {b}\u2069، {column}.", "rows": "عدد صفوف النتيجة.",
            "several": "قد يأتي من أكثر من موضع: {options}", "or": " أو ",
            "checked": "تُحقّق منه: يأتي من النتيجة أو من معلومات عن البيانات.",
            "not_checked": "لم يُتحقّق منه: لم يوجد {n} في نتيجة هذه البطاقة. قد يأتي من مكان آخر، مثل بطاقة أخرى أو من الكاتب.",
@@ -127,6 +127,10 @@ def _ties(result, value, tolerance, percent, words):
             if percent and abs(abs(a - b) / abs(b) * 100 - value) <= tolerance:
                 found.append((words["change"].format(**dict(zip(("hi", "lo", "b"), _plain_numbers(max(a, b), min(a, b), b))),
                                                      column=_name(name)), [(a_row, position), (b_row, position)]))
+            if percent and a_row < b_row and _is_share(name, values[np.isfinite(values)]) and \
+                    min(abs(a + b - value), abs((a + b) * 100 - value) if abs(a + b) <= 1.5 else np.inf) <= tolerance:
+                found.append((words["sum"].format(**dict(zip(("a", "b"), _plain_numbers(a, b))), column=_name(name)),
+                              [(a_row, position), (b_row, position)]))
             if not percent and a > b and abs((a - b) - value) <= tolerance:
                 found.append((words["difference"].format(**dict(zip(("a", "b"), _plain_numbers(a, b))), column=_name(name)),
                               [(a_row, position), (b_row, position)]))

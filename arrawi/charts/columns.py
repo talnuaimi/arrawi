@@ -41,6 +41,16 @@ def is_year_column(name, values):
     return bool(_YEAR_WORDS.search(str(name))) and len(present) > 0 and bool(present.between(1900, 2100).all())
 
 
+def looks_like_years(values):
+    """Two or more different whole numbers, every one from 1900 to 2100: years, whatever the column is called
+    (a query may rename year to time or period)."""
+    if not pd.api.types.is_numeric_dtype(values) or pd.api.types.is_bool_dtype(values):
+        return False
+    present = values.dropna()
+    return (len(present) >= 2 and bool((present % 1 == 0).all()) and bool(present.between(1900, 2100).all())
+            and not present.duplicated().any())
+
+
 def is_clock_column(name, values):
     """Hour of the day, month number, day of the week and the like: whole numbers from 0 to 60 named for a part of time.
     They are drawn as categories in their own order (0, 1, 2 ... 23), not as a measurement."""

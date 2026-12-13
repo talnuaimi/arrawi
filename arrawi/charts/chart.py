@@ -8,7 +8,7 @@ import pandas as pd
 
 from . import language, render
 from .colours import NAMES, TOO_PALE, chosen_style, colour_choice, colour_value, contrast, same
-from .columns import clean_dates, column_types
+from .columns import clean_dates, column_types, looks_like_years
 from .direction import Direction
 from .layout import card_size, chart_space
 from .saved import documentation_of, table_from_saved, table_to_saved
@@ -82,6 +82,18 @@ def codes_as_names(table, kinds, task=None, chart_type=None):
     return {**kinds, first: "C"}
 
 
+def years_as_time(table, kinds, task=None, chart_type=None):
+    """When the task is about time (such as nt.change) and the result has no time column, a column of different
+    years (1955, 2005) is the time, whatever the query called it: two years are compared as two columns, never
+    counted in a histogram."""
+    if chart_type is not None or not task or "t" not in str(task).split(".")[0] or "T" in kinds.values():
+        return kinds
+    for column in table.columns:
+        if kinds.get(column) == "N" and looks_like_years(table[column]):
+            return {**kinds, column: "T"}
+    return kinds
+
+
 def draw(table, chart_type=None, *, task=None, size=(2, 1), lang="en", documentation=None, style=None, title="", subtitle="",
          colours=None, **options):
     """Draw one chart from a result table.
@@ -105,6 +117,7 @@ def draw(table, chart_type=None, *, task=None, size=(2, 1), lang="en", documenta
     kinds = codes_as_names(table, kinds, task, chart_type if chart_type is not None else options.get("chart_type"))
     if chart_type is None and "chart_type" in options:
         chart_type = options.pop("chart_type")
+    kinds = years_as_time(table, kinds, task, chart_type)
     if chart_type is None:
         from .choose import choose
         plan = choose(table, kinds, task=task, documentation=documentation, lang=lang, size=card_size(size))

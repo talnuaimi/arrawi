@@ -343,6 +343,9 @@ def facts_for_writer(card):
     if "rows_used" in facts:
         line += (f" Rows that passed the query's filters: {facts['rows_used']:,} (counted before any grouping or LIMIT,"
                  " so not what the result's rows cover).")
+    if facts.get("result_cut") and facts.get("kept_one_in"):
+        line += (f" The result had {facts['rows_before_cut']:,} rows; it shows 1 row in every {facts['kept_one_in']:,}, evenly spread."
+                 " Give no total and no count of rows from it.")
     return line + "\n"
 
 
@@ -401,10 +404,14 @@ YEAR_NAME = re.compile(r"(year|yr|سنة|السنة|عام|العام)", re.IGNO
 
 def _whole_values(result):
     """The whole numbers in the result's number columns, as the card's tables write them with separators, and whether
-    the result holds years (a date column, or a number column named for years), whose values are never given commas."""
+    the result holds years (a date column, a number column named for years, or a first column of different whole
+    numbers from 1900 to 2100), whose values are never given commas."""
     values, has_years = set(), False
     if result is None:
         return values, has_years
+    from .charts.columns import looks_like_years
+    if result.shape[1] > 1 and looks_like_years(result.iloc[:, 0]):       # SELECT year AS time: years under another name
+        has_years = True
     for column in result.columns:
         series = result[column]
         if pd.api.types.is_datetime64_any_dtype(series) or (series.dtype == object and len(series.dropna())

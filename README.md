@@ -52,7 +52,9 @@ To make the cards read as one text, `story.reword()` asks the model for an openi
 closing (`story.reword(prompt="shorter")`, `story.reword(answer_in="ar")`). Words only: the charts stay the same, every
 number is checked against its card, and a card whose new words fail the check keeps its own. In the opening and the
 closing, a sentence may use the numbers of one card only. Put into another language, the title, the subtitle and your
-own words must keep their numbers. `story.changes` says what changed; the narrative you started from stays as it was.
+own words must come back in that language with their numbers. The page of words does not show card titles, so a
+new text that leaves its number to its title is asked for again, and failing that the card keeps its own words.
+`story.changes` says what changed; the narrative you started from stays as it was.
 
 These checks hold each number to the result it came from. They do not read the sentence: a right number can still
 sit in a sentence that says the wrong thing about it, and a translation can choose a poor word. Read the new words
@@ -100,7 +102,8 @@ gives no error, only wrong totals, so check the row count before you ask anythin
 1. **Plan and query (model).** The model gets the column names and kinds, the documentation and a summary of each column
    (ranges, most common values). Never the rows. It writes a short plan, one SQL query and the chart rule that fits.
    If the data does not have what the question needs, the card says what is missing and names the nearest columns.
-2. **Guards (code).** One SELECT on this table only; no files, web or settings; 30 seconds; 10,000 rows. A text value
+2. **Guards (code).** One SELECT on this table only; no files, web or settings; 30 seconds; 10,000 rows (a longer
+   result keeps rows evenly spread from its first to its last, and the card says so). A text value
    that matches nothing (`'flat'` for `'Flat'`) is sent back once.
 3. **Words (model).** The model sees the question, the plan and the result (up to 60 rows) and writes a title, a subtitle and
    the answer. Code checks that every number can be found in the result or follows from it (differences, percentages,

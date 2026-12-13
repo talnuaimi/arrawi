@@ -26,6 +26,7 @@ from .model import ArrawiProblem
 
 SECONDS = 30
 MOST_ROWS = 10_000
+MOST_READ = 2_000_000        # rows of a long result read before it is cut to MOST_ROWS evenly spread rows
 _BLOCKED_FUNCTIONS = re.compile(r"^(read_|glob|sniff_|parquet_|query|query_table|getenv|current_setting|duckdb_|pragma_|"
                                 r"range|generate_series|repeat|load|install|export|import|copy|attach|detach|checkpoint|httpfs|s3|delta_|iceberg_|sqlite_|postgres_|mysql_)",
                                 re.I)
@@ -223,6 +224,16 @@ def run(sql, table, seconds=SECONDS, most_rows=MOST_ROWS):
         cursor.execute(str(sql).strip().rstrip(";"))
         names = [d[0] for d in cursor.description]
         rows = cursor.fetchmany(most_rows + 1)
+        cut, seen, every = len(rows) > most_rows, len(rows), 1
+        while cut:                                         # too many rows to keep: rows evenly spread from the first to
+            while len(rows) > most_rows:                   # the last are kept, never only the first ones (after ORDER BY
+                rows, every = rows[::2], every * 2         # those are one end of the data)
+            more = cursor.fetchmany(most_rows)
+            if not more or seen >= MOST_READ:
+                read_all = not more
+                break
+            rows += more[(-seen) % every::every]
+            seen += len(more)
     except Exception as problem:
         message = str(problem).splitlines()[0]
         if "interrupt" in message.lower():
@@ -231,14 +242,18 @@ def run(sql, table, seconds=SECONDS, most_rows=MOST_ROWS):
     finally:
         timer.cancel()
         cursor.close()
-    cut = len(rows) > most_rows
-    result = _tidy(_exact_whole_numbers(pd.DataFrame(rows[:most_rows], columns=_unique_names(names)), rows[:most_rows]), warnings)
+    result = _tidy(_exact_whole_numbers(pd.DataFrame(rows, columns=_unique_names(names)), rows), warnings)
     facts = {"rows_in_table": table.rows, "rows_in_result": len(result), "result_cut": cut}
+    if cut:
+        facts.update(rows_before_cut=seen, kept_one_in=every)
     used = rows_used(sql, table, seconds - (time.monotonic() - started))
     if used is not None:
         facts["rows_used"] = used
     if cut:
-        warnings.append(f"the result had more than {most_rows:,} rows, so only the first {most_rows:,} are kept.")
+        warnings.append((f"the result had {seen:,} rows, more than {most_rows:,}, so " if read_all else
+                         f"the result had more than {seen:,} rows, so of the first {seen:,} ")
+                        + f"1 row in every {every:,} is kept, evenly spread from the first to the last ({len(result):,} rows). "
+                          "Totals and counts worked out from these rows are not those of the whole result.")
     if len(result) == 0:
         warnings.append("the query returned no rows.")
     return result, warnings, facts

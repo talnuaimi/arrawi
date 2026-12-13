@@ -157,6 +157,11 @@ def _fill_periods(frame, grain, keys):
         return frame
     if len(periods) > 5000 or len(periods) < 2:
         return frame
+    if grain == "year":                                            # values every 5 years (or two years far apart) are a
+        years = sorted(set(frame["when"].dt.year))                 # regular step of their own: no year between is missing
+        step = math.gcd(*[b - a for a, b in zip(years, years[1:])]) if len(years) > 1 else 1
+        if step > 1:
+            periods = periods[(periods.year - years[0]) % step == 0]
     others = [k for k in keys if k != "when"]
     combos = frame[others].drop_duplicates()
     full = combos.merge(pd.DataFrame({"when": periods}), how="cross")
