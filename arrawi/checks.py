@@ -44,18 +44,44 @@ def language_of(text, names=()):
     return "ar" if first in arabic else "en"
 
 
-def numbers_in(text):
-    """[(as written, value, tolerance, is a percentage)] for every number in a piece of text."""
+_SENTENCE_END = re.compile(r"[.!?؟](?=\s|$)|\n")
+# Words that say a number is the size of a fall, a loss or a gap: "fell by 120" may be written for -120.
+_DOWN_WORDS = re.compile(
+    r"\b(?:fell|falls?|fallen|falling|drop\w*|declin\w*|decreas\w*|loss(?:es)?|lost|los(?:e|es|ing)|down|lower\w*|less|fewer|below|under|"
+    r"negative|minus|deficit|shortfall|shrank|shrunk|shrink\w*|reduc\w*|cut|cuts|behind|short|worse|slump\w*|dip\w*|slid\w*|"
+    r"contract\w*|debt|owe[sd]?|discount\w*|cheaper|smaller|slower|weaker|colder)\b"
+    r"|خفض|خفاض|تراجع|هبط|هبوط|خسار|خسائر|خسر|أقل|اقل|أدنى|سالب|ناقص|عجز|نقص|تقلص|دون|تحت|أرخص|أصغر", re.I)
+
+
+def sentences(text):
+    """The sentences of a piece of text, as written (digits made 1, 2, 3)."""
+    text = normalise_digits(plain(text)).replace("\u2212", "-")
+    parts, at = [], 0
+    for match in _SENTENCE_END.finditer(text):
+        parts.append(text[at:match.end()])
+        at = match.end()
+    parts.append(text[at:])
+    return [part.strip() for part in parts if part.strip()]
+
+
+def _numbers_at(text):
+    """Every number in a piece of text, with what the check needs to know about it: as written, its digits, its value,
+    how far a rounded number may be from the result, whether it is a percentage, its scale word and its sentence."""
+    text = normalise_digits(plain(text)).replace("\u2212", "-")      # the minus sign − reads as -
     found = []
-    for match in _NUMBER.finditer(normalise_digits(plain(text)).replace("\u2212", "-")):      # the minus sign − reads as -
+    for match in _NUMBER.finditer(text):
         written, percent, scale = match.group(1), match.group(2), match.group(3)
+        begin = max((m.end() for m in _SENTENCE_END.finditer(text, 0, match.start())), default=0)
+        close = _SENTENCE_END.search(text, match.end())
+        entry = {"written": match.group(0).strip(), "digits": written, "percent": bool(percent), "scale": scale,
+                 "sentence": text[begin:close.end() if close else len(text)]}
         value = float(written.replace(",", ""))
         factor = _SCALES.get((scale or "").lower(), 1)
         if "e" in written.lower():                           # 1.2e9: right to the digits that are written
             digits = written.lower().split("e")[0].lstrip("-")
             decimals = len(digits.split(".")[1]) if "." in digits else 0
-            found.append((match.group(0).strip(), value * factor, abs(value) * factor * 0.5 * 10 ** -decimals / max(abs(float(digits)), 1e-12) + 1e-300,
-                          bool(percent)))
+            found.append({**entry, "value": value * factor,
+                          "tolerance": abs(value) * factor * 0.5 * 10 ** -decimals / max(abs(float(digits)), 1e-12) + 1e-300})
             continue
         decimals = len(written.split(".")[1]) if "." in written else 0
         tolerance = 0.5 * 10 ** -decimals
@@ -68,8 +94,20 @@ def numbers_in(text):
                 tolerance = min(0.5 * 10 ** zeros, max(0.5, abs(float(digits)) * 0.02))
             elif scale:
                 tolerance = max(tolerance, abs(float(digits)) * 0.005)
-        found.append((match.group(0).strip(), value * factor, tolerance * factor * 1.0001 + 1e-9 if value else 0.0, bool(percent)))
+        found.append({**entry, "value": value * factor, "tolerance": tolerance * factor * 1.0001 + 1e-9 if value else 0.0})
     return found
+
+
+def numbers_in(text):
+    """[(as written, value, tolerance, is a percentage)] for every number in a piece of text."""
+    return [(n["written"], n["value"], n["tolerance"], n["percent"]) for n in _numbers_at(text)]
+
+
+def quantities(text):
+    """The numbers of a text as a sorted list of (value, is a percentage), repeats kept: two texts that say the same
+    numbers, in any language and any order, give the same list. "2.1 million" and "2.1 مليون" are the same quantity;
+    "2.1" and "21 million" are not."""
+    return sorted((float(f"{n['value']:.12g}"), n["percent"]) for n in _numbers_at(text))
 
 
 def _numeric_columns(frame):
@@ -102,7 +140,12 @@ def _is_share(name, column):
     return len(column) > 0 and bool(np.all(np.abs(column) <= 100)) and bool(np.any(column != np.round(column)))
 
 
-def sources(result, extra=(), asked=(), totals=()):
+def _named_share(name):
+    """A column whose name says its numbers are shares or percentages."""
+    return any(word in str(name).lower() for word in _SHARE_NAMES)
+
+
+def sources(result, extra=(), asked=(), totals=(), percent_columns=None):
     """Every number an answer may use, in two lists: (plain numbers, percentages).
 
     Plain: the result's numbers, totals, averages, medians, row counts, the dates' parts, numbers inside names,
@@ -114,10 +157,15 @@ def sources(result, extra=(), asked=(), totals=()):
 
     extra (row counts, the years the data covers) are plain numbers only: a count of rows is never a percentage.
     asked (numbers the question and the query share) may be either.
+    percent_columns: the positions of the result's columns whose own numbers may be written with a % sign (see
+    steps.percent_columns). Left out, only a column whose name says so (share, percent, rate ...) counts: a column is
+    never taken for a percentage because its numbers happen to be small. A temperature of 21.0 is not 21%.
 
     This is a check that each number can be found, not that it is said of the right thing: "A sold 40" passes when
     40 is B's number. It catches numbers that come from nowhere."""
     values, shares = [], []
+    if percent_columns is None:
+        percent_columns = {c for c in range(result.shape[1]) if _named_share(result.columns[c])}
     for column in range(result.shape[1]):
         series = result.iloc[:, column]
         if pd.api.types.is_bool_dtype(series):
@@ -125,7 +173,7 @@ def sources(result, extra=(), asked=(), totals=()):
         if pd.api.types.is_numeric_dtype(series):
             numbers = [float(v) for v in series.dropna() if math.isfinite(float(v))]
             values.extend(numbers)
-            if _is_share(result.columns[column], np.array(numbers, dtype=float)):
+            if column in percent_columns:
                 shares.extend(numbers)
         elif pd.api.types.is_datetime64_any_dtype(series):
             for stamp in series.dropna():
@@ -138,12 +186,13 @@ def sources(result, extra=(), asked=(), totals=()):
                     values.extend([stamp.year, stamp.month, stamp.day])
     base = np.array(values, dtype=float)
     plain = [base, np.array([len(result)], dtype=float)]
-    percent = [np.array(shares, dtype=float), base[np.abs(base) <= 1.5] * 100]     # shares kept as 0.45 may be written 45%
+    shares = np.array(shares, dtype=float)
+    percent = [shares, shares[np.abs(shares) <= 1.5] * 100]             # shares kept as 0.45 may be written 45%
     for column in _numeric_columns(result):
         if len(column):
             total = column.sum()
             plain.append(np.array([total, column.mean(), len(column), np.median(column)]))
-            if total:
+            if total and math.isfinite(total):
                 percent.append(column / total * 100)
     # Comparisons between the rows an answer talks about (the first and last rows of a long result, every row of a short one)
     head = result if len(result) <= PAIRED_ROWS else pd.concat([result.head(PAIRED_ROWS), result.tail(3)])
@@ -171,30 +220,123 @@ def sources(result, extra=(), asked=(), totals=()):
     return _finite(plain + [given, wanted]), _finite(percent + [wanted])
 
 
-def unsourced_numbers(text, result, extra=(), counts=(), totals=()):
+BIG = 2 ** 53                # from here on a whole number is compared digit for digit: a float would lose its last digits
+
+
+def _exact_whole(result, extra=()):
+    """The very large whole numbers (2**53 and beyond) the text may use, each exactly: cells, a whole-number
+    column's total, and the facts given. Smaller numbers are compared the usual way."""
+    found = set()
+    for column in range(result.shape[1]):
+        series = result.iloc[:, column]
+        if pd.api.types.is_bool_dtype(series):
+            continue
+        cells = []
+        for value in series.dropna().tolist():
+            try:
+                if isinstance(value, (bool, str)) or value != value or value in (float("inf"), float("-inf")):
+                    continue
+                if int(value) == value:
+                    cells.append(int(value))
+            except (TypeError, ValueError, OverflowError, ArithmeticError):
+                continue
+        found.update(cells)
+        if cells and len(cells) == series.notna().sum() and not pd.api.types.is_float_dtype(series):
+            found.add(sum(cells))
+    for value in extra:
+        if isinstance(value, (int, np.integer)) and not isinstance(value, bool):
+            found.add(int(value))
+    return {value for value in found if abs(value) >= BIG}
+
+
+def _near(allowed, value, tolerance):
+    if len(allowed) == 0:
+        return False
+    position = np.searchsorted(allowed, value)
+    near = allowed[max(0, position - 1): position + 1]
+    return bool(len(near)) and float(np.min(np.abs(near - value))) <= tolerance
+
+
+def unsourced_numbers(text, result, extra=(), counts=(), totals=(), percent_columns=None):
     """The numbers in the text that do not come from the result, as written.
 
     extra: other numbers the text may use (row counts of the table, the years the data covers).
     counts: small whole numbers the question or the query asked for ("top 5"), allowed as counts.
     totals: row counts the writer was told (rows in the table); a short result may be written as a share of them.
-    A number written with a minus sign must be below zero in the result; a number written without one may be
-    the size of a fall ("fell by 120" for -120)."""
-    lists = None
+    percent_columns: the result columns whose numbers may be written with a % sign (see sources).
+
+    Sign: a number written with a minus sign must be below zero in the result. A number written without one must be
+    above zero in the result, unless its sentence says in words that it is a fall, a loss or a gap: "fell by 120"
+    and "a loss of 120" may be written for -120; "Profit was 120" may not.
+    Very large whole numbers (2**53 and beyond) written in full are compared digit for digit."""
+    lists = exact = None
     missing = []
     free = {float(n) for n in range(1, min(FREE_NUMBERS, len(result)) + 1)} | {float(c) for c in counts if 0 < c <= FREE_NUMBERS}
-    for written, value, tolerance, is_percent in numbers_in(text):
+    for number in _numbers_at(text):
+        written, value, tolerance, is_percent = number["written"], number["value"], number["tolerance"], number["percent"]
         if value in free and not is_percent and "." not in written:
             continue
+        minus = written.lstrip().startswith("-")
+        down = minus or bool(_DOWN_WORDS.search(number["sentence"]))
+        digits = number["digits"].replace(",", "").lstrip("-")
+        if digits.isdigit() and len(digits) >= 16 and not digits.endswith("0") and not is_percent and not number["scale"]:
+            if exact is None:
+                exact = _exact_whole(result, list(extra) + list(counts))
+            whole = int(digits)
+            if not (-whole in exact if minus else whole in exact or (down and -whole in exact)):
+                missing.append(written)
+            continue
         if lists is None:
-            signed = sources(result, extra, counts, totals)
+            signed = sources(result, extra, counts, totals, percent_columns)
             lists = [(allowed, np.unique(np.abs(allowed))) for allowed in signed]
         signed, sizes = lists[1] if is_percent else lists[0]
-        allowed = signed if written.lstrip().startswith("-") else sizes
-        if len(allowed) == 0:
-            missing.append(written)
-            continue
-        position = np.searchsorted(allowed, value)
-        near = allowed[max(0, position - 1): position + 1]
-        if not len(near) or np.min(np.abs(near - value)) > tolerance:
+        if minus:
+            found = _near(signed, value, tolerance)
+        else:
+            found = _near(signed, value, tolerance) or (down and _near(sizes, value, tolerance))
+        if not found:
             missing.append(written)
     return missing
+
+
+# Money. A word or code and the currencies it may stand for: "riyal" alone does not say which country's.
+_MONEY = {
+    "aed": {"AED"}, "dirham": {"AED", "MAD"}, "dirhams": {"AED", "MAD"}, "درهم": {"AED", "MAD"}, "دراهم": {"AED", "MAD"},
+    "درهما": {"AED", "MAD"}, "درهماً": {"AED", "MAD"}, "mad": {"MAD"},
+    "sar": {"SAR"}, "qar": {"QAR"}, "omr": {"OMR"}, "riyal": {"SAR", "QAR", "OMR", "YER"}, "riyals": {"SAR", "QAR", "OMR", "YER"},
+    "rial": {"OMR", "YER", "IRR"}, "rials": {"OMR", "YER", "IRR"}, "ريال": {"SAR", "QAR", "OMR", "YER"}, "ريالات": {"SAR", "QAR", "OMR", "YER"},
+    "ريالا": {"SAR", "QAR", "OMR", "YER"}, "ريالاً": {"SAR", "QAR", "OMR", "YER"},
+    "kwd": {"KWD"}, "bhd": {"BHD"}, "jod": {"JOD"}, "dinar": {"KWD", "BHD", "JOD", "IQD", "TND", "DZD", "LYD"},
+    "dinars": {"KWD", "BHD", "JOD", "IQD", "TND", "DZD", "LYD"}, "دينار": {"KWD", "BHD", "JOD", "IQD", "TND", "DZD", "LYD"},
+    "دنانير": {"KWD", "BHD", "JOD", "IQD", "TND", "DZD", "LYD"},
+    "egp": {"EGP"}, "جنيه": {"EGP", "GBP", "SDG"}, "جنيهات": {"EGP", "GBP", "SDG"},
+    "usd": {"USD"}, "dollar": {"USD"}, "dollars": {"USD"}, "$": {"USD"}, "دولار": {"USD"}, "دولارات": {"USD"},
+    "eur": {"EUR"}, "euro": {"EUR"}, "euros": {"EUR"}, "€": {"EUR"}, "يورو": {"EUR"},
+    "gbp": {"GBP"}, "sterling": {"GBP"}, "£": {"GBP"},
+}
+_MONEY_WORD = re.compile(r"[$€£]|[^\W\d_]+")
+
+
+def currencies_in(text):
+    """{as written: the currencies it may stand for} for every money word, code or sign in a piece of text.
+    Names such as price_aed are read too. An Arabic word may carry ال or a joined و, ب or ل."""
+    found = {}
+    for word in _MONEY_WORD.findall(str(text or "").replace("_", " ")):
+        key = word.lower()
+        bare = re.sub(r"^(?:و|ف)?(?:ب|ل|ك)?(?:ال|ل)?", "", key) if ARABIC_LETTERS.search(key) else key
+        for form in (key, bare):
+            if form in _MONEY:
+                found[word] = _MONEY[form]
+                break
+    return found
+
+
+def unsourced_currencies(text, data_says):
+    """The money words in the text that name a currency the data does not: (as written in the text, the data's currencies).
+
+    data_says: everything the data says about itself, as text (column names, documentation, units, the question).
+    When that names no currency at all, nothing is checked: Arrawi does not know the currency, and says nothing."""
+    known = set().union(*currencies_in(data_says).values()) if currencies_in(data_says) else set()
+    if not known:
+        return [], known
+    return [word for word, codes in currencies_in(plain(text)).items() if not codes & known], known

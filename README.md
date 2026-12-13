@@ -38,7 +38,8 @@ arrawi.Dashboard(title="Flats in Dubai", subtitle="...", source="Dubai Land Depa
                  file="flats.html")
 ```
 
-Or the same cards as a narrative, read top to bottom: titles become headings, words become paragraphs, charts sit under them.
+Or the same cards as a narrative, read top to bottom as one piece of words: titles become headings and words become
+paragraphs. Add `charts=True` to show each card's subtitle and chart under its words.
 
 ```python
 arrawi.Narrative(title="Flats in Dubai", subtitle="...", source="...",
@@ -48,8 +49,13 @@ arrawi.Narrative(title="Flats in Dubai", subtitle="...", source="...",
 
 To make the cards read as one text, `story.reword()` asks the model for an opening, links between the cards and a
 closing (`story.reword(prompt="shorter")`, `story.reword(answer_in="ar")`). Words only: the charts stay the same, every
-number is checked against its card, and a card whose new words fail the check keeps its own. `story.changes` says what
-changed; the narrative you started from stays as it was.
+number is checked against its card, and a card whose new words fail the check keeps its own. In the opening and the
+closing, a sentence may use the numbers of one card only. Put into another language, the title, the subtitle and your
+own words must keep their numbers. `story.changes` says what changed; the narrative you started from stays as it was.
+
+These checks hold each number to the result it came from. They do not read the sentence: a right number can still
+sit in a sentence that says the wrong thing about it, and a translation can choose a poor word. Read the new words
+before you publish them.
 
 No documentation yet? `arrawi.draft_documentation(table)` writes a draft CSV for you to correct.
 
@@ -98,6 +104,9 @@ gives no error, only wrong totals, so check the row count before you ask anythin
 3. **Words (model).** The model sees the question, the plan and the result (up to 60 rows) and writes a title, a subtitle and
    the answer. Code checks that every number can be found in the result or follows from it (differences, percentages,
    shares), and the word limits. A failure is sent back once; anything left is listed under the card's checks.
+   A number below zero must keep its minus sign or be called a fall, a loss or a gap in its sentence. A % sign is
+   only accepted for a share or a change, or for a column the data says is a percentage, never because a column's
+   numbers happen to be small. A currency the data does not name is refused when the data names one.
    The check catches numbers that come from nowhere. It does not know which name a number belongs to, so read the
    words against the chart.
 4. **Chart (code).** Picked from the chart rule, the same way every time. The model never draws.

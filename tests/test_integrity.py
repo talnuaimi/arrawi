@@ -109,7 +109,8 @@ def test_a_count_is_not_a_percentage():
     shares = pd.DataFrame({"area": ["A", "B"], "share_of_sales": [75, 25]})
     assert unsourced_numbers("A has 75%.", shares) == []                            # a column that says it is a share
     rates = pd.DataFrame({"area": ["A", "B"], "x": [41.5, 12.25]})
-    assert unsourced_numbers("A is at 41.5%.", rates) == []
+    assert unsourced_numbers("A is at 41.5%.", rates) == ["41.5%"]                  # small numbers alone do not make a percentage
+    assert unsourced_numbers("A is at 41.5%.", rates, percent_columns={1}) == []    # the card says the query worked this column out as one
 
 
 def test_small_numbers_must_come_from_somewhere():

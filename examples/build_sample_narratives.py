@@ -34,6 +34,7 @@ arrawi.Narrative(
            size,
            arrawi.TextCard("### What to ask next\n- Do off-plan and ready flats differ by area?\n- Which months carry the most villas?")],
     file=os.path.join(folder, "sample-narrative-en.html"),
+    charts=True,
 )
 
 arrawi.Narrative(
@@ -46,6 +47,7 @@ arrawi.Narrative(
            table.ask("كم متوسط سعر الشقة على الخارطة مقارنة بالشقة الجاهزة؟"),
            arrawi.TextCard("### الخلاصة\n- المناطق الأولى تحمل معظم المبيعات.\n- الفرق في السعر يستحق نظرة أقرب حسب المنطقة.")],
     file=os.path.join(folder, "sample-narrative-ar.html"),
+    charts=True,
 )
 
 price = table.ask("كم متوسط سعر الشقة على الخارطة مقارنة بالشقة الجاهزة؟")

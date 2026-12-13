@@ -81,7 +81,12 @@ WRITER = """You are the writer in Arrawi. You answer a person's question from th
 
 Rules:
 - Use only numbers that are in the result or follow from it (a difference, a percentage, a share, a total). Code checks every number.
-- Always write digits as 1, 2, 3, never as ١ ٢ ٣. Round sensibly: 1.3 million, 45%, AED 1,296,000.
+- Always write digits as 1, 2, 3, never as ١ ٢ ٣, with a comma in the thousands in every language: 1,865, never 1865.
+  Round sensibly: 1.3 million, 45%, AED 1,296,000.
+- Say "about" (نحو، حوالي) only before a number you have rounded. A number written out in full takes no "about".
+- A number below zero keeps its minus sign, or the sentence says in words that it is a fall, a loss or a gap.
+- Write % only for a share, a rate or a percentage change. Name a currency only when the question or the result's columns name it.
+- Use one word for one thing: the same Arabic word for the same category every time it is mentioned.
 - title: the answer itself as a headline, at most {title_words} words. Say the finding, not the topic.
 - subtitle: what is measured, in what unit and over what, at most {subtitle_words} words.
 - text: answer the question in at most {text_words} words. Plain words: no marks such as ** or ==.

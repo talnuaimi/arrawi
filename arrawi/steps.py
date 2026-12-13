@@ -6,11 +6,12 @@ import re
 import pandas as pd
 
 from . import guard, markup
-from .checks import language_of, numbers_in, unsourced_numbers
+from .checks import _named_share, language_of, numbers_in, unsourced_currencies, unsourced_numbers
 from .model import call
 from .problem import ArrawiProblem
 from .table import LONGEST_NOTE, clip, number_for_model
 from .prompts import ANALYST, LANGUAGE_NAMES, WRITER, analyst_form, task_list, writer_form
+from .terms import glossary, steady, term_problems
 
 ROWS_TO_WRITER = 60
 LONGEST_CELL = 200
@@ -101,16 +102,14 @@ def write(card):
                + f"\n\nQuery:\n{card.sql}\n\nResult ({len(card.result):,} rows"
                + (f", the first {half} and the last {half} shown" if long else "")
                + f"):\n{table_text}\n" + facts_for_writer(card)
-               + ("\nWhat the result's columns mean:\n" + "\n".join(documented) + "\n" if documented else ""))
+               + ("\nWhat the result's columns mean:\n" + "\n".join(documented) + "\n" if documented else "")
+               + (glossary(english_of(card)) if card.answer_in == "ar" else ""))
     card.context["sent"] = {**card.context.get("sent", {}), "writer": sent_to("writer", card, described=bool(documented))}
     problems = []
     for attempt in range(2):
         reply, record = call("writer", system, message, writer_form())
         card.log.append(record)
-        card.title, card.subtitle, card.text = (str(reply.get(k) or "").strip() for k in ("title", "subtitle", "text"))
-        card.title, card.subtitle, card.text = (_unmarked(t) for t in (card.title, card.subtitle, card.text))
-        facts = [card.facts.get(k) for k in ("rows_in_table", "rows_used", "rows_in_result")]
-        card.title, card.subtitle, card.text = (_with_separators(t, card.result, facts) for t in (card.title, card.subtitle, card.text))
+        card.title, card.subtitle, card.text = (tidy(str(reply.get(k) or "").strip(), card) for k in ("title", "subtitle", "text"))
         card.highlight, card.unit = None, _text_or_none(reply.get("unit"))   # nothing is highlighted unless you ask: redraw(highlight=...)
         problems = word_problems(card)
         if not problems:
@@ -120,17 +119,156 @@ def write(card):
     if wrong_language in problems:                      # one more try, then a plain refusal: never a card in the wrong language
         reply, record = call("writer", system, message + f"\nWrite every word in {LANGUAGE_NAMES[card.answer_in]}.\n", writer_form())
         card.log.append(record)
-        card.title, card.subtitle, card.text = (_unmarked(str(reply.get(k) or "").strip()) for k in ("title", "subtitle", "text"))
-        card.title, card.subtitle, card.text = (_with_separators(t, card.result, facts) for t in (card.title, card.subtitle, card.text))
+        card.title, card.subtitle, card.text = (tidy(str(reply.get(k) or "").strip(), card) for k in ("title", "subtitle", "text"))
         card.unit = _text_or_none(reply.get("unit"))
         problems = word_problems(card)
         if wrong_language in problems:
             raise ArrawiProblem(f"the model wrote in another language, not {LANGUAGE_NAMES[card.answer_in]}, three times. "
                                 "Try again; if it keeps happening, try another model with arrawi.use(model=...).")
     problems = _within_words(card, problems)
-    card.checks = [c for c in card.checks if not c.startswith(("Numbers not found", "Too many words", "The text is not in",
-                                                               "Last sentence"))]
+    card.checks = [c for c in card.checks if not c.startswith(WORD_CHECKS)]
     card.checks += problems
+
+
+WORD_CHECKS = ("Numbers not found", "Too many words", "The text is not in", "Last sentence", "Currency not in the data", "Arabic wording")
+
+
+def tidy(text, card):
+    """The model's words made regular by code, before they are checked: no highlight marks, separators in the
+    result's numbers (1,865), the known Arabic terms steadied, and no "about" before a number given in full."""
+    facts = [card.facts.get(k) for k in ("rows_in_table", "rows_used", "rows_in_result")]
+    text = _with_separators(_unmarked(text), card.result, facts)
+    if card.answer_in == "ar":
+        text = steady(text, english_of(card))
+    return _without_about(text)
+
+
+_FULL_NUMBER = r"(?:(?:AED|SAR|QAR|KWD|BHD|OMR|EGP|USD|EUR|GBP)\s?)?(\d{1,3}(?:,\d{3})+|\d{4,})(\.\d+)?(?![\d,]|\.\d|\s?(?:%|٪|percent|k\b|m\b|bn?\b|thousand|million|billion|ألف|آلاف|مليون|ملايين|مليار|بالمئة|بالمائة|في المئة|في المائة))"
+_ABOUT = re.compile(r"(?:(?<![\u0621-\u064A])(?:نحو|حوالي|قرابة)|\b(?:about|around|roughly|approximately))\s+(?=" + _FULL_NUMBER + ")", re.I)
+
+
+def _without_about(text):
+    """"about 4,197,837" and "نحو 4,197,837" lose the "about": a number written out to its last digit is not "about".
+    A rounded number keeps it ("about 4.2 million", "about 18%", "about 4,200,000")."""
+    if not text:
+        return text
+
+    def better(match):
+        number = re.match(_FULL_NUMBER, text[match.end():], re.I)
+        whole, decimals = number.group(1).replace(",", ""), number.group(2)
+        if decimals or not whole.endswith("0"):
+            return ""
+        return match.group(0)
+    changed = _ABOUT.sub(better, text)
+    return changed[:1].upper() + changed[1:] if text[:1].isupper() else changed
+
+
+def english_of(card):
+    """The English a card was made from, where a term to be said in Arabic may be: the question, the query and the
+    data's own names and values."""
+    return " ".join([str(card.question or ""), str(card.sql or "")] + _names_in(card.result)[:300])
+
+
+def _expressions_for(sql, name):
+    """The parts of the query that work out a result column: every "<expression> AS name" in it, as text."""
+    found = []
+    for match in re.finditer(r"(?:\s+|(?<=\)))AS\s+\"?" + re.escape(str(name)) + r"\"?(?![\w])", sql, re.I):
+        depth, at = 0, match.start()
+        while at > 0:
+            letter = sql[at - 1]
+            if letter == ")":
+                depth += 1
+            elif letter == "(":
+                if depth == 0:
+                    break
+                depth -= 1
+            elif depth == 0 and (letter == "," or re.search(r"(?<![\w])SELECT\s*$", sql[:at], re.I)):
+                break
+            at -= 1
+        found.append(sql[at:match.start()])
+    return found
+
+
+def percent_columns(card):
+    """The positions of the result's columns whose own numbers may be written with a % sign.
+
+    A column counts when the data or the query says it is a percentage, never because its numbers happen to be small:
+    - a column of the table itself: the table read it as a percentage ("45%" in the file, kept in table.units), its
+      name says so (share, percent, rate ...), or its documentation says percent;
+    - a column the query worked out: its name says so, or the query works it out from such a column
+      (AVG(unemployment_rate) AS value) or multiplies by 100; or the query divides and every number in the column
+      is a fraction (0.45 may be written 45%).
+    A temperature of 21.0 is not 21%, and neither is its average."""
+    result, table = card.result, card.source
+    if result is None:
+        return set()
+    sql = str(card.sql or "")
+    columns = {str(c).lower(): c for c in table.columns} if table is not None else {}
+    units = getattr(table, "units", {}) or {}
+    documentation = getattr(table, "documentation", {}) or {}
+
+    def own_percent(column):
+        entry = documentation.get(column) or {}
+        described = " ".join(str(entry.get(k) or "") for k in ("description", "notes")) if isinstance(entry, dict) else str(entry)
+        unit = str(units.get(column, ""))
+        return "%" in unit or "٪" in unit or _named_share(column) or \
+            re.search(r"%|٪|percent|per cent|proportion|نسبة|بالمئة|بالمائة|حصة", described, re.I) is not None
+
+    def from_percent(expression):
+        """The expression uses a percentage column, or a name that says share or rate, or multiplies by 100."""
+        if re.search(r"(?<![\w.])100(?:\.0+)?(?![\w.])", expression):
+            return True
+        words = re.findall(r"[^\W\d]\w*", expression)
+        return any(own_percent(columns[w.lower()]) if w.lower() in columns else (table is None and _named_share(w)) for w in words)
+
+    found = set()
+    for position in range(result.shape[1]):
+        series, name = result.iloc[:, position], str(result.columns[position])
+        if not pd.api.types.is_numeric_dtype(series) or pd.api.types.is_bool_dtype(series):
+            continue
+        expressions = _expressions_for(sql, name)
+        if not expressions and name.lower() in columns:            # a column of the table, as it is
+            if own_percent(columns[name.lower()]):
+                found.add(position)
+            continue
+        if _named_share(name) or any(from_percent(e) for e in expressions):
+            found.add(position)
+            continue
+        values = series.dropna().astype(float).to_numpy()
+        if any("/" in e for e in expressions) and len(values) and bool((abs(values) <= 1.5).all()):
+            found.add(position)
+    return found
+
+
+def data_says(card):
+    """Everything the data says about itself, as text, for the currency check: column names, documentation, units,
+    the question and the query."""
+    parts = [str(card.question or ""), str(card.sql or "")]
+    if card.result is not None:
+        parts += [str(c) for c in card.result.columns]
+    table = card.source
+    if table is not None:
+        parts += [str(c) for c in table.columns] + [str(u) for u in (getattr(table, "units", {}) or {}).values()]
+        for entry in (getattr(table, "documentation", {}) or {}).values():
+            parts += [str(v) for v in entry.values() if v] if isinstance(entry, dict) else [str(entry)]
+    return " ".join(parts)
+
+
+def missing_numbers(text, card, more=()):
+    """The numbers in the text that the card's result and facts do not account for, as written."""
+    asked = _asked_numbers(card)
+    return unsourced_numbers(text, card.result, extra_numbers(card) + asked + list(more), counts=asked,
+                             totals=[card.facts.get("rows_in_table"), card.facts.get("rows_used")], percent_columns=percent_columns(card))
+
+
+def money_problems(texts, card):
+    wrong, known = [], set()
+    for text in texts:
+        found, known = unsourced_currencies(text, data_says(card))
+        wrong += found
+    if not wrong:
+        return []
+    return ["Currency not in the data: " + ", ".join(dict.fromkeys(wrong)) + f". The data says {', '.join(sorted(known))}."]
 
 
 def _within_words(card, problems):
@@ -231,12 +369,11 @@ def word_problems(card):
     problems = []
     if card.result is not None:
         missing = []
-        asked = _asked_numbers(card)
         for part in (card.title, card.subtitle, card.text):
-            missing += unsourced_numbers(part, card.result, extra_numbers(card) + asked, counts=asked,
-                                         totals=[card.facts.get("rows_in_table"), card.facts.get("rows_used")])
+            missing += missing_numbers(part, card)
         if missing:
             problems.append("Numbers not found in the result: " + ", ".join(dict.fromkeys(missing)) + ".")
+        problems += money_problems((card.title, card.subtitle, card.text), card)
     if any(part and language_of(markup.plain(part), _names_in(card.result)) not in (None, card.answer_in)
            for part in (card.title, card.text)):                # the title too: never an English headline over Arabic words
         problems.append(f"The text is not in {LANGUAGE_NAMES[card.answer_in]}.")
@@ -244,6 +381,8 @@ def word_problems(card):
             for name in ("title", "subtitle", "text") if markup.word_count(getattr(card, name)) > card.words[name]]
     if over:
         problems.append("Too many words: " + "; ".join(over) + ".")
+    if card.answer_in == "ar":
+        problems += term_problems(" ".join(str(t or "") for t in (card.title, card.subtitle, card.text)), english_of(card))
     return problems
 
 
@@ -319,8 +458,12 @@ def _with_separators(text, result, extra=()):
             after = re.match(r"[ ,]*(?:and |or |و|to |إلى )?(\d{4})(?!\d)", text[match.end():])
             if after and 1000 <= int(after.group(1)) <= 2100:
                 return match.group(0)                        # "2017, 2018 and 2019": a list of years
-            if glued or word in YEAR_WORDS or word.capitalize() in MONTH_WORDS or re.fullmatch(r"\d{4},?", word):
-                return match.group(0)                        # "in 2026", "between 1955 and 2005", "و2018": a year, left as written
+            if glued or word in ("and", "or", "و"):          # "2017 and 2018", "و2018": a year when the number before it is one;
+                earlier = re.findall(r"\d[\d,.]*", before)   # "3,481 flats and 1865 flats": a count, when it is not
+                if not earlier or re.fullmatch(r"(?:1\d|20|21)\d\d[,.]?", earlier[-1]):
+                    return match.group(0)
+            elif word in YEAR_WORDS or word.capitalize() in MONTH_WORDS or re.fullmatch(r"\d{4},?", word):
+                return match.group(0)                        # "in 2026", "between 1955 and 2005": a year, left as written
         return f"{number:,}"
     return re.sub(r"(?<![\d.,٫٬])\d{4,}(?![\d]|[.,٫]\d)", better, text)
 

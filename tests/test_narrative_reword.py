@@ -147,12 +147,12 @@ def test_a_number_the_card_could_not_check_stays_not_checked_after_reword(tmp_pa
     odd = table.ask("How did the number of sales change from month to month?").reword(
         text="Sales fell from 793 in August to 704 in September, then rose to 874 in October, with 3,100 sales in all.")
     assert number_sources.not_checked(odd) == ["3,100"]
-    made = arrawi.Narrative(title="Sales", cards=[odd])
+    made = arrawi.Narrative(title="Sales", cards=[odd], file=None)
     reply = {"title": "", "subtitle": "", "opening": "", "closing": "",
              "items": [{"title": "October was the busiest month", "subtitle": odd.subtitle,
                         "text": "Sales dipped to 704 in September and rose to 874 in October, 3,100 sales in all."}]}
     arrawi.use(model=_stand_in(reply))
-    after = made.reword()
+    after = made.reword(file=None)
     card = after.cards[0]
     assert card is odd or number_sources.not_checked(card) == ["3,100"]
     assert "3,100" in " ".join(after.changes[-1]["checks"])
