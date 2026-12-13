@@ -135,7 +135,7 @@ def test_dashboard_marks_traced_numbers_without_a_table_or_a_not_checked_line(ca
 
 def test_narrative_marks_traced_numbers_and_says_nothing_about_the_rest(cards, tmp_path):
     file = tmp_path / "story.html"
-    arrawi.Narrative(title="Flats", cards=[cards["top"], cards["odd"], cards["price"]], file=str(file))
+    arrawi.Narrative(title="Flats", cards=[cards["top"], cards["odd"], cards["price"]], file=str(file), charts=True)
     text = file.read_text(encoding="utf-8")
     assert text.count("class='ar-sources'") == 3 and "ar-n-checked" in text
     assert "Not checked against" not in text and "لم يُتحقّق" not in text and "class='ar-n ar-n-unchecked" not in text

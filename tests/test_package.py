@@ -309,7 +309,7 @@ def test_narrative_in_reading_order(table, tmp_path):
 
 
 def test_arabic_narrative_runs_right_to_left(table):
-    story = arrawi.Narrative(title="الشقق", cards=["مقدمة قصيرة", table.ask(Q_AR)], file=None)
+    story = arrawi.Narrative(title="الشقق", cards=["مقدمة قصيرة", table.ask(Q_AR)], file=None, charts=True)
     page = story.html()
     assert story.lang == "ar" and page.startswith("<article class='ar-page ar-story' dir='rtl' lang='ar'>")
     assert "كيف حُسبت الإجابة" in page

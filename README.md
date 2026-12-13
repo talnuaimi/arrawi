@@ -38,8 +38,9 @@ arrawi.Dashboard(title="Flats in Dubai", subtitle="...", source="Dubai Land Depa
                  file="flats.html")
 ```
 
-Or the same cards as a narrative, read top to bottom as one piece of words: titles become headings and words become
-paragraphs. Add `charts=True` to show each card's subtitle and chart under its words.
+Or the same cards as a narrative: one piece of text, each card's words a paragraph. `story.text` gives it as plain
+text, to paste into an email or to put on a dashboard with `arrawi.TextCard(story.text)`. Add `charts=True` to show
+each card in full: its heading, subtitle, chart and workings.
 
 ```python
 arrawi.Narrative(title="Flats in Dubai", subtitle="...", source="...",

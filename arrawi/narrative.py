@@ -8,9 +8,11 @@
         file="flats-narrative.html",
     )
 
-A narrative is words: each card's title is a heading and its words are a paragraph, so the page reads as one piece.
-A TextCard is your own linking text. "How this was worked out" stays one click away under each answer.
-charts=True adds each card's subtitle and its chart under its words (a number sits beside them).
+A narrative is one piece of text: the title, then each card's words as a paragraph, with your own linking text
+(a TextCard) between them. narrative.text gives the same words as plain text, to paste into an email or to put on a
+dashboard with arrawi.TextCard(narrative.text).
+charts=True shows the cards in full instead: each card's title as a heading, its subtitle, its chart under its words
+(a number sits beside them) and "How this was worked out" one click away.
 """
 import html
 import os
@@ -43,10 +45,11 @@ class Narrative:
     cards             the cards in the order the reader should meet them: [arrawi.TextCard("..."), card, card, ...];
                       a plain string becomes a TextCard
     file              the HTML file to write (None: do not write a file)
-    charts            False (the default): words only, each card's heading and text, no subtitles and no charts.
-                      True: each card's subtitle and chart are shown with its words.
+    charts            False (the default): one piece of text, each card's words as a paragraph. No card headings,
+                      subtitles, charts or workings. True: each card in full, with its heading, subtitle and chart.
     chart_size        how big each chart is drawn, on the dashboard's grid: (2, 1) is two units across and one down
-    workings          True puts "How this was worked out" under each answer, closed; False leaves it out
+    workings          True puts "How this was worked out" under each answer, closed; False leaves it out.
+                      Left out: shown with charts=True, left out of the words-only page.
     lang              "en" or "ar"; left out, the language of the cards
     style             your own style file (see arrawi/charts/chart_style.yaml), or a few of its lines: style={"font": "Arial"}
     colour            one colour for the bars, lines and points of every chart on the page, such as "teal" or "#0072B2"
@@ -57,7 +60,7 @@ class Narrative:
                       A card's own choice, set with card.redraw(compact=...), wins.
     """
 
-    def __init__(self, title="", subtitle="", source="", cards=None, file="narrative.html", chart_size=(2, 1), workings=True,
+    def __init__(self, title="", subtitle="", source="", cards=None, file="narrative.html", chart_size=(2, 1), workings=None,
                  lang=None, style=None, colour=None, highlight_colour=None, colours=None, compact=None, charts=False):
         if isinstance(cards, dict):
             raise ArrawiProblem("Narrative takes cards= as a list in reading order, for example cards=[intro, card_a, card_b]. "
@@ -76,10 +79,10 @@ class Narrative:
         self.chart_size = card_size(chart_size)
         if not 1 <= self.chart_size[0] <= 3:
             raise ArrawiProblem(f"chart_size={chart_size!r} is too wide for a narrative. Use 1, 2 or 3 units across, for example (2, 1).")
-        self.workings = bool(workings)
         if not isinstance(charts, bool):
             raise ArrawiProblem(f"charts={charts!r} is not understood. Use charts=True to show the charts, or leave it out for words only.")
         self.charts = charts
+        self.workings = charts if workings is None else bool(workings)
         self.style, self.cards = page_colours(read_style(style), self.cards, colour, highlight_colour, colours)
         self.cards = page_numbers(self.cards, compact)
         if lang is None:
@@ -93,10 +96,11 @@ class Narrative:
         self.file = file
         self.changes = []                     # word changes (narrative.reword) go here, so the author can compare and go back
         self.log = []                         # the model calls of narrative.reword, as on a card
-        left_out = sum(isinstance(item, Chart) for item in self.cards)
+        left_out = sum(not self._has_words(item) for item in self.cards)
         if left_out and not self.charts:
-            print(f"Note: a narrative shows words only, so {left_out} chart{'s' if left_out > 1 else ''} in cards= "
-                  f"{'are' if left_out > 1 else 'is'} left out. Add charts=True to show charts.")
+            print(f"Note: a narrative shows words only, so {left_out} item{'s' if left_out > 1 else ''} in cards= with no words "
+                  f"(a chart on its own, or a question that could not be answered) {'are' if left_out > 1 else 'is'} left out. "
+                  "Add charts=True to show everything.")
         if file:
             self.save(file)
             print(f"Narrative written to {file}.")
@@ -120,6 +124,21 @@ class Narrative:
         This narrative stays as it is. file: where to write the new one (left out: this file's name with -reworded)."""
         from .narrative_words import reword
         return reword(self, prompt=prompt, answer_in=answer_in, file=file)
+
+    @staticmethod
+    def _has_words(item):
+        return isinstance(item, TextCard) or (isinstance(item, Card) and item.status not in ("cannot answer", "failed") and bool(item.text))
+
+    @property
+    def text(self):
+        """The narrative as plain text: the title, the subtitle, then each paragraph, with an empty line between them.
+        Paste it into an email, or put it on a dashboard with arrawi.TextCard(narrative.text)."""
+        from .markup import plain
+        parts = [self.title, self.subtitle]
+        for item in self.cards:
+            if self._has_words(item):
+                parts.append(plain(item.text) if isinstance(item, TextCard) else str(item.text))
+        return "\n\n".join(part.strip() for part in parts if part and part.strip())
 
     def _figure(self, chart, small=False):
         size = (1, 1) if small else self.chart_size
@@ -145,6 +164,11 @@ class Narrative:
             return self._passage(lang, heading, words, self._figure(item, small), small, "")
         lang = item.lang
         labels = LABELS[lang]
+        if not self.charts:                                 # words only: the card's words as one paragraph, nothing else
+            if not self._has_words(item):
+                return ""
+            workings = item.workings_html() if self.workings else ""
+            return self._passage(lang, "", f"<p>{inline(item.text, lang)}</p>", "", False, workings)
         if item.status in ("cannot answer", "failed"):
             heading = f"<h2>{html.escape(labels['cannot'] if item.status == 'cannot answer' else labels['failed'])}</h2>"
             words = f"<p class='ar-lede'>{html.escape(item.question)}</p><p>{inline(item.reason, lang)}</p>"
@@ -186,7 +210,7 @@ class Narrative:
 .ar-story h1 {{ font-size: 32px; line-height: 1.25; }}
 .ar-story-subtitle {{ font-size: {body + 3}px; color: {style['muted_colour']}; margin: 0 0 12px 0; }}
 .ar-story-source {{ font-size: 12px; color: {style['muted_colour']}; margin: 32px 0 0 0; border-top: 1px solid {style['border_colour']}; padding-top: 10px; }}
-.ar-passage {{ margin: 28px 0 0 0; }}
+.ar-passage {{ margin: {28 if self.charts else 14}px 0 0 0; }}
 .ar-passage h2 {{ font-size: {style.px('card_title_size') + 4}px; line-height: 1.3; margin: 0 0 6px 0; }}
 .ar-passage p {{ margin: 0 0 10px 0; }}
 .ar-passage .ar-lede {{ color: {style['muted_colour']}; }}
@@ -223,9 +247,9 @@ class Narrative:
         lines = [f"<Narrative: {self.title or 'no title'}>"]
         for number, item in enumerate(self.cards, start=1):
             kind = ("words by reword" if getattr(item, "by_model", False) else "your words") if isinstance(item, TextCard) \
-                else ("chart" if self.charts else "chart (left out: words only)") if isinstance(item, Chart) else "card"
+                else "chart" if isinstance(item, Chart) else "card"
             name = getattr(item, "title", "") or getattr(item, "question", "") or getattr(item, "text", "")
-            lines.append(f"  {number}. {kind}: {str(name)[:60]}")
+            lines.append(f"  {number}. {kind}{'' if self.charts or self._has_words(item) else ' (left out: words only)'}: {str(name)[:60]}")
         if self.changes and self.changes[-1].get("checks"):
             lines += ["Checks on the last reword:"] + [f"  - {c}" for c in self.changes[-1]["checks"]]
         return "\n".join(lines)

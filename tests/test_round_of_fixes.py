@@ -178,20 +178,31 @@ def narrator(reply, seen=None):
     return model
 
 
-def test_a_narrative_is_words_only_unless_charts_are_asked_for():
+def test_a_narrative_is_one_piece_of_text_unless_charts_are_asked_for():
     made = cards()
     words = arrawi.Narrative(title="Flats", cards=made, file=None)
     page = words.html()
-    assert "<figure" not in page and "ar-lede" not in page                               # no charts, no subtitles
-    assert made[0].title in page and made[0].text.split()[0] in page and "Villas are next." in page
-    assert "<details" in page                                                            # the workings stay one click away
+    assert "<figure" not in page and "ar-lede" not in page and "<h2" not in page         # no charts, subtitles or card headings
+    assert "<details" not in page and "class='ar-n " not in page                         # no workings, no marks: plain words
+    assert made[0].title not in page and made[0].text in page and "Villas are next." in page
+    assert words.text == "\n\n".join(["Flats", made[0].text, made[1].text, "Villas are next.", made[3].text])
+    assert "<details" in arrawi.Narrative(title="Flats", cards=made, file=None, workings=True).html()
     with_charts = arrawi.Narrative(title="Flats", cards=made, file=None, charts=True).html()
-    assert "<figure" in with_charts and "ar-lede" in with_charts
+    assert "<figure" in with_charts and "ar-lede" in with_charts and "<h2" in with_charts and "<details" in with_charts
+    assert "<details" not in arrawi.Narrative(title="Flats", cards=made, file=None, charts=True, workings=False).html()
     with pytest.raises(ArrawiProblem, match="charts=True"):
         arrawi.Narrative(title="Flats", cards=made, file=None, charts="yes")
 
 
-def test_a_chart_on_its_own_is_left_out_of_a_words_only_narrative_and_said(capsys):
+def test_the_text_of_a_narrative_goes_on_a_dashboard():
+    made = cards()
+    story = arrawi.Narrative(title="Flats", cards=[arrawi.TextCard("**Three** months of sales."), made[0]], file=None)
+    assert story.text.startswith("Flats\n\nThree months of sales.\n\n")
+    page = arrawi.Dashboard(title="Page", layout="A A B", cards={"A": arrawi.TextCard(story.text), "B": made[0]}, file=None)
+    assert "Three months of sales." in page.html()
+
+
+def test_an_item_with_no_words_is_left_out_of_a_words_only_narrative_and_said(capsys):
     made = cards()
     story = arrawi.Narrative(title="Flats", cards=[made[0], made[1].chart], file=None)
     assert "left out" in capsys.readouterr().out and "<figure" not in story.html() and "left out" in repr(story)
@@ -203,12 +214,12 @@ def test_reword_keeps_words_only_and_tells_the_model():
     story = arrawi.Narrative(title="Flats", cards=cards(), file=None)
     arrawi.use(model=narrator(SMOOTH, seen))
     after = story.reword(file=None)
-    assert "The page shows words only" in seen[0] and after.charts is False and "<figure" not in after.html()
+    assert "The page shows only the texts" in seen[0] and after.charts is False and "<figure" not in after.html()
     seen.clear()
     arrawi.use(model=RECORDED)
     with_charts = arrawi.Narrative(title="Flats", cards=cards(), file=None, charts=True)
     arrawi.use(model=narrator(SMOOTH, seen))
-    assert "The page shows words only" not in seen[0] if with_charts.reword(file=None) else False
+    assert "The page shows only the texts" not in seen[0] if with_charts.reword(file=None) else False
 
 
 def test_an_opening_sentence_cannot_put_numbers_from_two_cards_together():

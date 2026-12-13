@@ -57,8 +57,9 @@ Make the items read as one text:
 - Arabic is Modern Standard Arabic.{words_only}"""
 
 WORDS_ONLY = """
-- The page shows words only: no charts and no subtitles. Each text must stand on its own, saying what is measured and
-  over what period where the reader needs it, and the texts must read on from one another as one piece."""
+- The page shows only the texts, one after another as paragraphs: no titles, no subtitles and no charts. Each text
+  must say what is measured and over what period where the reader needs it, and the texts must read on from one
+  another as one piece."""
 
 
 def narrator_form():
