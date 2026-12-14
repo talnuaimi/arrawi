@@ -92,6 +92,8 @@ money:
   - {words: [usd, dollar, dollars, "$", دولار, دولارات], currencies: [USD]}
   - {words: [eur, euro, euros, "€", يورو], currencies: [EUR]}
   - {words: [gbp, sterling, "£"], currencies: [GBP]}
+# Endings an Arabic money word takes in a sentence: درهما (also written درهمًا), درهمان, درهمين. Read as the word itself.
+money_endings: [ا, ان, ين]
 # Marks beside a number in the file itself ("45%", "AED 1200", "1200 د.إ"): the column is read as numbers.
 unit_marks: ["%", "٪", "$", "€", "£", "¥", "₹", aed, sar, qar, kwd, bhd, omr, egp, jod, usd, eur, gbp, dhs, dh,
              د.إ, ر.س, ر.ق, د.ك, د.ب, ر.ع, ج.م, درهم, ريال, دينار, جنيه]

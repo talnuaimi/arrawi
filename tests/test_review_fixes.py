@@ -75,14 +75,7 @@ def test_with_stats_off_a_retry_never_carries_a_cell_of_the_table():
     card = table.ask("average?", stats=False, documentation=False)
     assert len(model.seen) == 2 and not any("A-PRIVATE-VALUE" in message for _, message in model.seen)
     assert "A-PRIVATE-VALUE" in card.reason                 # the person still reads the reason in full
-    assert "(a value in the data)" in model.seen[1][1] and "amount" in model.seen[1][1]
-
-
-def test_the_reason_a_query_failed_keeps_what_the_model_wrote_itself():
-    table = arrawi.Table(pd.DataFrame({"area": ["a"], "n": [1]}), name="data")
-    problem = "Conversion Error: Could not convert string 'Marina' to INT32 in column \"area\" near 'x9', row 4521"
-    assert guard.without_cells(problem, "SELECT CAST(area AS INT) FROM data WHERE area <> 'x9'", table) == \
-        "Conversion Error: Could not convert string (a value in the data) to INT32 in column \"area\" near 'x9', row (a value in the data)"
+    assert "not shown" in model.seen[1][1] and "amount" in model.seen[1][1]
 
 
 def test_with_documentation_off_a_retry_names_no_currency_only_the_documentation_gives():

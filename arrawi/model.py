@@ -32,28 +32,31 @@ def use(model=None, provider=None, key=None, effort=None):
     arrawi.use(model="claude-opus-5-5")                 stronger, and much dearer
     arrawi.use(model=my_function)                       a function (system, message, schema) -> dict, for tests or replays
     """
-    if callable(model):
-        SETTINGS["function"] = model
-        SETTINGS["model"] = getattr(model, "name", "your own function")
+    new = dict(SETTINGS)                                     # everything is checked on a copy first: a call that is refused
+    if callable(model):                                      # changes nothing
+        new["function"] = model
+        new["model"] = getattr(model, "name", "your own function")
     elif model is not None:
-        if not str(model).strip():
+        if not isinstance(model, str) or not model.strip():
             raise ArrawiProblem("model= takes the name of a model, such as \"claude-haiku-5-5\".")
-        SETTINGS.pop("function", None)
-        SETTINGS["model"] = str(model)
+        new.pop("function", None)
+        new["model"] = str(model)
     if provider is not None:
         if str(provider).lower() not in PROVIDERS:
             raise ArrawiProblem(f"provider={provider!r} is not one Arrawi can call yet. It can call: {', '.join(PROVIDERS)}.")
-        SETTINGS["provider"] = str(provider).lower()
+        new["provider"] = str(provider).lower()
     if key is not None:
-        name = str(key).strip()
+        name = key.strip() if isinstance(key, str) else ""
         if not _VARIABLE_NAME.fullmatch(name) or name.lower().startswith(("sk-", "sk_ant")) or len(name) > 64:
             raise ArrawiProblem("key= takes the NAME of an environment variable, not the key itself. "
                                 "Put the key in an environment variable, for example ANTHROPIC_API_KEY, and write key=\"ANTHROPIC_API_KEY\".")
-        SETTINGS["key"] = name
+        new["key"] = name
     if effort is not None:
         if str(effort).lower() not in EFFORTS:
             raise ArrawiProblem(f"effort={effort!r} is not one the model takes. Use one of: {', '.join(EFFORTS)}.")
-        SETTINGS["effort"] = str(effort).lower()
+        new["effort"] = str(effort).lower()
+    SETTINGS.clear()
+    SETTINGS.update(new)
     return settings()
 
 

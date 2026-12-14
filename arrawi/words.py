@@ -66,6 +66,7 @@ def _alternatives(words):
 
 
 # Money ---------------------------------------------------------------------------------------------------------------
+MONEY_ENDINGS = tuple(str(ending) for ending in WORDS["money_endings"])
 MONEY = {str(word).lower(): set(line["currencies"]) for line in WORDS["money"] for word in line["words"]}
 CURRENCY_CODES = sorted({str(w).upper() for line in WORDS["money"] for w in line["words"] if re.fullmatch(r"[A-Za-z]{3}", str(w))})
 UNIT_MARKS = tuple(str(w).lower() for w in WORDS["unit_marks"])

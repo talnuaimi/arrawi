@@ -91,6 +91,10 @@ class ChartProblem(ArrawiProblem):
     """Something about a chart that you can fix, said in one plain sentence."""
 
 
+# What a value read from a saved plan may be, for each kind of part the plan has (see Plan.from_dict)
+_HOLDS = {str: (str,), bool: (bool,), int: (int,), float: (int, float), list: (list,), tuple: (list, tuple), object: (object,)}
+
+
 @dataclasses.dataclass
 class Plan:
     chart_type: str
@@ -142,10 +146,31 @@ class Plan:
 
     @classmethod
     def from_dict(cls, values):
+        """A plan read from a saved file. Each part is checked to be the kind of thing the plan holds there (a text, a
+        number, a list ...), so a file changed by hand is refused with the part named and never half drawn."""
+        if not isinstance(values, dict):
+            raise ChartProblem("the saved chart plan is not a record of names and values.")
         values = dict(values)
+        fields = {f.name: f for f in dataclasses.fields(cls)}
+        size = values.get("size")
         if "size" in values:
-            values["size"] = tuple(values["size"])
-        return cls(**{k: v for k, v in values.items() if k in {f.name for f in dataclasses.fields(cls)}})
+            if not isinstance(size, (list, tuple)) or len(size) != 2 or not all(isinstance(n, int) and not isinstance(n, bool) for n in size):
+                raise ChartProblem("the saved chart plan's size should be two whole numbers.")
+            values["size"] = tuple(size)
+        for name, value in values.items():
+            if name not in fields or value is None or name == "size":
+                continue
+            holds = _HOLDS.get(fields[name].type, (object,))
+            wrong = not isinstance(value, holds) or (isinstance(value, bool) and bool not in holds and holds != (object,))
+            if wrong:
+                raise ChartProblem(f"the saved chart plan's {name} is not what a plan holds there: {value!r}.")
+        for name in ("x", "y"):                             # a column, or several
+            value = values.get(name)
+            if value is not None and not (isinstance(value, str) or (isinstance(value, list) and all(isinstance(v, str) for v in value))):
+                raise ChartProblem(f"the saved chart plan's {name} is not the name of a column: {value!r}.")
+        if values.get("chart_type") is not None and values["chart_type"] not in CHART_TYPES:
+            raise ChartProblem(f"the saved chart plan's chart_type is not a chart Arrawi draws: {values['chart_type']!r}.")
+        return cls(**{k: v for k, v in values.items() if k in fields})
 
     def to_json(self):
         return json.dumps(self.to_dict(), ensure_ascii=False, indent=1, default=str)

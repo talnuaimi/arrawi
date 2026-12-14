@@ -44,15 +44,28 @@ def read_terms(terms):
         raise ArrawiProblem("terms= takes a CSV or YAML file, a DataFrame or a list of dicts with english and arabic (and, if you like, wrong and note).")
     read = []
     for term in terms:
+        term = {str(k).strip().lower(): (None if _empty(v) else v) for k, v in term.items()}     # an empty cell of a table is nothing
         english, arabic = str(term.get("english") or "").strip(), str(term.get("arabic") or "").strip()
         if not english or not arabic:
             raise ArrawiProblem("each term needs its english and its arabic. This one does not have both: " + str(dict(term)))
         wrong = term.get("wrong") or []
         if isinstance(wrong, str):
             wrong = re.split(r"[;؛|]", wrong)
-        read.append({"english": english, "arabic": arabic, "wrong": [str(w).strip() for w in wrong if str(w).strip()],
+        if not isinstance(wrong, (list, tuple)):
+            raise ArrawiProblem(f"the wrong words of the term {english!r} are text (several split by ;) or a list, not {wrong!r}.")
+        read.append({"english": english, "arabic": arabic, "wrong": [str(w).strip() for w in wrong if not _empty(w) and str(w).strip()],
                      "note": str(term.get("note") or "").strip()})
     return read
+
+
+def _empty(value):
+    """An empty cell as a table gives it: None, NaN or pandas' own missing value."""
+    if value is None or isinstance(value, (list, tuple, dict, str)):
+        return value is None
+    try:
+        return bool(pd.isna(value))
+    except (TypeError, ValueError):
+        return False
 
 
 def _in_english(term):

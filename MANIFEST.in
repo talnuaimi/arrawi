@@ -3,5 +3,7 @@
 include LICENSE README.md
 recursive-include tests *.py *.json
 include examples/*.py
+recursive-include examples/terms *.yaml
 include gallery/*.py
+include tools/*.py
 global-exclude __pycache__ *.pyc

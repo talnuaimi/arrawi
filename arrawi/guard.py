@@ -36,7 +36,12 @@ _BLOCKED_FUNCTIONS = re.compile(r"^(read_|glob|sniff_|parquet_|query|query_table
 
 
 class QueryProblem(ArrawiProblem):
-    """The query cannot run, and why."""
+    """The query cannot run, and why. for_model: the same reason with nothing from the table's cells in it, for an
+    ask made with stats=False; left out when the reason is about the query alone."""
+
+    def __init__(self, message, for_model=None):
+        super().__init__(message)
+        self.for_model = for_model if for_model is not None else message
 
 
 def check(sql, table):
@@ -137,20 +142,23 @@ def without_values(warning):
     return Check(warning.code, _HINT.sub("", warning)) if isinstance(warning, Check) else _HINT.sub("", warning)
 
 
-_QUOTED = re.compile(r"'[^']*'|\"[^\"]*\"|(?<![\w.])\d[\d.,]*(?!\w)")
+# The database's errors that come before any row is read: the query does not parse, or names something that is not
+# there. Their words are about the query the model wrote and the table's column names, never about a cell.
+BEFORE_ROWS = ("Parser Error", "Binder Error", "Catalog Error")
 
 
-def without_cells(problem, sql, table):
-    """The reason a query did not run, without anything from the table's cells, for an ask made with stats=False.
-    The database quotes the cell it stumbled on ("could not convert 'Jane Doe' to a number"). A quoted piece or a
-    number stays only when the model already has it: it is in the query the model wrote, or it is a column's name."""
-    known = {str(c).lower() for c in table.columns} | {table.name.lower()}
-    query = str(sql or "").lower()
-
-    def keep(match):
-        piece = match.group(0).strip("'\"").lower()
-        return match.group(0) if piece in known or (piece and piece in query) else "(a value in the data)"
-    return _QUOTED.sub(keep, problem)
+def safe_reason(message, sql, table):
+    """Why a query did not run, as a model may be told when the ask was made with stats=False: built from what is
+    known to be safe, never by taking values out of the database's own sentence (a value can hold a quote mark, a
+    line break or anything else). An error from before any row was read is about the query alone and is given in
+    full. Any other error is given as its kind and the columns the query names, and nothing else."""
+    kind = message.split(":")[0].strip() if ":" in message else ""
+    if kind in BEFORE_ROWS:
+        return message
+    named = [str(c) for c in table.columns if re.search(r"(?<![\w])" + re.escape(str(c).lower()) + r"(?![\w])", str(sql or "").lower())]
+    return ((f"{kind}: " if re.fullmatch(r"[A-Za-z ]{1,40}", kind) else "")
+            + "a value in the data could not be used the way the query uses it"
+            + (f" (the query uses {', '.join(named)})" if named else "") + ". The value itself is not shown.")
 
 
 _ARABIC_SAME = str.maketrans({"ة": "ه", "أ": "ا", "إ": "ا", "آ": "ا", "ى": "ي", "ؤ": "و", "ئ": "ي", "ـ": None})
@@ -323,7 +331,8 @@ def run(sql, table, seconds=SECONDS, most_rows=MOST_ROWS):
         message = str(problem).splitlines()[0]
         if "interrupt" in message.lower():
             raise QueryProblem(f"the query took longer than {seconds} seconds and was stopped.") from problem
-        raise QueryProblem(f"the query did not run: {message}") from problem
+        raise QueryProblem(f"the query did not run: {message}",
+                           for_model="the query did not run: " + safe_reason(message, sql, table)) from problem
     finally:
         timer.cancel()
         cursor.close()

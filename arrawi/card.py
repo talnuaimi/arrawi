@@ -40,6 +40,29 @@ def _language(value):
     raise ArrawiProblem(f"answer_in={value!r} is not a language Arrawi writes. Use \"en\" or \"ar\".")
 
 
+# What each part of a saved card must be, so a file that was changed by hand is refused with the part named,
+# before anything is built from it. A part may also be missing or empty (null).
+_TEXT, _LIST, _RECORD = (str,), (list,), (dict,)
+SAVED_PARTS = {"question": _TEXT, "status": _TEXT, "reason": _TEXT, "title": _TEXT, "subtitle": _TEXT, "text": _TEXT, "sql": _TEXT,
+               "task": _TEXT, "made": _TEXT, "missing_columns": _LIST, "nearest_columns": _LIST, "outline": _LIST, "checks": _LIST,
+               "check_codes": _LIST, "check_items": _LIST, "currencies": _LIST, "changes": _LIST, "log": _LIST, "size": _LIST,
+               "language_given": _RECORD, "facts": _RECORD, "settings": _RECORD, "data": _RECORD, "context": _RECORD, "words": _RECORD,
+               "result": _RECORD, "chart": _RECORD, "percentages": _RECORD, "chart_kinds": _RECORD, "chart_style": _RECORD, "chart_documentation": _RECORD}
+_PART_NAMES = {_TEXT: "text", _LIST: "a list", _RECORD: "a record of names and values"}
+
+
+def _check_saved(saved, path):
+    for name, kind in SAVED_PARTS.items():
+        value = saved.get(name)
+        if value is not None and not isinstance(value, kind):
+            raise ArrawiProblem(f"{path} is not a saved card: its {name} should be {_PART_NAMES[kind]}.")
+    size = saved.get("size")
+    if size is not None and (len(size) != 2 or not all(isinstance(n, int) and not isinstance(n, bool) for n in size)):
+        raise ArrawiProblem(f"{path} is not a saved card: its size should be two whole numbers.")
+    if not all(isinstance(line, str) for line in saved.get("checks") or []):
+        raise ArrawiProblem(f"{path} is not a saved card: its checks should be lines of text.")
+
+
 def _words(max_words):
     words = dict(WORDS)
     if isinstance(max_words, dict):
@@ -143,6 +166,7 @@ class Card:
         self.highlight = self.unit = None
         self.chart = None
         self.checks, self.log, self.changes = [], [], []
+        self.percentages = self.currencies = None            # set on a card loaded from a file (see steps.percent_columns)
         self.settings = {**settings(), "arrawi": __version__}
         self.made = time.strftime("%Y-%m-%d %H:%M:%S")
         self.data = {"source": getattr(table, "source", None), "named_source": getattr(table, "named_source", None),
@@ -335,7 +359,9 @@ class Card:
                 "chart_colours": self.chart.colours if self.chart is not None else None,
                 "chart_documentation": documentation_of(documentation, self.result.columns) if self.result is not None else {},
                 "size": list(self.size), "words": self.words,
-                "context": self.context, "checks": self.checks, "check_codes": [code_of(c) for c in self.checks], "changes": self.changes, "settings": self.settings, "data": self.data,
+                "context": self.context, "checks": [str(c) for c in self.checks], "check_codes": [code_of(c) for c in self.checks],
+                "check_items": [getattr(c, "items", None) for c in self.checks],
+                "percentages": steps.percentages_to_save(self), "currencies": steps.currencies_to_save(self), "changes": self.changes, "settings": self.settings, "data": self.data,
                 "log": self.log}
 
     def save(self, path):
@@ -382,6 +408,7 @@ class Card:
             raise ArrawiProblem(f"{path} is not a saved card. Cards are loaded from the .json file card.save() writes.")
         if saved["arrawi_card"] > SAVED_FORM:
             raise ArrawiProblem(f"{path} was saved by a newer Arrawi than this one. Update Arrawi to open it: pip install --upgrade arrawi")
+        _check_saved(saved, path)
         try:
             languages = [_language(saved[name]) or "en" for name in ("asked_in", "answer_in")]
         except (ArrawiProblem, KeyError) as problem:
@@ -393,7 +420,9 @@ class Card:
                      "settings", "data", "log", "made"):
             if name in saved:
                 setattr(card, name, saved[name])
-        card.checks = coded(list(card.checks or []), saved.get("check_codes"))
+        card.checks = coded(list(card.checks or []), saved.get("check_codes"), saved.get("check_items"))
+        card.percentages = saved.get("percentages")          # which result columns are percentages, and the currencies the
+        card.currencies = saved.get("currencies")            # data names, for a card with no table
         if saved.get("result"):
             try:
                 card.result = table_from_saved(saved["result"])
@@ -413,7 +442,12 @@ class Card:
                 else (table.documentation if table is not None else None)
             documentation = documentation or None
             from .charts.chart import saved_kinds
-            card.chart = Chart(card.result, Plan.from_dict(saved["chart"]), kinds=saved_kinds(saved.get("chart_kinds"), card.result),
+            from .charts.plan import ChartProblem
+            try:
+                plan = Plan.from_dict(saved["chart"])
+            except ChartProblem as problem:
+                raise ArrawiProblem(f"{path} is not a saved card: {problem}") from problem
+            card.chart = Chart(card.result, plan, kinds=saved_kinds(saved.get("chart_kinds"), card.result),
                                documentation=documentation, title=card.title,
                                subtitle=f"{card.subtitle} {markup.plain(card.text)}", style=read_style(**(saved.get("chart_style") or {})),
                                colours=saved.get("chart_colours") or None)

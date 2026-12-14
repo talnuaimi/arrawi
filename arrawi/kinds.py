@@ -16,6 +16,7 @@ import re
 import pandas as pd
 
 from . import words
+from .lineage import trace
 
 KINDS = ("year", "percentage", "identifier", "latitude", "longitude", "country", "city")
 FIRST_YEAR, LAST_YEAR = 1900, 2100
@@ -118,24 +119,15 @@ def about_time(task):
     return bool(task) and "t" in str(task).split(".")[0]
 
 
-_BARE = re.compile(r'^\s*(?:"?[\w ]+"?\.)?"?([^\W\d][\w ]*?)"?\s*$')
-
-
 def source_column(card, name):
     """The table's column a result column is, when the query takes it as it is (year, or year AS time). None otherwise."""
     table = getattr(card, "source", None)
     if table is None:
         return None
-    columns = {str(c).lower(): c for c in table.columns}
-    from .steps import _expressions_for
-    expressions = _expressions_for(str(getattr(card, "sql", None) or ""), name)
-    if not expressions:
-        return columns.get(str(name).lower())
-    for expression in expressions:
-        bare = _BARE.match(expression)
-        if bare and bare.group(1).strip().lower() in columns:
-            return columns[bare.group(1).strip().lower()]
-    return None
+    found = trace(getattr(card, "sql", None), table, name)      # followed through every WITH part and inner query
+    if found is None:                                           # no query: the result is the table's own columns
+        return {str(c).lower(): c for c in table.columns}.get(str(name).lower())
+    return found.columns[0] if found.as_is and found.columns else None
 
 
 def of_result(card):
@@ -182,6 +174,14 @@ def for_chart(card):
     so the chart reads a year as time and an identifier as a name."""
     table = getattr(card, "source", None)
     documentation = dict(table.documentation) if table is not None and table.documentation else {}
+    result = getattr(card, "result", None)
+    for name in ([] if result is None else map(str, result.columns)):      # a documented column keeps its documentation
+        source = source_column(card, name)                                  # under another name (reference AS label)
+        if source is not None and source != name and source in documentation and name not in documentation:
+            documentation[name] = documentation[source]
+        elif (source is not None and source not in table.kinds and name not in documentation
+              and pd.api.types.is_numeric_dtype(result[name]) and list(result.columns).count(name) == 1):
+            documentation[name] = {"dataType": "number"}                    # the table's plain number, whatever the query
     for name, kind in of_result(card).items():
         if kind in ("year", "identifier", "latitude", "longitude", "country", "city"):
             entry = documentation.get(name)

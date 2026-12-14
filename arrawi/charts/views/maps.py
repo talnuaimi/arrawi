@@ -27,7 +27,7 @@ from .common import categories, need_column, need_kind, numbers
 NAMES = ["map"]
 PANELS = False
 WORLD_FILE = os.path.join(os.path.dirname(os.path.dirname(__file__)), "world.json")
-MOST_DOTS = 3000
+WHOLE_WORLD_FROM = (140, 90)   # a box wider or taller than this many degrees is most of the world: all of it is drawn
 ROUGH_BELOW = 3               # degrees: closer in than this, the outline of countries is too rough to trust for detail
 
 
@@ -127,8 +127,9 @@ def _dots(plan, table, kinds, canvas):
     if frame.empty:
         raise ChartProblem("no row has both a longitude and a latitude, so there is nothing to put on the map.")
     groups = list(dict.fromkeys(frame["group"])) if "group" in frame else []
-    if len(frame) > MOST_DOTS:
-        shown = frame.sample(MOST_DOTS, random_state=1).sort_index()
+    most = int(canvas.style["most_points"])                  # the same limit as a scatter, from the style file
+    if len(frame) > most:
+        shown = frame.sample(most, random_state=1).sort_index()
         plan.notes.append(canvas.words["sample"].format(shown=len(shown), total=len(frame)))
         frame = shown
     if "size" in frame:
@@ -136,13 +137,15 @@ def _dots(plan, table, kinds, canvas):
         low, high = canvas.fmt.text(float(frame["size"].min())), canvas.fmt.text(float(frame["size"].max()))
         plan.notes.append((f"Dot size: {plan.value}, from {language.plain(low)} to {language.plain(high)}." if canvas.lang != "ar"
                            else language.shown(f"حجم النقطة: {plan.value}، من {language.plain(low)} إلى {language.plain(high)}.")))
-    span = max(float(frame["lon"].max() - frame["lon"].min()), float(frame["lat"].max() - frame["lat"].min()), 0.02)
+    left, right = _arc(frame["lon"])
+    span = max((right - left) % 360, float(frame["lat"].max() - frame["lat"].min()), 0.02)
     pad = span * 0.08
     if span < ROUGH_BELOW:
         plan.notes.append("The outline behind is rough at this scale: it is a map of countries, not of streets." if canvas.lang != "ar"
                           else language.shown("الحدود في الخلفية تقريبية عند هذا المقياس: إنها خريطة دول لا خريطة شوارع."))
-    frame.attrs.update(mode="dots", groups=groups, box=(float(frame["lon"].min()) - pad, float(frame["lat"].min()) - pad,
-                                                        float(frame["lon"].max()) + pad, float(frame["lat"].max()) + pad))
+    wide = (right - left) % 360 + 2 * pad > WHOLE_WORLD_FROM[0] or float(frame["lat"].max() - frame["lat"].min()) + 2 * pad > WHOLE_WORLD_FROM[1]
+    frame.attrs.update(mode="dots", groups=groups, box=None if wide else (
+        _turn(left - pad), max(-90.0, float(frame["lat"].min()) - pad), _turn(right + pad), min(90.0, float(frame["lat"].max()) + pad)))
     if groups:
         frame.attrs["key_names"] = groups
     return frame
@@ -156,6 +159,7 @@ def _countries(plan, table, kinds, canvas):
     frame = pd.DataFrame({"name": table[plan.y], "value": numbers(table, plan.value)}).dropna(subset=["name"])
     frame["id"] = [known.get(_plain(name)) for name in frame["name"]]
     lost = [str(name) for name in dict.fromkeys(frame.loc[frame["id"].isna(), "name"])]
+    empty = [str(name) for name in dict.fromkeys(frame.loc[frame["id"].notna() & frame["value"].isna(), "name"])]
     frame = frame.dropna(subset=["id", "value"])
     if frame.empty:
         raise ChartProblem(f"none of the names in {plan.y!r} is a country Arrawi knows ({', '.join(lost[:5])}), so there is nothing to shade. "
@@ -167,10 +171,14 @@ def _countries(plan, table, kinds, canvas):
     if lost:
         shown = ", ".join(lost[:4]) + (" ..." if len(lost) > 4 else "")
         plan.notes.append(f"Not on the map ({len(lost)}): {shown}." if canvas.lang != "ar" else language.shown(f"ليست على الخريطة ({len(lost)}): {shown}."))
+    if empty:                                               # a country with no number is left unshaded, and said
+        shown = ", ".join(empty[:4]) + (" ..." if len(empty) > 4 else "")
+        plan.notes.append(f"No number, so not shaded ({len(empty)}): {shown}." if canvas.lang != "ar"
+                          else language.shown(f"بلا رقم، فلم تُلوَّن ({len(empty)}): {shown}."))
     canvas.fmt = NumberFormat(frame["value"], canvas.lang, plan.unit, plan.decimals, canvas.short, canvas.style.thousands_letter)
     boxes = [_box(f["geometry"]) for f in features if f["id"] in set(frame["id"])]
     box = (min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes))
-    wide = box[2] - box[0] > 140 or box[3] - box[1] > 90                     # most of the world: draw the whole of it
+    wide = box[2] - box[0] > WHOLE_WORLD_FROM[0] or box[3] - box[1] > WHOLE_WORLD_FROM[1]      # most of the world: draw the whole of it
     pad = max(box[2] - box[0], box[3] - box[1]) * 0.1
     frame.attrs.update(mode="countries", groups=[], box=None if wide else (box[0] - pad, box[1] - pad, box[2] + pad, box[3] + pad))
     return frame
@@ -189,18 +197,37 @@ def _backdrop(box, style, values=None):
             continue                                         # the whole world without Antarctica, unless the data is about it
         if box is not None:
             left, low, right, high = _box(feature["geometry"])
-            if right < box[0] or left > box[2] or high < box[1] or low > box[3]:
+            beside = (right < box[0] or left > box[2]) if box[0] <= box[2] else (right < box[0] and left > box[2])   # a box may cross 180
+            if beside or high < box[1] or low > box[3]:
                 continue
         shown.append({"type": "Feature", "geometry": feature["geometry"],
                       "properties": {"id": feature["id"], "value": (values or {}).get(feature["id"])}})
     return shown
 
 
+def _turn(longitude):
+    """A longitude brought back between -180 and 180 (190 is -170)."""
+    return (float(longitude) + 180) % 360 - 180
+
+
+def _arc(longitudes):
+    """The shortest stretch of the globe that holds every longitude, as (west end, east end). Places either side of
+    the 180 line (179 and -179, two degrees apart) are neighbours: the stretch then runs from 179 east to -179."""
+    points = sorted(set(float(v) for v in longitudes))
+    if len(points) == 1:
+        return points[0], points[0]
+    gaps = [(points[(i + 1) % len(points)] - points[i]) % 360 for i in range(len(points))]
+    widest = max(range(len(points)), key=lambda i: gaps[i])              # the widest empty stretch is what the map leaves out
+    return points[(widest + 1) % len(points)], points[widest]
+
+
 def _projection(box):
     if box is None:
         return {"type": "equalEarth"}
-    corners = {"type": "Feature", "geometry": {"type": "MultiPoint", "coordinates": [[box[0], box[1]], [box[2], box[3]]]}}
-    return {"type": "mercator" if max(abs(box[1]), abs(box[3])) < 75 else "equalEarth", "fit": corners}
+    width = (box[2] - box[0]) % 360
+    middle = _turn(box[0] + width / 2)                       # the map is turned to face the middle of the box, so a box that
+    corners = {"type": "Feature", "geometry": {"type": "MultiPoint", "coordinates": [[box[0], box[1]], [box[2], box[3]]]}}   # crosses 180 is one piece
+    return {"type": "mercator" if max(abs(box[1]), abs(box[3])) < 75 else "equalEarth", "rotate": [-middle, 0, 0], "fit": corners}
 
 
 def spec(plan, frame, canvas):
@@ -209,14 +236,26 @@ def spec(plan, frame, canvas):
     if frame.attrs["mode"] == "countries":
         values = dict(zip(frame["id"], frame["value"].astype(float)))
         low, high = min(values.values()), max(values.values())
-        colours = style["heatmap_colours"]
+        colours = list(style["heatmap_colours"])
         steps = len(colours) - 1
-        stops = [low + (high - low) * i / steps for i in range(steps + 1)] if high > low else [low - 1, low, low + 1][:steps + 1]
+        if high > low and steps:
+            stops = [low + (high - low) * i / steps for i in range(steps + 1)]
+
+            def shade(value):
+                return at_value(stops, colours, value)
+        else:                                               # every country the same number, or a palette of one colour:
+
+            def shade(value):                               # one shade for all, the middle of the palette
+                return colours[steps // 2]
         backdrop = _backdrop(box, style, values)
         for feature in backdrop:
             value = feature["properties"]["value"]
-            feature["properties"]["fill"] = at_value(stops, colours, value) if value is not None else style["faint_colour"]
-        canvas.key = [(language.plain(canvas.fmt.text(low)), colours[0], "square"), (language.plain(canvas.fmt.text(high)), colours[-1], "square")]
+            feature["properties"]["fill"] = shade(value) if value is not None else style["faint_colour"]
+        ends = [low] if high == low else [low, high]        # the key is made with the same rule as the shading, so they agree
+        if high > low and not steps:
+            canvas.key = [(f"{language.plain(canvas.fmt.text(low))} {canvas.words['to']} {language.plain(canvas.fmt.text(high))}", shade(low), "square")]
+        else:
+            canvas.key = [(language.plain(canvas.fmt.text(value)), shade(value), "square") for value in ends]
         layers = [{"data": {"values": backdrop}, "mark": {**land, "fill": None},
                    "encoding": {"fill": {"field": "properties.fill", "type": "nominal", "scale": None}}}]
         return {"width": canvas.width, "height": canvas.height, "projection": _projection(box), "layer": layers}

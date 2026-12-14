@@ -23,6 +23,12 @@ jobs:
         run: |
           pip install build
           python -m build
+      - name: Test what was built (the unpacked source release, and the package installed alone)
+        run: |
+          mkdir "$RUNNER_TEMP/release" && tar -xzf dist/*.tar.gz -C "$RUNNER_TEMP/release"
+          (cd "$RUNNER_TEMP"/release/*/ && python -m venv "$RUNNER_TEMP/from-source" && "$RUNNER_TEMP/from-source/bin/pip" install ".[test]" && "$RUNNER_TEMP/from-source/bin/python" -m pytest tests -q)
+          python -m venv "$RUNNER_TEMP/installed" && "$RUNNER_TEMP/installed/bin/pip" install dist/*.whl
+          cp tools/smoke.py "$RUNNER_TEMP/smoke.py" && cd "$RUNNER_TEMP" && "$RUNNER_TEMP/installed/bin/python" smoke.py
       - uses: actions/upload-artifact@v4
         with:
           name: dist

@@ -32,6 +32,9 @@ class Check(str):
         line.items = list(items) if items is not None else None      # what the line lists (the numbers not found), as written
         return line
 
+    def __reduce__(self):                                   # so a card and its checks can be copied and pickled
+        return (Check, (self.code, str(self), self.items))
+
 
 # The codes, each with how its line begins. The beginnings are used only to give a code to a line read from a file
 # saved before lines carried codes.
@@ -49,10 +52,11 @@ def code_of(line):
     return code
 
 
-def coded(lines, codes=None):
-    """Check lines read from a saved card, each with its code again."""
+def coded(lines, codes=None, items=None):
+    """Check lines read from a saved card, each with its code and what it lists again."""
     codes = list(codes or []) + [None] * len(lines)
-    return [Check(code or code_of(line), line) if (code or code_of(line)) else line for line, code in zip(lines, codes)]
+    items = list(items or []) + [None] * len(lines)
+    return [Check(code or code_of(line), line, listed) if (code or code_of(line)) else line for line, code, listed in zip(lines, codes, items)]
 
 _WORD = re.compile(r"[^\W\d_]+")
 
@@ -393,8 +397,11 @@ def currencies_in(text):
     found = {}
     for word in _MONEY_WORD.findall(str(text or "").replace("_", " ")):
         key = word.lower()
-        bare = re.sub(r"^(?:و|ف)?(?:ب|ل|ك)?(?:ال|ل)?", "", key) if ARABIC_LETTERS.search(key) else key
-        for form in (key, bare):
+        forms = [key]
+        if ARABIC_LETTERS.search(key):                       # an Arabic word may carry a joined و, ب, ل or ال in front, and the
+            bare = re.sub(r"^(?:و|ف)?(?:ب|ل|ك)?(?:ال|ل)?", "", key)       # a case or dual ending behind (words.yaml, money_endings)
+            forms += [bare] + [form[:-len(ending)] for form in (key, bare) for ending in words.MONEY_ENDINGS if form.endswith(ending)]
+        for form in forms:
             if form in _MONEY:
                 found[word] = _MONEY[form]
                 break

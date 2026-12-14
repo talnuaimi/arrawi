@@ -128,6 +128,8 @@ its result on it and a note saying which step failed (`card.failed_step`). `card
 `card.outline`, `card.sql`, `card.result`, `card.chart.plan`, `card.checks` and `card.log` (every prompt and reply) are the
 workings. In a notebook they are one click away under the card. `card.save("card.json")` keeps everything;
 `arrawi.Card.load("card.json", table=table)` brings it back.
+Without `table=` the card can still be reworded and redrawn, and its numbers are checked the same way: what the file
+said about percentages and currencies is saved with the card. A file that is not a saved card is refused with the part named.
 Each line of `card.checks` is a sentence, and it also carries a short code for its kind (`check.code`: `numbers`,
 `currency`, `length`, `language` and so on), so the kind of a check never depends on how the sentence is worded.
 
@@ -143,7 +145,8 @@ What the two switches mean, at every step and every retry:
 - **`stats=False`:** no summary of the table's values is sent to any step: no ranges, no common values, no date range,
   and no spelling hint when a text value matches nothing. The model that writes the words still gets the result of the query. So a misspelt value (`'flat'` for `'Flat'`) is less likely to
   be corrected, and the card may come back with no rows. That is the cost of asking without the summary.
-  When a query fails and the model is asked again, the reason it is given has no value from the table in it either.
+  When a query fails and the model is asked again, the reason it is given has no value from the table in it either:
+  a mistake in the query itself is told in full, and anything else only as its kind and the columns the query uses.
 - A `%` or currency sign the file writes on a column of numbers (`45%`, `AED 1200`) counts as part of the column's kind, so it is always sent.
 - The chart is drawn by code, so it still uses the documentation (for the order of ordered categories).
 - `card.context["sent"]` lists what each step was sent, and the workings show it. `card.log` holds the full messages.
@@ -199,6 +202,8 @@ countries shaded by a number, where the result has a column of countries (names 
 three-letter codes; a name that is not found is said under the map). The outline of countries behind is bundled
 (`arrawi/charts/world.json`, from Natural Earth, public domain), so a page with a map needs no connection. It is an outline,
 not a street map, and a city's name alone is not a place Arrawi can find: cities need a longitude and a latitude in the data.
+Dots follow the style's `most_points` (1,000), like a scatter, with a note when some are left out; places either side of
+the 180 line are drawn together; and a country with no number is left unshaded and named under the map.
 
 Small multiples: `panels="col"` on bar, column, grouped and stacked charts, line and scatter. Colours: `breakdown="col"`. Both together gives colours inside panels.
 

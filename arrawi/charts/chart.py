@@ -48,8 +48,10 @@ def _no_gridlines(part, colour):
 def saved_kinds(kinds, table):
     """How each column was read when the chart was saved (a year as a time, a code as a name), so a loaded chart is the
     same chart. A file from before this was saved, or one that does not fit the table, is read afresh."""
-    if isinstance(kinds, dict) and list(kinds) == [str(c) for c in table.columns] and all(k in ("N", "C", "T") for k in kinds.values()):
-        return dict(kinds)
+    columns = [str(c) for c in table.columns]                # in the table's own order: the order a file lists them in says nothing
+    if isinstance(kinds, dict) and set(kinds) == set(columns) and len(set(columns)) == len(columns) \
+            and all(k in ("N", "C", "T") for k in kinds.values()):
+        return {column: kinds[column] for column in columns}
     return None
 
 
