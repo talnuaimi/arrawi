@@ -50,7 +50,7 @@ class Narrative:
     chart_size        how big each chart is drawn, on the dashboard's grid: (2, 1) is two units across and one down
     workings          True puts "How this was worked out" under each answer, closed; False leaves it out.
                       Left out: shown with charts=True, left out of the words-only page.
-    number_sources    True puts a faint dotted line under each number that was traced to the result; pointing at the
+    show_sources      True puts a faint dotted line under each number that was traced to the result; pointing at the
                       number says where it comes from. False leaves the numbers plain.
                       Left out: shown with charts=True, left out of the words-only page.
     lang              "en" or "ar"; left out, the language of the cards
@@ -64,7 +64,7 @@ class Narrative:
     """
 
     def __init__(self, title="", subtitle="", source="", cards=None, file="narrative.html", chart_size=(2, 1), workings=None,
-                 lang=None, style=None, colour=None, highlight_colour=None, colours=None, compact=None, charts=False, number_sources=None):
+                 lang=None, style=None, colour=None, highlight_colour=None, colours=None, compact=None, charts=False, show_sources=None):
         if isinstance(cards, dict):
             raise ArrawiProblem("Narrative takes cards= as a list in reading order, for example cards=[intro, card_a, card_b]. "
                                 "A dict with letters is for arrawi.Dashboard.")
@@ -86,9 +86,9 @@ class Narrative:
             raise ArrawiProblem(f"charts={charts!r} is not understood. Use charts=True to show the charts, or leave it out for words only.")
         self.charts = charts
         self.workings = charts if workings is None else bool(workings)
-        if number_sources is not None and not isinstance(number_sources, bool):
-            raise ArrawiProblem(f"number_sources={number_sources!r} is not understood. Use number_sources=True or number_sources=False.")
-        self.number_sources = charts if number_sources is None else number_sources
+        if show_sources is not None and not isinstance(show_sources, bool):
+            raise ArrawiProblem(f"show_sources={show_sources!r} is not understood. Use show_sources=True or show_sources=False.")
+        self.show_sources = charts if show_sources is None else show_sources
         self.style, self.cards = page_colours(read_style(style), self.cards, colour, highlight_colour, colours)
         self.cards = page_numbers(self.cards, compact)
         if lang is None:
@@ -174,7 +174,7 @@ class Narrative:
             if not self._has_words(item):
                 return ""
             text, table, script = inline(item.text, lang), "", ""
-            if self.number_sources:
+            if self.show_sources:
                 key = number_sources.new_key()
                 text = number_sources.marked(text, item, key)
                 script = number_sources.SCRIPT if "class='ar-n " in text else ""
@@ -190,7 +190,7 @@ class Narrative:
         heading = f"<h2>{inline(item.title, lang)}</h2>" if item.title else ""
         key = number_sources.new_key()
         words = (f"<p class='ar-lede'>{inline(item.subtitle, lang)}</p>" if item.subtitle and self.charts else "") + \
-                (f"<p>{number_sources.marked(inline(item.text, lang), item, key) if self.number_sources else inline(item.text, lang)}</p>"
+                (f"<p>{number_sources.marked(inline(item.text, lang), item, key) if self.show_sources else inline(item.text, lang)}</p>"
                  if item.text else "")
         if "class='ar-n " in words:
             words += number_sources.SCRIPT

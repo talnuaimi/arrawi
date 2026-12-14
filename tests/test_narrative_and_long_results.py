@@ -158,17 +158,17 @@ def test_the_opening_may_repeat_the_year_in_the_narratives_title():
     assert smooth.text.count("In 2025, B sold the most.") == 1 and smooth.changes[-1]["checks"] == []
 
 
-def test_number_sources_marks_the_numbers_on_the_page_of_words():
+def test_show_sources_marks_the_numbers_on_the_page_of_words():
     story = _story()
     assert "class='ar-n " not in story.html()                             # the default page is plain words
-    marked = arrawi.Narrative(title="Sales by city", cards=list(story.cards), file=None, number_sources=True)
+    marked = arrawi.Narrative(title="Sales by city", cards=list(story.cards), file=None, show_sources=True)
     page = marked.html()
     assert page.count("class='ar-n ") == 2 and "<h2>" not in page and "ar-figure" not in page
     assert marked.text == arrawi.Narrative(title="Sales by city", cards=list(story.cards), file=None).text
-    full = arrawi.Narrative(title="Sales by city", cards=list(story.cards), file=None, charts=True, number_sources=False)
+    full = arrawi.Narrative(title="Sales by city", cards=list(story.cards), file=None, charts=True, show_sources=False)
     assert "class='ar-n " not in full.html()
-    with pytest.raises(ArrawiProblem, match="number_sources"):
-        arrawi.Narrative(title="Sales by city", cards=list(story.cards), file=None, number_sources="yes")
+    with pytest.raises(ArrawiProblem, match="show_sources"):
+        arrawi.Narrative(title="Sales by city", cards=list(story.cards), file=None, show_sources="yes")
 
 
 def test_a_title_over_its_word_limit_never_blocks_a_translation():
