@@ -124,7 +124,7 @@ def test_guard_cannot_switch_file_access_back_on(table):
 
 def test_guard_row_limit(table):
     result, warnings, facts = guard.run("SELECT * FROM sales", table, most_rows=100)
-    assert 50 < len(result) <= 100 and facts["result_cut"] and "evenly spread" in warnings[0]
+    assert 50 < len(result) <= 100 and facts["result_cut"] and "picked at random" in warnings[0]
 
 
 # ----------------------------------------------------------------------------------------------------------------------

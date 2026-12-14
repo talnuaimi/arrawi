@@ -20,6 +20,40 @@ FREE_NUMBERS = 10          # whole numbers up to this may count rows ("the top 3
 NOT_FOUND = "Numbers not found in the result: "           # how the check on a card's numbers begins, wherever it is read again
 TOO_MANY = "Too many words"
 
+
+class Check(str):
+    """One line of card.checks. It reads as the sentence it is, and it carries a short code that says what kind of
+    check it is (check.code), so no step has to recognise a check by its wording: the wording can change, or be
+    written in another language, and the steps that look for "the numbers check" still find it."""
+
+    def __new__(cls, code, text, items=None):
+        line = super().__new__(cls, text)
+        line.code = code
+        line.items = list(items) if items is not None else None      # what the line lists (the numbers not found), as written
+        return line
+
+
+# The codes, each with how its line begins. The beginnings are used only to give a code to a line read from a file
+# saved before lines carried codes.
+CODES = {"numbers": "Numbers not found", "length": TOO_MANY, "language": "The text is not in", "ending": "Last sentence",
+         "currency": "Currency not in the data", "wording": "Arabic wording", "no_rows": "the query returned no rows"}
+WORD_CODES = ("numbers", "length", "language", "ending", "currency", "wording")     # the checks on a card's words
+NO_ROWS_CODES = ("no_match", "no_rows")                                               # a query that found nothing
+
+
+def code_of(line):
+    """The code of a check line, or None for a line that is only a note."""
+    code = getattr(line, "code", None)
+    if code is None:
+        code = next((code for code, begins in CODES.items() if str(line).startswith(begins)), None)
+    return code
+
+
+def coded(lines, codes=None):
+    """Check lines read from a saved card, each with its code again."""
+    codes = list(codes or []) + [None] * len(lines)
+    return [Check(code or code_of(line), line) if (code or code_of(line)) else line for line, code in zip(lines, codes)]
+
 _WORD = re.compile(r"[^\W\d_]+")
 
 

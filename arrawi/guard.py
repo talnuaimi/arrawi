@@ -9,6 +9,7 @@ for ever or return more than a card can use:
 5. Text values compared with a column are checked against the values that column really has (a warning, not a stop).
 """
 import difflib
+import random
 import re
 import datetime
 import decimal
@@ -22,11 +23,13 @@ from .charts.saved import EXACT, whole_numbers
 import sqlglot
 from sqlglot import exp
 
+from .checks import Check
 from .model import ArrawiProblem
 
 SECONDS = 30
 MOST_ROWS = 10_000
-MOST_READ = 2_000_000        # rows of a long result read before it is cut to MOST_ROWS evenly spread rows
+MOST_READ = 2_000_000        # rows of a long result read for the rows that are kept; its figures come from all of it
+SAMPLE_SEED = 20261214       # the rows kept from a long result are picked at random, the same ones every time
 _BLOCKED_FUNCTIONS = re.compile(r"^(read_|glob|sniff_|parquet_|query|query_table|getenv|current_setting|duckdb_|pragma_|"
                                 r"range|generate_series|repeat|load|install|export|import|copy|attach|detach|checkpoint|httpfs|s3|delta_|iceberg_|sqlite_|postgres_|mysql_)",
                                 re.I)
@@ -106,8 +109,8 @@ def _unknown_value(value, column, known, leaves_out):
     """The warning for a text value the column does not have. A filter that keeps only that value matches no rows;
     a filter that leaves it out (<>, NOT IN) changes nothing, which is said differently and does not call for a new query."""
     if leaves_out:
-        return f"'{value}' is not a value of {column}, so leaving it out changes nothing among the rows that have a {column}.{_hint(value, known)}"
-    return f"'{value}' is not a value of {column}, so it matches no rows.{_hint(value, known)}"
+        return Check("left_out", f"'{value}' is not a value of {column}, so leaving it out changes nothing among the rows that have a {column}.{_hint(value, known)}")
+    return Check("no_match", f"'{value}' is not a value of {column}, so it matches no rows.{_hint(value, known)}")
 
 
 def _hint(value, known):
@@ -131,7 +134,7 @@ _HINT = re.compile(r" (Did you mean '|Its values are: |Close values: ).*$", re.S
 
 def without_values(warning):
     """A warning without the column's real values in it (the "did you mean" part), for an ask made with stats=False."""
-    return _HINT.sub("", warning)
+    return Check(warning.code, _HINT.sub("", warning)) if isinstance(warning, Check) else _HINT.sub("", warning)
 
 
 _QUOTED = re.compile(r"'[^']*'|\"[^\"]*\"|(?<![\w.])\d[\d.,]*(?!\w)")
@@ -235,6 +238,64 @@ def _exact_whole_numbers(result, rows):
     return result
 
 
+def _random_rows(cursor, rows, most_rows):
+    """most_rows rows of a long result, picked at random from all of it and left in the result's own order.
+    Every row has the same chance, so no group is lost because of where its rows sit (every second row of
+    A, B, A, B ... is all A). The first row and the last row read are always kept, so a line keeps its ends.
+    The same result gives the same rows every time. Returns (rows, rows read, whether the result was read to its end)."""
+    choose = random.Random(SAMPLE_SEED)
+    first, inside = rows[0], max(1, most_rows - 2)
+    kept, count, last, batch, read_all = [], 0, None, rows[1:], False
+    while batch:
+        for row in batch:
+            count += 1
+            last = (count, row)
+            if len(kept) < inside:
+                kept.append(last)
+            else:
+                place = choose.randrange(count)
+                if place < inside:
+                    kept[place] = last
+        if count + 1 >= MOST_READ:
+            break
+        batch = cursor.fetchmany(most_rows)
+        read_all = not batch
+    kept.sort(key=lambda found: found[0])
+    if kept[-1][0] != last[0]:
+        kept.append(last)
+    return [first] + [row for _, row in kept], count + 1, read_all
+
+
+def _whole_result(sql, table, names, result, seconds):
+    """Figures of a long result worked out by the database over every row of it, not over the rows that are kept:
+    {"rows": the number of rows, "columns": {column: {count, total, lowest, quarter, median, three quarters, highest,
+    average}}} for the number columns. None when it cannot be worked out in the time left (two columns of one name,
+    a query that is too slow): the card then says its figures are of the kept rows only."""
+    numeric = [c for c in result.columns if pd.api.types.is_numeric_dtype(result[c]) and not pd.api.types.is_bool_dtype(result[c])]
+    if seconds <= 0 or len(set(names)) != len(names) or list(result.columns) != [str(n) for n in names]:
+        return None
+    parts = ["COUNT(*)"]
+    for column in numeric:
+        q = '"' + str(column).replace('"', '""') + '"'
+        parts += [f"COUNT({q})", f"SUM({q})", f"MIN({q})", f"QUANTILE_CONT({q}, 0.25)", f"MEDIAN({q})", f"QUANTILE_CONT({q}, 0.75)", f"MAX({q})", f"AVG({q})"]
+    cursor = table.connection.cursor()
+    timer = threading.Timer(max(0.001, seconds), cursor.interrupt)
+    timer.start()
+    try:
+        row = cursor.execute(f"SELECT {', '.join(parts)} FROM ({str(sql).strip().rstrip(';')}) AS whole_result").fetchone()
+    except Exception:
+        return None
+    finally:
+        timer.cancel()
+        cursor.close()
+
+    def plain(value):
+        return value if value is None or (isinstance(value, int) and not isinstance(value, bool)) else float(value)
+    labels = ("count", "total", "lowest", "quarter", "median", "three quarters", "highest", "average")
+    columns = {str(column): dict(zip(labels, map(plain, row[1 + 8 * i: 9 + 8 * i]))) for i, column in enumerate(numeric)}
+    return {"rows": int(row[0]), "columns": {c: f for c, f in columns.items() if f["count"]}}
+
+
 def run(sql, table, seconds=SECONDS, most_rows=MOST_ROWS):
     """Run a checked query. Returns (result, warnings, facts) or raises QueryProblem with the reason.
     The seconds are one limit for the query and the count of the rows it used together."""
@@ -255,16 +316,9 @@ def run(sql, table, seconds=SECONDS, most_rows=MOST_ROWS):
         cursor.execute(str(sql).strip().rstrip(";"))
         names = [d[0] for d in cursor.description]
         rows = cursor.fetchmany(most_rows + 1)
-        cut, seen, every = len(rows) > most_rows, len(rows), 1
-        while cut:                                         # too many rows to keep: rows evenly spread from the first to
-            while len(rows) > most_rows:                   # the last are kept, never only the first ones (after ORDER BY
-                rows, every = rows[::2], every * 2         # those are one end of the data)
-            more = cursor.fetchmany(most_rows)
-            if not more or seen >= MOST_READ:
-                read_all = not more
-                break
-            rows += more[(-seen) % every::every]
-            seen += len(more)
+        cut, seen, read_all = len(rows) > most_rows, len(rows), True
+        if cut:                                            # too many rows to keep: rows picked at random from all of
+            rows, seen, read_all = _random_rows(cursor, rows, most_rows)   # them, in the result's own order
     except Exception as problem:
         message = str(problem).splitlines()[0]
         if "interrupt" in message.lower():
@@ -276,15 +330,18 @@ def run(sql, table, seconds=SECONDS, most_rows=MOST_ROWS):
     result = _tidy(_exact_whole_numbers(pd.DataFrame(rows, columns=_unique_names(names)), rows), warnings)
     facts = {"rows_in_table": table.rows, "rows_in_result": len(result), "result_cut": cut}
     if cut:
-        facts.update(rows_before_cut=seen, kept_one_in=every)
+        whole = _whole_result(sql, table, names, result, seconds - (time.monotonic() - started))
+        facts.update(rows_before_cut=whole["rows"] if whole else seen, rows_read=seen, rows_kept=len(result))
+        if whole:
+            facts["whole_result"] = whole["columns"]
     used = rows_used(sql, table, seconds - (time.monotonic() - started))
     if used is not None:
         facts["rows_used"] = used
     if cut:
-        warnings.append((f"the result had {seen:,} rows, more than {most_rows:,}, so " if read_all else
-                         f"the result had more than {seen:,} rows, so of the first {seen:,} ")
-                        + f"1 row in every {every:,} is kept, evenly spread from the first to the last ({len(result):,} rows). "
-                          "Totals and counts worked out from these rows are not those of the whole result.")
+        warnings.append(f"the result had {facts['rows_before_cut']:,} rows, more than {most_rows:,}, so {len(result):,} of "
+                        + ("them" if read_all else f"its first {seen:,}") + " are kept and drawn, picked at random (the same rows every time). "
+                        + ("Totals, counts and averages in the words come from the whole result." if "whole_result" in facts else
+                           "Totals and counts worked out from these rows are not those of the whole result."))
     if len(result) == 0:
-        warnings.append("the query returned no rows.")
+        warnings.append(Check("no_rows", "the query returned no rows."))
     return result, warnings, facts

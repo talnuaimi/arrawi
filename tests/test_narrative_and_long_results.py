@@ -116,12 +116,28 @@ def test_a_long_result_keeps_rows_from_the_first_to_the_last():
                   {"title": "Price rises with weight", "subtitle": "Carat and price", "text": "Price rises with weight.", "unit": ""})
     arrawi.use(model=model)
     card = table.ask("How does price change as carat weight increases?")
-    assert 5000 < len(card.result) <= 10000
-    assert card.result["x"].max() > 2.99 and card.result["x"].min() == 0
+    assert 9999 <= len(card.result) <= 10000
+    assert card.result["x"].max() == 2.9999 and card.result["x"].min() == 0        # the first and the last row are always kept
     assert card.result["x"].is_monotonic_increasing
-    assert card.facts["rows_before_cut"] == 30000 and card.facts["kept_one_in"] == 4
-    assert any("evenly spread" in check for check in card.checks)
-    assert "1 row in every 4" in [message for step, _, message in model.seen if step == "writer"][0]
+    assert card.facts["rows_before_cut"] == 30000 and card.facts["rows_kept"] == len(card.result)
+    assert any("picked at random" in check for check in card.checks)
+    sent = [message for step, _, message in model.seen if step == "writer"][0]
+    assert "of them, picked at random" in sent and "Summary of all 30,000 rows of the whole result" in sent
+    assert card.facts["whole_result"]["y"]["total"] == sum(i * i for i in range(30000))   # from every row, not the kept ones
+
+
+def test_a_long_result_loses_no_group_and_gives_the_same_rows_every_time():
+    from arrawi import guard
+    frame = pd.DataFrame({"id": range(20000), "grp": ["A", "B"] * 10000, "m": [0, 100] * 10000})
+    table = arrawi.Table(frame, name="data")
+    kept, warnings, facts = guard.run("SELECT id, grp, m FROM data ORDER BY id", table)
+    counts = kept["grp"].value_counts()
+    assert 4700 < counts["A"] < 5300 and 4700 < counts["B"] < 5300        # rows that alternate: both groups, about half each
+    assert facts["whole_result"]["m"]["average"] == 50 and facts["whole_result"]["m"]["count"] == 20000
+    again, _, _ = guard.run("SELECT id, grp, m FROM data ORDER BY id", table)
+    assert kept.equals(again)
+    arrawi.use(model=fixed(writer={"title": "T", "subtitle": "S", "text": "The 20,000 rows add up to 1,000,000, 50 on average.", "unit": ""}))
+    assert not [c for c in table.ask("q?", sql="SELECT id, grp, m FROM data ORDER BY id").checks if c.startswith("Numbers not found")]
 
 
 def test_two_shares_added_and_rows_left_out_are_found():
@@ -310,7 +326,8 @@ def test_a_query_never_reads_more_than_the_most_rows(monkeypatch):
     monkeypatch.setattr(guard, "MOST_ROWS", 100)
     table = arrawi.Table(pd.DataFrame({"n": range(5000)}), name="numbers")
     kept, _, facts = guard.run("SELECT n FROM numbers ORDER BY n", table, most_rows=100)
-    assert len(kept) <= 100 and int(kept["n"].max()) < 2200 and facts["kept_one_in"] > 1
+    assert len(kept) <= 100 and int(kept["n"].max()) < 2200 and facts["rows_read"] <= 2100
+    assert facts["rows_before_cut"] == 5000                    # the figures still come from every row
 
 
 def test_sources_and_workings_can_be_shown_together_on_the_page_of_words():

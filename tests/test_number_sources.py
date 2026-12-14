@@ -41,7 +41,7 @@ def says(card):
 def test_cells_totals_shares_and_row_counts(cards):
     found = says(cards["top"])
     assert kinds(cards["top"]) == {"420": "tied", "21%": "tied", "2,031": "tied", "330": "tied", "14": "tied"}
-    assert found["420"] == "One cell: row 1, flats_sold."
+    assert found["420"] == "Matches row 1, flats_sold."
     assert found["2,031"].startswith("Worked out: the total of flats_sold")
     assert found["14"] == "The number of rows in the result."
     assert found["21%"] == "Worked out: 420 ÷ the total 2,031 of flats_sold."     # a share of the total wins over chance changes between rows
@@ -49,7 +49,7 @@ def test_cells_totals_shares_and_row_counts(cards):
 
 def test_arabic_labels_and_a_change(cards):
     found = says(cards["price"])
-    assert found["1,494,500"] == "خلية واحدة: الصف 1، median_price_aed."
+    assert found["1,494,500"] == "يطابق الصف 1، median_price_aed."
     assert found["24.3%"].startswith("محسوب: (1,494,500 − 1,132,000) ÷ 1,494,500")
 
 
@@ -180,8 +180,8 @@ def test_two_columns_with_one_name_are_told_apart_by_position():
 def test_a_percentage_already_in_the_result_is_one_cell():
     shares = fake(pd.DataFrame({"area": ["A", "B"], "share_pct": [24.3, 75.7]}), "A had 24.3% of sales.")
     fractions = fake(pd.DataFrame({"area": ["A", "B"], "share": [0.243, 0.757]}), "A had 24.3% of sales.")
-    assert says(shares)["24.3%"] == "One cell: row 1, share_pct."
-    assert says(fractions)["24.3%"] == "One cell: row 1, share."
+    assert says(shares)["24.3%"] == "Matches row 1, share_pct."
+    assert says(fractions)["24.3%"] == "Matches row 1, share."
 
 
 def test_numbers_are_found_however_they_are_written():

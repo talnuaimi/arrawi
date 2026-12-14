@@ -6,7 +6,7 @@ import re
 import pandas as pd
 
 from . import guard, markup
-from .checks import NOT_FOUND, TOO_MANY, _named_share, language_of, numbers_in, unsourced_currencies, unsourced_numbers
+from .checks import NOT_FOUND, NO_ROWS_CODES, TOO_MANY, WORD_CODES, Check, _named_share, code_of, language_of, numbers_in, unsourced_currencies, unsourced_numbers
 from .model import call
 from .problem import ArrawiProblem
 from .table import LONGEST_NOTE, clip, number_for_model
@@ -58,7 +58,7 @@ def analyse(card, correction=None):
             told = problem if card.context.get("stats", True) else guard.without_cells(problem, card.sql, card.source)
             message += f"\nYour query could not be used: {told}\nWrite the plan and query again.\n"
             continue
-        no_match = [w for w in warnings if "matches no rows" in w or "returned no rows" in w]
+        no_match = [w for w in warnings if code_of(w) in NO_ROWS_CODES]
         if no_match and attempt == 0:
             if card.context.get("stats", True):
                 problem = " ".join(no_match)
@@ -91,9 +91,12 @@ def write(card):
         lines = table_text.splitlines()
         table_text = "\n".join(lines[:half + 1] + [f"... {total - 2 * half:,} more rows, not shown to you here (never mention this to the reader) ..."]
                                + lines[half + 1:])
-        summary = _summary_of(card.result)
+        summary = _summary_of(card)
         if summary:
-            table_text += "\n\nSummary of all " + f"{total:,} rows (use these for spread, typical values, lowest and highest):\n" + summary
+            whole = card.facts.get("rows_before_cut") if card.facts.get("whole_result") else None
+            table_text += ("\n\nSummary of all " + f"{whole or total:,} rows"
+                           + (" of the whole result, worked out over every row (use these for totals, counts, averages, spread, lowest and highest):\n"
+                              if whole else " (use these for spread, typical values, lowest and highest):\n") + summary)
     documented = []
     if card.source is not None and card.context.get("documentation", True):
         for column in card.result.columns:
@@ -118,25 +121,22 @@ def write(card):
         if not problems:
             break
         message += "\nYour last answer could not be used: " + " ".join(for_model(problems, card)) + "\nWrite it again.\n"
-    wrong_language = f"The text is not in {LANGUAGE_NAMES[card.answer_in]}."
-    if wrong_language in problems:                      # one more try, then a plain refusal: never a card in the wrong language
+    def wrong_language(found):
+        return any(code_of(p) == "language" for p in found)
+    if wrong_language(problems):                      # one more try, then a plain refusal: never a card in the wrong language
         reply, record = call("writer", system, message + f"\nWrite every word in {LANGUAGE_NAMES[card.answer_in]}.\n", writer_form())
         card.log.append(record)
         card.title, card.subtitle, card.text = (tidy(str(reply.get(k) or "").strip(), card) for k in ("title", "subtitle", "text"))
         card.unit = _text_or_none(reply.get("unit"))
         problems = word_problems(card)
-        if wrong_language in problems:
+        if wrong_language(problems):
             raise ArrawiProblem(f"the model wrote in another language, not {LANGUAGE_NAMES[card.answer_in]}, three times. "
                                 "Try again; if it keeps happening, try another model with arrawi.use(model=...).")
     if card.unit and money_problems((card.unit,), card):   # a currency the data does not name never goes on the chart's numbers
         card.unit = None
     problems = _within_words(card, problems)
-    card.checks = [c for c in card.checks if not c.startswith(WORD_CHECKS)]
+    card.checks = [c for c in card.checks if code_of(c) not in WORD_CODES]      # found again by their codes (checks.CODES)
     card.checks += problems
-
-
-# How each check on the words begins. A check is found again by its beginning, so every beginning is written here once.
-WORD_CHECKS = (NOT_FOUND.split(" in ")[0], TOO_MANY, "The text is not in", "Last sentence", "Currency not in the data", "Arabic wording")
 
 
 def tidy(text, card):
@@ -302,7 +302,7 @@ def money_problems(texts, card):
     if not wrong:
         return []
     says = f"The data says {', '.join(sorted(known))}." if known else "The data names no currency: leave the currency out."
-    return ["Currency not in the data: " + ", ".join(dict.fromkeys(wrong)) + ". " + says]
+    return [Check("currency", "Currency not in the data: " + ", ".join(dict.fromkeys(wrong)) + ". " + says)]
 
 
 def for_model(problems, card):
@@ -310,10 +310,11 @@ def for_model(problems, card):
     with documentation=False; the model was not sent it, so a currency only the documentation names is not said."""
     told = []
     for problem in problems:
-        if problem.startswith("Currency not in the data") and "The data says" in problem:
+        if code_of(problem) == "currency" and not card.context.get("documentation", True):
             sent = unsourced_currencies("", data_says(card, sent_only=True))[1]
-            head = problem.split(" The data says")[0]
-            problem = head + (f" The data says {', '.join(sorted(sent))}." if sent else " Leave the currency out.")
+            wrong = [w for text in (card.title, card.subtitle, card.text, card.unit or "") for w in unsourced_currencies(text, data_says(card))[0]]
+            problem = Check("currency", "Currency not in the data: " + ", ".join(dict.fromkeys(wrong)) + "."
+                            + (f" The data says {', '.join(sorted(sent))}." if sent else " Leave the currency out."))
         told.append(problem)
     return told
 
@@ -334,7 +335,7 @@ def _within_words(card, problems):
     before = markup.word_count(card.text)
     card.text = "".join(sentences).strip()
     problems = word_problems(card)
-    return problems + [f"Last sentence{'s' if dropped > 1 else ''} of the text left out: it had {before} words, most {most}."]
+    return problems + [Check("ending", f"Last sentence{'s' if dropped > 1 else ''} of the text left out: it had {before} words, most {most}.")]
 
 
 def sent_to(step, card, described=False):
@@ -360,8 +361,11 @@ def _shape_line(table):
     return writer_lines(table)
 
 
-def _summary_numbers(result):
-    """{column: {name: value}} for each number column of a long result: count, lowest, quartiles, highest, average."""
+def _summary_numbers(result, facts=None):
+    """{column: {name: value}} for each number column of a long result: count, lowest, quartiles, highest, average.
+    A result too long to keep whole has these figures (and its totals) from the database, over every row."""
+    if facts and facts.get("whole_result"):
+        return facts["whole_result"]
     numbers = {}
     for column in result.columns:
         values = result[column]
@@ -372,9 +376,9 @@ def _summary_numbers(result):
     return numbers
 
 
-def _summary_of(result):
+def _summary_of(card):
     lines = []
-    for column, facts in _summary_numbers(result).items():
+    for column, facts in _summary_numbers(card.result, card.facts).items():
         lines.append(f"- {column}: " + ", ".join(f"{name} {number_for_model(value)}" for name, value in facts.items()))
     return "\n".join(lines)
 
@@ -403,8 +407,11 @@ def facts_for_writer(card):
     if "rows_used" in facts:
         line += (f" Rows that passed the query's filters: {facts['rows_used']:,} (counted before any grouping or LIMIT,"
                  " so not what the result's rows cover).")
-    if facts.get("result_cut") and facts.get("kept_one_in"):
-        line += (f" The result had {facts['rows_before_cut']:,} rows; it shows 1 row in every {facts['kept_one_in']:,}, evenly spread."
+    if facts.get("result_cut") and facts.get("whole_result"):
+        line += (f" The result had {facts['rows_before_cut']:,} rows; the rows you see are {facts['rows_kept']:,} of them, picked at random."
+                 " Take every total, count and average from the summary of the whole result, never by adding up the rows you see.")
+    elif facts.get("result_cut"):
+        line += (f" The result had {facts['rows_before_cut']:,} rows or more; the rows you see are {facts.get('rows_kept', len(card.result)):,} of them, picked at random."
                  " Give no total and no count of rows from it.")
     return line + "\n"
 
@@ -419,8 +426,9 @@ def extra_numbers(card):
                 for value in card.result[column].dropna().astype(str).head(5000):
                     extra += [int(n) for n in re.findall(r"\d{1,9}", value)]
         if len(card.result) > ROWS_TO_WRITER:
-            for facts in _summary_numbers(card.result).values():
-                extra += [float(v) for v in facts.values()]
+            for facts in _summary_numbers(card.result, card.facts).values():
+                extra += [v if isinstance(v, int) else float(v) for v in facts.values() if v is not None]
+            extra.append(card.facts.get("rows_before_cut"))
     if card.source is not None:
         extra.append(_rows_with_data(card))
         for first, last in card.source.date_spans().values():
@@ -445,15 +453,15 @@ def word_problems(card):
         for part in (card.title, card.subtitle, card.text):
             missing += missing_numbers(part, card)
         if missing:
-            problems.append(NOT_FOUND + ", ".join(dict.fromkeys(missing)) + ".")
+            problems.append(Check("numbers", NOT_FOUND + ", ".join(dict.fromkeys(missing)) + ".", dict.fromkeys(missing)))
         problems += money_problems((card.title, card.subtitle, card.text, card.unit or ""), card)   # the chart's unit too
     if any(part and language_of(markup.plain(part), _names_in(card.result)) not in (None, card.answer_in)
            for part in (card.title, card.text)):                # the title too: never an English headline over Arabic words
-        problems.append(f"The text is not in {LANGUAGE_NAMES[card.answer_in]}.")
+        problems.append(Check("language", f"The text is not in {LANGUAGE_NAMES[card.answer_in]}."))
     over = [f"{name} has {markup.word_count(getattr(card, name))} words (most {card.words[name]})"
             for name in ("title", "subtitle", "text") if markup.word_count(getattr(card, name)) > card.words[name]]
     if over:
-        problems.append(TOO_MANY + ": " + "; ".join(over) + ".")
+        problems.append(Check("length", TOO_MANY + ": " + "; ".join(over) + "."))
     if card.answer_in == "ar":
         problems += term_problems(" ".join(str(t or "") for t in (card.title, card.subtitle, card.text)), english_of(card), terms_of(card))
     return problems

@@ -18,6 +18,7 @@ import re
 
 import pandas as pd
 
+from .checks import Check
 from .problem import ArrawiProblem
 
 _ARABIC_LETTER = "ء-ي"
@@ -91,7 +92,7 @@ def term_problems(arabic, english, terms):
         for wrong in term["wrong"]:
             found = re.search(f"(?<![{_ARABIC_LETTER}]){_JOINED}{re.escape(wrong)}(?![{_ARABIC_LETTER}])", arabic or "")
             if found:
-                problems.append(f"Arabic wording: \"{found.group(0)}\" is not the word for {term['english']}"
-                                + (f" ({term['note']})" if term["note"] else "") + f". Write {term['arabic']}.")
+                problems.append(Check("wording", f"Arabic wording: \"{found.group(0)}\" is not the word for {term['english']}"
+                                + (f" ({term['note']})" if term["note"] else "") + f". Write {term['arabic']}."))
                 break
     return problems

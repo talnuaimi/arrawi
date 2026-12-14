@@ -4,7 +4,7 @@ Data narratives in Arabic and English.
 
 Arrawi is a Python library for inspectable data analysis and publication in Arabic and English. It turns an analytical question into a reusable card containing the answer, chart, and workings, with separate controls for revising the query, visual representation, and wording. The same findings can be assembled into dashboards or narratives.
 
-**Early release (0.1.3).** The tests run on recorded sample replies, without a key. Runs against a live model are only
+**Early release (0.1.4.dev0: a working copy after 0.1.3, not yet released).** The tests run on recorded sample replies, without a key. Runs against a live model are only
 starting, so expect rough edges and please report them as issues.
 
 ## Install
@@ -104,8 +104,9 @@ gives no error, only wrong totals, so check the row count before you ask anythin
 1. **Plan and query (model).** The model gets the column names and kinds, the documentation and a summary of each column
    (ranges, most common values). Never the rows. It writes a short plan, one SQL query and the chart rule that fits.
    If the data does not have what the question needs, the card says what is missing and names the nearest columns.
-2. **Guards (code).** One SELECT on this table only; no files, web or settings; 30 seconds; 10,000 rows (a longer
-   result keeps rows evenly spread from its first to its last, and the card says so). A text value
+2. **Guards (code).** One SELECT on this table only; no files, web or settings; 30 seconds; 10,000 rows (of a longer
+   result 10,000 rows are kept and drawn, picked at random and the same every time, while its totals, counts and
+   averages are worked out over every row; the card says so). A text value
    that matches nothing (`'flat'` for `'Flat'`) is sent back once.
 3. **Words (model).** The model sees the question, the plan and the result (up to 60 rows) and writes a title, a subtitle and
    the answer. Code checks that every number can be found in the result or follows from it (differences, percentages,
@@ -127,6 +128,8 @@ its result on it and a note saying which step failed (`card.failed_step`). `card
 `card.outline`, `card.sql`, `card.result`, `card.chart.plan`, `card.checks` and `card.log` (every prompt and reply) are the
 workings. In a notebook they are one click away under the card. `card.save("card.json")` keeps everything;
 `arrawi.Card.load("card.json", table=table)` brings it back.
+Each line of `card.checks` is a sentence, and it also carries a short code for its kind (`check.code`: `numbers`,
+`currency`, `length`, `language` and so on), so the kind of a check never depends on how the sentence is worded.
 
 ## Ask settings
 

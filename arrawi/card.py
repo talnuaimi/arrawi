@@ -22,7 +22,7 @@ from .charts.chart import Chart
 from .charts.layout import card_size
 from .charts.saved import documentation_of, table_from_saved, table_to_saved
 from .charts.page import css as chart_css, font_faces
-from .checks import NOT_FOUND, TOO_MANY, language_of
+from .checks import code_of, coded, language_of
 from .model import ArrawiProblem, settings
 
 WORDS = {"title": 12, "subtitle": 15, "text": 40}
@@ -292,8 +292,8 @@ class Card:
         if own:
             for name, value in own.items():
                 setattr(card, name, str(value))
-            card.checks = [c for c in card.checks if not c.startswith((NOT_FOUND, TOO_MANY))]
-            card.checks += [p for p in card._word_problems() if p.startswith(NOT_FOUND)]
+            card.checks = [c for c in card.checks if code_of(c) not in ("numbers", "length")]
+            card.checks += [p for p in card._word_problems() if code_of(p) == "numbers"]
             if card.chart is not None:                      # the picture leaves room for the words above it
                 card.chart = card.chart.copy(title=card.title, subtitle=f"{card.subtitle} {markup.plain(card.text)}")
             return card
@@ -335,7 +335,7 @@ class Card:
                 "chart_colours": self.chart.colours if self.chart is not None else None,
                 "chart_documentation": documentation_of(documentation, self.result.columns) if self.result is not None else {},
                 "size": list(self.size), "words": self.words,
-                "context": self.context, "checks": self.checks, "changes": self.changes, "settings": self.settings, "data": self.data,
+                "context": self.context, "checks": self.checks, "check_codes": [code_of(c) for c in self.checks], "changes": self.changes, "settings": self.settings, "data": self.data,
                 "log": self.log}
 
     def save(self, path):
@@ -393,6 +393,7 @@ class Card:
                      "settings", "data", "log", "made"):
             if name in saved:
                 setattr(card, name, saved[name])
+        card.checks = coded(list(card.checks or []), saved.get("check_codes"))
         if saved.get("result"):
             try:
                 card.result = table_from_saved(saved["result"])

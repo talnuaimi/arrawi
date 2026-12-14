@@ -15,13 +15,13 @@ import numpy as np
 import pandas as pd
 
 from .kinds import written_like_a_year
-from .checks import FREE_NUMBERS, NOT_FOUND, PAIRED_ROWS, _named_share, compared_rows, numbers_in
+from .checks import FREE_NUMBERS, PAIRED_ROWS, _named_share, code_of, compared_rows, numbers_in
 
 ROWS_SHOWN = 50            # rows of the result shown under the words for the marks: a longer result is cut, the words still say the row
 MOST_PAIRS = 60            # differences and shares are looked for between the first rows only (a long result would be slow)
 
 WORDS = {
-    "en": {"cell": "One cell: row {row}, {column}.", "total": "Worked out: the total of {column}, all {rows} rows.",
+    "en": {"cell": "Matches row {row}, {column}.", "total": "Worked out: the total of {column}, all {rows} rows.",
            "share": "Worked out: \u2066{a} ÷ the total {total}\u2069 of {column}.", "change": "Worked out: \u2066({hi} − {lo}) ÷ {b}\u2069, {column}.",
            "difference": "Worked out: \u2066{a} − {b}\u2069, {column}.", "sum": "Worked out: \u2066{a} + {b}\u2069, {column}.", "rows": "The number of rows in the result.",
            "several": "Could come from more than one place: {options}", "or": " or ",
@@ -29,7 +29,7 @@ WORDS = {
            "not_checked": "Not checked: {n} was not found in this card's result. It may come from somewhere else, such as another card or the author.",
            "line": "Not checked against the result: {numbers}. Only you see this line: pages you save or publish do not show it.", "result": "The result the words come from",
            "first_rows": "The first {shown} of {total} rows."},
-    "ar": {"cell": "خلية واحدة: الصف {row}، {column}.", "total": "محسوب: مجموع {column}، كل الصفوف ({rows}).",
+    "ar": {"cell": "يطابق الصف {row}، {column}.", "total": "محسوب: مجموع {column}، كل الصفوف ({rows}).",
            "share": "محسوب: \u2066{a} ÷ {total}\u2069، و{total} مجموع {column}.", "change": "محسوب: \u2066({hi} − {lo}) ÷ {b}\u2069، {column}.",
            "difference": "محسوب: \u2066{a} − {b}\u2069، {column}.", "sum": "محسوب: \u2066{a} + {b}\u2069، {column}.", "rows": "عدد صفوف النتيجة.",
            "several": "قد يأتي من أكثر من موضع: {options}", "or": " أو ",
@@ -44,8 +44,9 @@ def not_checked(card):
     """The numbers the card's own check could not find in the result, as written: the same list as card.checks."""
     found = []
     for check in card.checks or []:
-        if check.startswith(NOT_FOUND):
-            found += [n.strip() for n in check[len(NOT_FOUND):].rstrip(".").split(", ") if n.strip()]
+        if code_of(check) == "numbers":
+            listed = getattr(check, "items", None)             # a line read from a saved card lists them after its colon
+            found += listed if listed is not None else [n.strip() for n in check.partition(": ")[2].rstrip(".").split(", ") if n.strip()]
     return list(dict.fromkeys(found))
 
 

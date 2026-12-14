@@ -18,7 +18,7 @@ import arrawi  # noqa: E402
 from arrawi import guard, number_sources  # noqa: E402
 from arrawi.charts import Chart, draw  # noqa: E402
 from arrawi.charts.plan import ChartProblem  # noqa: E402
-from arrawi.checks import quantities, unsourced_numbers  # noqa: E402
+from arrawi.checks import code_of, quantities, unsourced_numbers  # noqa: E402
 from arrawi.model import ArrawiProblem  # noqa: E402
 
 
@@ -304,3 +304,36 @@ def test_a_column_of_lists_does_not_stop_an_ask():
     assert table.values_of("tags") is None
     arrawi.use(model=stand_in(writer=words("There are 2 rows.")))
     assert table.ask("How many rows?", sql="SELECT COUNT(*) AS n FROM data").checks == []
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Long results, and check lines found by their codes
+def test_the_words_of_a_long_result_use_figures_from_every_row():
+    frame = pd.DataFrame({"id": range(20000), "grp": ["A", "B"] * 10000, "m": [0, 100] * 10000})
+    table = arrawi.Table(frame, name="data")
+    model = stand_in(writer=words("The 20,000 rows add up to 1,000,000, 50 on average."))
+    arrawi.use(model=model)
+    card = table.ask("q?", sql="SELECT id, grp, m FROM data ORDER BY id")
+    assert 9999 <= len(card.result) <= 10000 and set(card.result["grp"]) == {"A", "B"}
+    assert not [c for c in card.checks if code_of(c) == "numbers"]
+    assert "total 1000000" in model.seen[0][1] and "never by adding up the rows you see" in model.seen[0][1]
+
+
+def test_a_check_line_is_found_by_its_code_not_by_its_wording(tmp_path, monkeypatch):
+    from arrawi import checks, steps
+    monkeypatch.setattr(checks, "NOT_FOUND", "Not in the result: ")
+    monkeypatch.setattr(steps, "NOT_FOUND", "Not in the result: ")
+    table = arrawi.Table(pd.DataFrame({"k": ["a", "b"], "n": [1, 2]}), name="data")
+    arrawi.use(model=stand_in(writer=words("a has 77.")))
+    card = table.ask("q?", sql="SELECT k, n FROM data")
+    assert card.checks == ["Not in the result: 77."] and code_of(card.checks[0]) == "numbers"
+    assert number_sources.not_checked(card) == ["77"]                    # the marks still know it, whatever the words
+    card.save(str(tmp_path / "card.json"))
+    loaded = arrawi.Card.load(str(tmp_path / "card.json"))
+    assert code_of(loaded.checks[0]) == "numbers"
+    assert loaded.reword(text="a has 1.").checks == []                   # and a reword still clears it
+    old = json.load(open(tmp_path / "card.json", encoding="utf-8"))     # a card saved before codes: by how the line begins
+    del old["check_codes"]
+    old["checks"] = ["Numbers not found in the result: 77."]
+    json.dump(old, open(tmp_path / "old.json", "w", encoding="utf-8"))
+    assert code_of(arrawi.Card.load(str(tmp_path / "old.json")).checks[0]) == "numbers"
