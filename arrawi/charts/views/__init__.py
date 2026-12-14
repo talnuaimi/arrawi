@@ -3,7 +3,7 @@ import importlib
 
 from ..plan import CHART_TYPES
 
-_FILES = ["bars", "lines", "scatter", "pie", "interval", "histogram", "heatmap", "cards"]
+_FILES = ["bars", "lines", "scatter", "pie", "interval", "histogram", "heatmap", "maps", "cards"]
 VIEWS = {}
 for _name in _FILES:
     try:

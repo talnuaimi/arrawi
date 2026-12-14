@@ -326,3 +326,21 @@ def test_the_choosers_numbers_come_from_the_chart_rules_file(monkeypatch):
     assert draw(six, task="c.shares").plan.chart_type == "bar" and draw(six.head(5), task="c.shares").plan.chart_type == "pie"
     monkeypatch.setitem(choose.rules()["limits"], "pie_parts", 6)        # the number in the file is the one that decides
     assert draw(six, task="c.shares").plan.chart_type == "pie"
+
+
+def test_a_map_is_asked_for_like_any_chart_and_follows_the_record_of_columns():
+    places = pd.DataFrame({"community": ["a", "b", "c", "d"], "latitude": [25.1, 25.2, 24.4, 24.9], "longitude": [55.2, 55.3, 54.4, 55.0],
+                           "spaces": [120, 40, 300, 75]})
+    table = arrawi.Table(places, name="parking")
+    assert table.kinds["latitude"] == ("latitude", "guess") and table.kinds["longitude"] == ("longitude", "guess")
+    asked = {**plan("SELECT community, latitude AS north, longitude AS east, spaces FROM parking", "cn.rank"), "chart": "map"}
+    model = fixed(asked, {"title": "Community c has the most spaces, 300", "subtitle": "Parking spaces by community", "text": "Community c has 300 spaces."})
+    arrawi.use(model=model)
+    card = table.ask("Show the parking spaces on a map")
+    assert "asks for a map" in model.seen[0][1]                                    # the analyst is told what a map needs
+    assert card.chart.plan.chart_type == "map" and (card.chart.plan.x, card.chart.plan.y) == ("east", "north")   # renamed, still found
+    arrawi.use(model=fixed(plan("SELECT community, spaces FROM parking ORDER BY spaces DESC", "cn.rank"),
+                           {"title": "Community c has the most spaces, 300", "subtitle": "Parking spaces by community", "text": "Community c has 300 spaces."}))
+    bars = table.ask("Which community has the most spaces?")
+    with pytest.raises(ArrawiProblem, match="longitude and a latitude"):
+        bars.redraw(chart_type="map")

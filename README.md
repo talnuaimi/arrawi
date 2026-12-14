@@ -186,7 +186,14 @@ word is asked for again once, and said on the card if it is still there. Arrawi 
 ## Charts
 
 bar, column, grouped_bar, grouped_column, stacked_bar, stacked_column (percent=True), deviation, dot, line (also multiline), area,
-scatter, bubble, pie (donut=True), interval, histogram, heatmap (labels=True prints the values), number, date_range, table.
+scatter, bubble, pie (donut=True), interval, histogram, heatmap (labels=True prints the values), map, number, date_range, table.
+
+**Maps.** `chart_type="map"` (or ask: "show the sales on a map") draws one of two maps, from the record of what each column holds:
+dots, where the result has a longitude and a latitude (`value=` gives the size of each dot, `breakdown=` its colour); or
+countries shaded by a number, where the result has a column of countries (names in English or Arabic, or two-letter or
+three-letter codes; a name that is not found is said under the map). The outline of countries behind is bundled
+(`arrawi/charts/world.json`, from Natural Earth, public domain), so a page with a map needs no connection. It is an outline,
+not a street map, and a city's name alone is not a place Arrawi can find: cities need a longitude and a latitude in the data.
 
 Small multiples: `panels="col"` on bar, column, grouped and stacked charts, line and scatter. Colours: `breakdown="col"`. Both together gives colours inside panels.
 

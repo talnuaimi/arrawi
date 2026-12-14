@@ -10,7 +10,7 @@ from ..problem import ArrawiProblem
 
 # The chart names. One name per chart, singular. A second name is accepted for a few.
 CHART_TYPES = ["bar", "column", "grouped_bar", "grouped_column", "stacked_bar", "stacked_column", "deviation", "dot",
-               "line", "area", "scatter", "bubble", "pie", "interval", "histogram", "heatmap", "number", "date_range", "table"]
+               "line", "area", "scatter", "bubble", "pie", "interval", "histogram", "heatmap", "map", "number", "date_range", "table"]
 OTHER_NAMES = {"multiline": "line", "multi_line": "line", "donut": "pie", "doughnut": "pie", "dot_plot": "dot", "big_number": "number",
                "card": "number", "range": "date_range", "intervals": "interval", "gantt": "interval", "bars": "bar", "columns": "column",
                "lines": "line", "scatterplot": "scatter", "scatter_plot": "scatter", "labeled_heatmap": "heatmap", "labelled_heatmap": "heatmap"}
@@ -43,6 +43,7 @@ OPTIONS = {
 # Which options each chart accepts, besides chart_type, x and y.
 _BARS = {"sort", "ascending", "top", "other", "labels", "highlight", "unit", "decimals", "x_title", "y_title", "panels"}
 ACCEPTS = {
+    "map": {"value", "breakdown", "unit", "decimals"},
     "bar": _BARS | {"breakdown"}, "column": _BARS | {"breakdown"},
     "grouped_bar": _BARS | {"breakdown"}, "grouped_column": _BARS | {"breakdown"},
     "stacked_bar": _BARS | {"breakdown", "percent"}, "stacked_column": _BARS | {"breakdown", "percent"},
@@ -80,7 +81,7 @@ for _chart in list(ACCEPTS):
     if "highlight" in ACCEPTS[_chart] or _chart == "deviation":
         ACCEPTS[_chart] = ACCEPTS[_chart] | {"highlight_colour"}
 for _chart in ("bar", "column", "grouped_bar", "grouped_column", "stacked_bar", "stacked_column", "dot", "line", "area", "scatter",
-               "bubble", "pie", "heatmap"):
+               "bubble", "pie", "heatmap", "map"):
     ACCEPTS[_chart] = ACCEPTS[_chart] | {"colours"}
 
 ROLES = ("x", "y", "value", "start", "finish", "breakdown", "panels", "bubble_size", "point_labels")

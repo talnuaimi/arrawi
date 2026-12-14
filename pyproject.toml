@@ -49,4 +49,4 @@ include = ["arrawi*"]
 
 [tool.setuptools.package-data]
 "arrawi" = ["*.yaml"]
-"arrawi.charts" = ["*.yaml", "fonts/*.ttf", "fonts/OFL.txt"]
+"arrawi.charts" = ["*.yaml", "world.json", "fonts/*.ttf", "fonts/OFL.txt"]

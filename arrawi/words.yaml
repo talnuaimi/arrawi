@@ -97,6 +97,31 @@ unit_marks: ["%", "٪", "$", "€", "£", "¥", "₹", aed, sar, qar, kwd, bhd, 
              د.إ, ر.س, ر.ق, د.ك, د.ب, ر.ع, ج.م, درهم, ريال, دينار, جنيه]
 
 # ----------------------------------------------------------------------------------------------------------------------
+# Countries, for the map. The map's own file knows each country's English and Arabic names and its two-letter and
+# three-letter codes. Other names people use go here, under the country's three-letter code.
+country_other_names:
+  ARE: [UAE, Emirates, الإمارات, الامارات]
+  SAU: [KSA, المملكة العربية السعودية]
+  OMN: [عمان, عُمان]
+  PSE: [Palestine, State of Palestine]
+  USA: [US, USA, America, أمريكا, الولايات المتحدة الأمريكية]
+  GBR: [UK, Britain, Great Britain, بريطانيا]
+  KOR: [Korea, South Korea, "Korea, Rep.", كوريا]
+  PRK: [North Korea, "Korea, Dem. Rep."]
+  RUS: [Russian Federation]
+  IRN: ["Iran, Islamic Rep.", Islamic Republic of Iran]
+  SYR: [Syrian Arab Republic]
+  EGY: ["Egypt, Arab Rep."]
+  YEM: ["Yemen, Rep."]
+  TUR: [Turkey, Türkiye]
+  CZE: [Czech Republic]
+  CIV: [Ivory Coast, "Cote d'Ivoire"]
+  COD: [DR Congo, "Congo, Dem. Rep.", Democratic Republic of the Congo]
+  COG: ["Congo, Rep.", Republic of the Congo]
+  VNM: [Viet Nam]
+  LAO: [Lao PDR]
+
+# ----------------------------------------------------------------------------------------------------------------------
 # The calendar.
 months:
   en: [January, February, March, April, May, June, July, August, September, October, November, December]

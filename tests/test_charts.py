@@ -719,3 +719,54 @@ def test_one_colour_is_refused_where_each_group_has_its_own():
     styled = draw(pd.DataFrame({"area": ["A", "B"], "sales": [3, 2]}), "bar", x="sales", y="area", highlight="A",
                   style={"highlight_colour": "#00AA00"})                                     # a few style lines, with no file
     assert styled.style.messages == [] and "#00AA00" in styled.svg
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Maps
+
+def _places():
+    return pd.DataFrame({"place": ["a", "b", "c", "d"], "lat": [25.1, 25.2, 24.4, 24.9], "lng": [55.2, 55.3, 54.4, 55.0],
+                         "spaces": [120, 40, 300, 75], "zone": ["north", "north", "south", "south"]})
+
+
+def test_a_map_of_dots_is_drawn_from_a_longitude_and_a_latitude():
+    chart = draw(_places(), "map")
+    assert (chart.plan.x, chart.plan.y, chart.plan.value) == ("lng", "lat", "spaces")        # found from the names and values
+    body = json.dumps(chart.specification)
+    assert '"longitude"' in body and '"geoshape"' in body and any("Dot size: spaces" in note for note in chart.plan.notes)
+    coloured = draw(_places(), "map", breakdown="zone")
+    assert [name for name, _, _ in coloured.key] == ["north", "south"]
+    renamed = _places().rename(columns={"lat": "a", "lng": "b"})                                # no name to go by: the documentation says
+    with pytest.raises(ChartProblem, match="longitude and a latitude"):
+        draw(renamed, "map")
+    documented = draw(renamed, "map", documentation={"a": {"dataType": "latitude"}, "b": {"dataType": "longitude"}})
+    assert (documented.plan.x, documented.plan.y) == ("b", "a")
+    far = pd.DataFrame({"lat": [2500.0, 2600.0], "lng": [5500.0, 5600.0]})
+    with pytest.raises(ChartProblem, match="longitude"):
+        draw(far, "map", x="lng", y="lat")
+
+
+def test_a_map_of_countries_finds_them_by_name_code_or_arabic_name():
+    sales = pd.DataFrame({"country": ["United Arab Emirates", "KSA", "EG", "USA", "Côte d'Ivoire", "Atlantis"], "sales": [120, 300, 180, 900, 40, 5]})
+    chart = draw(sales, "map")
+    assert chart.plan.y == "country" and chart.plan.value == "sales"
+    assert any("Not on the map (1): Atlantis" in note for note in chart.plan.notes)
+    shaded = [f["properties"]["id"] for f in chart.specification["layer"][0]["data"]["values"] if f["properties"]["value"] is not None]
+    assert sorted(shaded) == ["ARE", "CIV", "EGY", "SAU", "USA"]
+    assert [label for label, _, _ in chart.key] == ["40", "900"]
+    arabic = draw(pd.DataFrame({"الدولة": ["الإمارات", "السعودية", "عُمان", "البحرين"], "السكان": [9.4, 35.0, 4.5, 1.5]}), "map", lang="ar")
+    assert arabic.plan.notes == [] and arabic.specification["projection"]["type"] == "mercator"      # a region: drawn close in
+    with pytest.raises(ChartProblem, match="more than one row"):
+        draw(pd.DataFrame({"country": ["Egypt", "EG"], "n": [1, 2]}), "map")
+    with pytest.raises(ChartProblem, match="none of the names"):
+        draw(pd.DataFrame({"country": ["Dubai", "Sharjah"], "n": [1, 2]}), "map")
+
+
+def test_the_map_file_is_bundled_and_every_outline_is_usable():
+    from arrawi.charts.views.maps import world
+    features, names = world()
+    assert len(features) > 200 and names["uae"] == "ARE" and names["bh"] == "BHR" and names["مصر"] == "EGY"
+    for feature in features:
+        for polygon in feature["geometry"]["coordinates"]:
+            ring = polygon[0]
+            assert sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(ring, ring[1:] + ring[:1])) < 0, feature["id"]    # clockwise, or it would cover the world

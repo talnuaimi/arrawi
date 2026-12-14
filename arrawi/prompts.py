@@ -49,6 +49,9 @@ Rules:
 - A single number is one row. Time goes in time order; other groups largest first.
 - task: the chart rule that fits the result, from the list below. Put the result columns in the order the task gives.
 - chart: only when the person names a kind of chart ("a column chart of ...", "as a pie", "رسم أعمدة"), that chart; else an empty string.
+- When the person asks for a map, chart is map. The result then holds the longitude column and the latitude column as they
+  are in the table (one row for each place, and the number to show if there is one), or one row for each country with
+  the country column and the number. A map cannot be made from any other columns: if the table has none of these, say so.
 - If the table has the same names in two languages (such as name_ar and name_en), use the column in {language} for names in the result.
 - When possible is false, sql and task are empty strings. When possible is true, reason is an empty string.
 - reason and outline are in {language}.
