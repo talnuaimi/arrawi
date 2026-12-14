@@ -24,6 +24,7 @@ from .dashboard import TextCard
 from .model import ArrawiProblem, call
 from .prompts import LANGUAGE_NAMES
 from .steps import WORD_CHECKS, _is_text, _names_in, _unmarked, _with_separators, _without_about, english_of, missing_numbers, money_problems
+from .kinds import of_result
 from .terms import glossary, steady, term_problems
 from .table import LONGEST_NOTE, clip, number_for_model
 
@@ -231,8 +232,8 @@ def _clean(text, result=None, cards=(), lang="en", english="", model_words=True)
     """The model's words made regular by code, before they are checked: no highlight marks, separators in the
     result's numbers, the known Arabic terms steadied, no "about" before a number given in full (the model's own words only)."""
     text = _unmarked(str(text or "").strip())
-    for frame in ([result] if result is not None else [card.result for card in cards]):
-        text = _with_separators(text, frame, ())
+    for frame, kinds in ([(result, None)] if result is not None else [(card.result, of_result(card)) for card in cards]):
+        text = _with_separators(text, frame, (), kinds)
     if lang == "ar":
         text = steady(text, english)
     return _without_about(text) if model_words else text

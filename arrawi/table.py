@@ -19,6 +19,10 @@ from . import words
 from .model import ArrawiProblem
 
 _NAME_HEADERS = ("column_name", "column", "name", "field", "field_name", "variable", "اسم_العمود", "العمود")
+_KIND_WORDS = {"year": "a year", "percentage": "a percentage", "identifier": "an identifier, not a measurement",
+               "latitude": "a latitude", "longitude": "a longitude", "country": "a country", "city": "a city"}
+_FROM_WORDS = {"documentation": "from your documentation", "data": "as written in the file",
+               "guess": "a guess from the name and values"}
 _TYPE_WORDS = {"VARCHAR": "text", "BOOLEAN": "yes/no", "DATE": "date", "TIMESTAMP": "date and time", "TIME": "time"}
 MOST_TOP_VALUES = 10           # the most common values shown for each text column
 FEW_VALUES = 40                # a text column with this many different values or fewer lists them in the summary
@@ -215,7 +219,7 @@ class Table:
         self.rows = int(self.connection.execute(f'SELECT COUNT(*) FROM "{self.name}"').fetchone()[0])
         if self.rows == 0:
             raise ArrawiProblem(f"{self.source} has no rows of data, so there is nothing to ask about.")
-        self._values, self._summary, self._shape = {}, None, None
+        self._values, self._summary, self._shape, self._kinds = {}, None, None, None
         self.documentation, self.documentation_status = {}, "none"
         if documentation is not None:
             self.document(documentation)
@@ -239,6 +243,7 @@ class Table:
         """Add or replace the documentation. Says which documented columns are not in the data."""
         draft = isinstance(documentation, pd.DataFrame) and documentation.attrs.get("arrawi_draft")
         self.documentation = read_documentation(documentation, self.columns)
+        self._kinds = None                                   # what each column holds is worked out again from the new documentation
         self.documentation_status = "draft, not reviewed" if draft else "given"
         unknown = [c for c in self.documentation if c not in self.types]
         if unknown:
@@ -247,6 +252,17 @@ class Table:
         if draft:
             print("This documentation is the model's draft. Read it and correct it, then pass the corrected file.")
         return self
+
+    @property
+    def kinds(self):
+        """{column: (what it holds, where that came from)} for the columns that are more than a plain number, text or date:
+        a year, a percentage, an identifier, a latitude, a longitude, a country or a city. It comes from the
+        documentation's dataType when there is one, from the file, or from a guess by the column's name and values.
+        Worked out once; every later step (the sentences, the result table, the chart) reads this one record."""
+        if self._kinds is None:
+            from .kinds import of_table
+            self._kinds = of_table(self)
+        return self._kinds
 
     def kind(self, column):
         """number, text, date or yes/no."""
@@ -347,7 +363,9 @@ class Table:
             lines += describe_lines(self)
         for column in self.columns:
             kind = self.kind(column)
-            line = f"- {column} ({kind}" + (f", written in the data as {self.units[column].format('N')}" if column in self.units else "") + ")"
+            held = self.kinds.get(column) if stats or documentation else None
+            line = (f"- {column} ({kind}" + (f", {_KIND_WORDS[held[0]]}" if held and held[1] != "data" else "")
+                    + (f", written in the data as {self.units[column].format('N')}" if column in self.units else "") + ")")
             entry = self.documentation.get(column, {}) if documentation else {}
             words = _documentation_words(entry)
             if words:
@@ -382,7 +400,10 @@ class Table:
         rows = []
         for column in self.columns:
             facts = stats[column]
-            rows.append({"column": column, "kind": self.kind(column), "different values": facts["distinct"],
+            held = self.kinds.get(column)
+            rows.append({"column": column, "kind": self.kind(column),
+                         "read as": f"{held[0]} ({_FROM_WORDS[held[1]]})" if held else None,
+                         "different values": facts["distinct"],
                          "empty": f"{facts['empty_share']:.0%}", "smallest": facts.get("min"), "middle": facts.get("median"),
                          "largest": facts.get("max"),
                          "most common": ", ".join(v for v, _ in facts.get("top", [])[:3]) or None,

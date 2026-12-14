@@ -7,6 +7,7 @@ import pandas as pd
 from . import markup
 from .checks import numbers_in
 from .charts import draw
+from .kinds import for_chart
 from .charts.layout import card_size
 from .charts.plan import ChartProblem
 
@@ -33,7 +34,7 @@ def first_chart(card, chart_type=None, plan=None):
     if card.result is None or card.result.empty:
         card.chart = None
         return
-    documentation = card.source.documentation if card.source is not None else None
+    documentation = for_chart(card)                         # the table's documentation and what each result column holds
     sizing = (card.title, f"{card.subtitle} {markup.plain(card.text)}")
     names = set()
     for column in card.result.columns:

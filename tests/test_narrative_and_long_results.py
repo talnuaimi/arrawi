@@ -11,7 +11,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 
 import arrawi  # noqa: E402
-from arrawi import steps  # noqa: E402
+from arrawi import kinds, number_sources, steps  # noqa: E402
 from arrawi.charts import draw  # noqa: E402
 from arrawi.checks import unsourced_numbers  # noqa: E402
 from arrawi.model import ArrawiProblem  # noqa: E402
@@ -63,11 +63,50 @@ def test_a_number_that_is_not_about_time_is_not_taken_for_years():
 
 
 def test_a_year_under_another_name_gets_no_comma():
-    result = pd.DataFrame({"time": [1955, 2005], "avg": [4.9, 2.4]})
-    for text in ("نسبة الانخفاض بين عام 1955 وعام 2005", "from 58.6 years in 1955 to the 2005 figure"):
-        assert steps._with_separators(text, result) == text
+    """The table's record says year is a year; the query calls it time; the record follows it into the words,
+    the result table and the chart. Nothing is read from the place of the column or from the wording."""
+    frame = pd.DataFrame({"year": [1955, 1980, 2005] * 2, "country": ["A"] * 3 + ["B"] * 3, "fertility": [4.9, 3.1, 2.4, 5.5, 4.0, 3.3]})
+    table = arrawi.Table(frame, name="world")
+    assert table.kinds["year"] == ("year", "guess")
+    sql = "SELECT fertility AS avg, year AS time FROM world WHERE country = 'A' AND year IN (1955, 2005) ORDER BY year"
+    for words, lang in (("نسبة الانخفاض بين عام 1955 وعام 2005 واضحة.", "ar"), ("From 4.9 in 1955 to the 2005 figure of 2.4.", "en")):
+        arrawi.use(model=fixed(plan(sql, "nt.change"), {"title": "T", "subtitle": "S", "text": words}))
+        card = table.ask("How did fertility change?", answer_in=lang)
+        assert kinds.of_result(card) == {"time": "year"}
+        assert card.text == words
+        cells = number_sources.result_table(card, "k")
+        assert ">1955<" in cells and ">2005<" in cells and "1,955" not in cells
+        assert card.chart.kinds["time"] == "T"
     counts = pd.DataFrame({"area": ["A", "B"], "sales": [1955, 2005]})
     assert steps._with_separators("A had 1955 sales", counts) == "A had 1,955 sales"
+
+
+def test_what_each_column_holds_is_recorded_once_and_documentation_wins():
+    frame = pd.DataFrame({"sale_year": [2019, 2020, 2021], "licence_no": [10234, 10235, 10236], "lat": [25.2, 25.3, 24.4],
+                          "lng": [55.3, 55.4, 54.4], "Country": ["UAE", "UAE", "Oman"], "city": ["Dubai", "Sharjah", "Muscat"],
+                          "growth_rate": [1.5, 2.5, 3.5], "weight": [1950, 2010, 2075], "longitude_score": [500.0, 900.0, 1200.0],
+                          "model_year": [3, 4, 5]})
+    table = arrawi.Table(frame, name="places")
+    assert {c: k for c, (k, _) in table.kinds.items()} == {
+        "sale_year": "year", "licence_no": "identifier", "lat": "latitude", "lng": "longitude", "Country": "country",
+        "city": "city", "growth_rate": "percentage"}          # weight is no year; 900 is no longitude; 3 is no year
+    assert all(source == "guess" for _, source in table.kinds.values())
+    summary = table.summary().set_index("column")["read as"]
+    assert summary["sale_year"] == "year (a guess from the name and values)" and pd.isna(summary["weight"])
+    assert "- sale_year (number, a year)" in table.describe() and "- lat (number, a latitude)" in table.describe()
+    table.document({"sale_year": {"dataType": "number"}, "weight": {"dataType": "year"}, "growth_rate": "Growth on the year before"})
+    assert "sale_year" not in table.kinds and table.kinds["weight"] == ("year", "documentation")
+    assert table.kinds["growth_rate"] == ("percentage", "guess")
+    assert table.summary().set_index("column")["read as"]["weight"] == "year (from your documentation)"
+
+
+def test_a_year_or_an_identifier_in_the_result_table_is_written_as_a_name():
+    frame = pd.DataFrame({"year": [1955, 2005], "licence_no": [1023400, 1023500], "sales": [1955, 2005]})
+    table = arrawi.Table(frame, name="t")
+    arrawi.use(model=fixed(plan("SELECT year, licence_no, sales FROM t ORDER BY year", "nt.change"),
+                           {"title": "T", "subtitle": "S", "text": "Sales rose from 1,955 to 2,005."}))
+    cells = number_sources.result_table(table.ask("How did sales change?"), "k")
+    assert ">1955<" in cells and ">1023400<" in cells and ">1,955<" in cells and ">2,005<" in cells
 
 
 def test_a_long_result_keeps_rows_from_the_first_to_the_last():

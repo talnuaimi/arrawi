@@ -42,6 +42,9 @@ data_types:
   country: [country, دولة, بلد]
   city: [city, مدينة]
 
+# Words in a column's description that say its numbers are percentages.
+described_as_percentage: ["%", "٪", percent, per cent, proportion, نسبة, بالمئة, بالمائة, حصة]
+
 # ----------------------------------------------------------------------------------------------------------------------
 # Numbers in a sentence.
 numbers:

@@ -31,20 +31,15 @@ def _looks_like_dates(values):
 
 
 def is_year_column(name, values):
-    if not pd.api.types.is_integer_dtype(values) and not (pd.api.types.is_float_dtype(values) and (values.dropna() % 1 == 0).all()):
-        return False
-    present = values.dropna()
-    return words.column_says(name, "year") and len(present) > 0 and bool(present.between(1900, 2100).all())
+    from ..kinds import of_values
+    return of_values(name, values) == "year"
 
 
 def looks_like_years(values):
     """Two or more different whole numbers, every one from 1900 to 2100: years, whatever the column is called
     (a query may rename year to time or period)."""
-    if not pd.api.types.is_numeric_dtype(values) or pd.api.types.is_bool_dtype(values):
-        return False
-    present = values.dropna()
-    return (len(present) >= 2 and bool((present % 1 == 0).all()) and bool(present.between(1900, 2100).all())
-            and not present.duplicated().any())
+    from ..kinds import different_years
+    return different_years(values)
 
 
 def is_clock_column(name, values):

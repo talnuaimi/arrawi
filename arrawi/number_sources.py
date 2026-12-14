@@ -282,11 +282,17 @@ def result_table(card, key):
             sample = _plain_numbers(*[float(v) for v in series.dropna()]) if series.notna().any() else ["0"]
             decimals[position] = len(sample[0].split(".")[1]) if "." in sample[0] else 0
 
+    from .kinds import of_result
+    held = of_result(card)
+    names = {position: held.get(str(c)) if list(shown.columns).count(c) == 1 else None for position, c in enumerate(shown.columns)}
+
     def cell(value, position):
         if value is None or (isinstance(value, float) and value != value) or value is pd.NaT or value is pd.NA:
             return ""
         if isinstance(value, (bool, np.bool_)):
             return str(value)
+        if names[position] in ("year", "identifier") and isinstance(value, (int, float, np.integer, np.floating)) and float(value).is_integer():
+            return str(int(value))                          # a year or an identifier is a name: 1955, not 1,955.00
         if isinstance(value, (int, np.integer)):
             return f"{int(value):,}"
         if isinstance(value, (float, np.floating)):

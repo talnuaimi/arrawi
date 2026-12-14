@@ -12,6 +12,7 @@ from .problem import ArrawiProblem
 from .table import LONGEST_NOTE, clip, number_for_model
 from .prompts import ANALYST, LANGUAGE_NAMES, WRITER, analyst_form, task_list, writer_form
 from . import words
+from .kinds import of_result
 from .terms import glossary, steady, term_problems
 
 ROWS_TO_WRITER = 60
@@ -138,7 +139,7 @@ def tidy(text, card):
     """The model's words made regular by code, before they are checked: no highlight marks, separators in the
     result's numbers (1,865), the known Arabic terms steadied, and no "about" before a number given in full."""
     facts = [card.facts.get(k) for k in ("rows_in_table", "rows_used", "rows_in_result")]
-    text = _with_separators(_unmarked(text), card.result, facts)
+    text = _with_separators(_unmarked(text), card.result, facts, of_result(card))
     if card.answer_in == "ar":
         text = steady(text, english_of(card))
     return _without_about(text)
@@ -206,15 +207,10 @@ def percent_columns(card):
         return set()
     sql = str(card.sql or "")
     columns = {str(c).lower(): c for c in table.columns} if table is not None else {}
-    units = getattr(table, "units", {}) or {}
-    documentation = getattr(table, "documentation", {}) or {}
+    recorded = getattr(table, "kinds", {}) or {}            # the table's one record of what each column holds
 
     def own_percent(column):
-        entry = documentation.get(column) or {}
-        described = " ".join(str(entry.get(k) or "") for k in ("description", "notes")) if isinstance(entry, dict) else str(entry)
-        unit = str(units.get(column, ""))
-        return "%" in unit or "٪" in unit or _named_share(column) or \
-            re.search(r"%|٪|percent|per cent|proportion|نسبة|بالمئة|بالمائة|حصة", described, re.I) is not None
+        return recorded.get(column, ("",))[0] == "percentage"
 
     def from_percent(expression):
         """The expression uses a percentage column, or a name that says share or rate, or multiplies by 100."""
@@ -425,26 +421,28 @@ def _text_or_none(value):
     return None if value is None or not str(value).strip() else str(value)
 
 
-def _whole_values(result):
+def _whole_values(result, kinds=None):
     """The whole numbers in the result's number columns, as the card's tables write them with separators, and whether
-    the result holds years (a date column, a number column named for years, or a first column of different whole
-    numbers from 1900 to 2100), whose values are never given commas."""
+    the result holds years (a date column, or a column recorded as years), whose values are never given commas.
+    kinds: {result column: kind} from arrawi.kinds.of_result; without it each column is guessed from its name and values.
+    A year or an identifier is never one of the numbers that get separators."""
     values, has_years = set(), False
     if result is None:
         return values, has_years
-    from .charts.columns import looks_like_years
-    if result.shape[1] > 1 and looks_like_years(result.iloc[:, 0]):       # SELECT year AS time: years under another name
-        has_years = True
+    from .kinds import of_values
     for column in result.columns:
+        kind = kinds.get(str(column)) if kinds is not None else (of_values(column, result[column]) if list(result.columns).count(column) == 1 else None)
+        if kind == "year":
+            has_years = True
+            continue
+        if kind == "identifier":
+            continue
         series = result[column]
         if pd.api.types.is_datetime64_any_dtype(series) or (series.dtype == object and len(series.dropna())
                                                              and all(hasattr(v, "year") for v in series.dropna().head(50))):
             has_years = True
             continue
         if pd.api.types.is_numeric_dtype(series) and not pd.api.types.is_bool_dtype(series):
-            if words.column_says(column, "year"):
-                has_years = True
-                continue
             for v in series.dropna().head(5000):
                 try:
                     if float(v) == int(v) and abs(int(v)) >= 1000:
@@ -457,14 +455,14 @@ def _whole_values(result):
 YEAR_WORDS, MONTH_WORDS = words.BEFORE_A_YEAR, words.MONTH_NAMES            # the lists are in words.yaml
 
 
-def _with_separators(text, result, extra=()):
+def _with_separators(text, result, extra=(), kinds=None):
     """A number from the result written by the model without separators (2673) gets them (2,673), as in the table
     beside it. Only numbers that are in the result, and never one that may be a year: when the result holds years
     (a date column, or a column named for years) no number from 1000 to 2100 is touched; otherwise one after a
     word such as "in", "between", "August" or "و" is left as written."""
     if not text:
         return text
-    values, has_years = _whole_values(result)
+    values, has_years = _whole_values(result, kinds)
     values |= {abs(int(n)) for n in extra if isinstance(n, (int, float)) and n == n and abs(n) >= 1000 and float(n).is_integer()}
     if not values:
         return text

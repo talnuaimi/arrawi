@@ -86,7 +86,8 @@ def years_as_time(table, kinds, task=None, chart_type=None):
     """When the task is about time (such as nt.change) and the result has no time column, a column of different
     years (1955, 2005) is the time, whatever the query called it: two years are compared as two columns, never
     counted in a histogram."""
-    if chart_type is not None or not task or "t" not in str(task).split(".")[0] or "T" in kinds.values():
+    from ..kinds import about_time
+    if chart_type is not None or not about_time(task) or "T" in kinds.values():
         return kinds
     for column in table.columns:
         if kinds.get(column) == "N" and looks_like_years(table[column]):
