@@ -9,6 +9,17 @@
 
 version: 1
 
+# The numbers the chooser uses when it picks a chart from the shape of a result. Change them here.
+limits:
+  pie_parts: 5                # a pie has this many parts or fewer
+  colours: 6                  # more groups than this are small panels, not colours
+  line_periods: 8             # fewer periods than this are columns, not a line
+  point_labels: 40            # a scatter names its dots when it has this many or fewer
+  grouped_bars: 5             # a second name with this many values or fewer gives grouped bars
+  grouped_bars_always: 3      # ... and with this many or fewer even when some pairs are missing
+  pivot_groups: 6             # a pivot is drawn as grouped bars up to this many groups
+  pivot_names: 12             # ... and this many names
+
 how_code_picks:
   - "1. The model writes one SQL query and names one task from this file, for example cn.rank."
   - "2. Code runs the query and labels each result column C, N or T (see types)."

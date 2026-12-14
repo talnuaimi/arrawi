@@ -289,3 +289,40 @@ def test_a_number_not_checked_before_does_not_stop_a_translation_and_stays_marke
                                      "items": [{**words, "text": "B sold 20, A sold 10, of 77 shops in all."}]}))
     smooth = story.reword(file=None)                                      # new words in the same language may not repeat it
     assert any("kept its own words" in check for check in smooth.changes[-1]["checks"])
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Fixes that had no test of their own
+
+def test_two_shares_added_are_marked_as_worked_out():
+    shares = pd.DataFrame({"size": ["1", "2", "3"], "share": [26.1, 19.9, 54.0]})
+    table = arrawi.Table(shares, name="homes")
+    arrawi.use(model=fixed(writer={"title": "Size 3 is the largest group", "subtitle": "Share of households by size",
+                                   "text": "Size 1 holds 26.1% and size 2 holds 19.9%, together 46.0%.", "unit": "{}%"}))
+    card = table.ask("How are households spread?", sql="SELECT size, share FROM homes ORDER BY share")
+    said = [source["say"] for source in number_sources.sources(card) if source["written"] == "46.0%"]
+    assert said and "Worked out" in said[0] and "+" in said[0]
+
+
+def test_a_query_never_reads_more_than_the_most_rows(monkeypatch):
+    from arrawi import guard
+    monkeypatch.setattr(guard, "MOST_READ", 2000)
+    monkeypatch.setattr(guard, "MOST_ROWS", 100)
+    table = arrawi.Table(pd.DataFrame({"n": range(5000)}), name="numbers")
+    kept, _, facts = guard.run("SELECT n FROM numbers ORDER BY n", table, most_rows=100)
+    assert len(kept) <= 100 and int(kept["n"].max()) < 2200 and facts["kept_one_in"] > 1
+
+
+def test_sources_and_workings_can_be_shown_together_on_the_page_of_words():
+    story = _story()
+    page = arrawi.Narrative(title="Sales by city", cards=list(story.cards), file=None, show_sources=True, workings=True).html()
+    assert page.count("class='ar-n ") == 2 and page.count("<details") >= 2
+
+
+def test_the_choosers_numbers_come_from_the_chart_rules_file(monkeypatch):
+    from arrawi.charts import choose
+    assert choose.limit("pie_parts") == 5 and choose.limit("line_periods") == 8
+    six = pd.DataFrame({"part": list("abcdef"), "n": [1, 2, 3, 4, 5, 6]})
+    assert draw(six, task="c.shares").plan.chart_type == "bar" and draw(six.head(5), task="c.shares").plan.chart_type == "pie"
+    monkeypatch.setitem(choose.rules()["limits"], "pie_parts", 6)        # the number in the file is the one that decides
+    assert draw(six, task="c.shares").plan.chart_type == "pie"

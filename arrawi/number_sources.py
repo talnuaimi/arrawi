@@ -15,7 +15,7 @@ import numpy as np
 import pandas as pd
 
 from .kinds import written_like_a_year
-from .checks import FREE_NUMBERS, PAIRED_ROWS, _is_share, compared_rows, numbers_in
+from .checks import FREE_NUMBERS, NOT_FOUND, PAIRED_ROWS, _is_share, compared_rows, numbers_in
 
 ROWS_SHOWN = 50            # rows of the result shown under the words for the marks: a longer result is cut, the words still say the row
 MOST_PAIRS = 60            # differences and shares are looked for between the first rows only (a long result would be slow)
@@ -44,8 +44,8 @@ def not_checked(card):
     """The numbers the card's own check could not find in the result, as written: the same list as card.checks."""
     found = []
     for check in card.checks or []:
-        if check.startswith("Numbers not found in the result: "):
-            found += [n.strip() for n in check[len("Numbers not found in the result: "):].rstrip(".").split(", ") if n.strip()]
+        if check.startswith(NOT_FOUND):
+            found += [n.strip() for n in check[len(NOT_FOUND):].rstrip(".").split(", ") if n.strip()]
     return list(dict.fromkeys(found))
 
 

@@ -22,7 +22,7 @@ from .charts.chart import Chart
 from .charts.layout import card_size
 from .charts.saved import documentation_of, table_from_saved, table_to_saved
 from .charts.page import css as chart_css, font_faces
-from .checks import language_of
+from .checks import NOT_FOUND, TOO_MANY, language_of
 from .model import ArrawiProblem, settings
 
 WORDS = {"title": 12, "subtitle": 15, "text": 40}
@@ -292,8 +292,8 @@ class Card:
         if own:
             for name, value in own.items():
                 setattr(card, name, str(value))
-            card.checks = [c for c in card.checks if not c.startswith(("Numbers not found", "Too many words"))]
-            card.checks += [p for p in card._word_problems() if p.startswith("Numbers not found")]
+            card.checks = [c for c in card.checks if not c.startswith((NOT_FOUND, TOO_MANY))]
+            card.checks += [p for p in card._word_problems() if p.startswith(NOT_FOUND)]
             if card.chart is not None:                      # the picture leaves room for the words above it
                 card.chart = card.chart.copy(title=card.title, subtitle=f"{card.subtitle} {markup.plain(card.text)}")
             return card

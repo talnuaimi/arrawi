@@ -137,11 +137,15 @@ class Table:
     data            a CSV or Parquet file, or a pandas DataFrame
     documentation   optional: a CSV file, DataFrame or dict describing the columns (column_name, description, dataType, notes)
     name            the table's name in the SQL (from the file name if left out)
+    terms           optional: your own terms and the Arabic to use for them, as a CSV file, DataFrame or list of dicts
+                    (english, arabic, and if you like wrong and note); see arrawi/terms.py
     source          optional: where the data comes from, in your words ("Dubai Land Department, open data");
                     cards and pages show it with the time the data was loaded
     """
 
-    def __init__(self, data, documentation=None, name=None, source=None):
+    def __init__(self, data, documentation=None, name=None, source=None, terms=None):
+        from .terms import read_terms
+        self.terms = read_terms(terms)                           # your own terms and their Arabic; Arrawi has none of its own
         self.connection = duckdb.connect()
         self.named_source = str(source).strip() if source is not None and str(source).strip() else None
         self.loaded = time.strftime("%Y-%m-%d %H:%M")           # the data is as of this moment

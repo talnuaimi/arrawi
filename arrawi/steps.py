@@ -6,7 +6,7 @@ import re
 import pandas as pd
 
 from . import guard, markup
-from .checks import _named_share, language_of, numbers_in, unsourced_currencies, unsourced_numbers
+from .checks import NOT_FOUND, TOO_MANY, _named_share, language_of, numbers_in, unsourced_currencies, unsourced_numbers
 from .model import call
 from .problem import ArrawiProblem
 from .table import LONGEST_NOTE, clip, number_for_model
@@ -105,7 +105,7 @@ def write(card):
                + (f", the first {half} and the last {half} shown" if long else "")
                + f"):\n{table_text}\n" + facts_for_writer(card)
                + ("\nWhat the result's columns mean:\n" + "\n".join(documented) + "\n" if documented else "")
-               + (glossary(english_of(card)) if card.answer_in == "ar" else ""))
+               + (glossary(english_of(card), terms_of(card)) if card.answer_in == "ar" else ""))
     card.context["sent"] = {**card.context.get("sent", {}), "writer": sent_to("writer", card, described=bool(documented))}
     problems = []
     for attempt in range(2):
@@ -132,7 +132,8 @@ def write(card):
     card.checks += problems
 
 
-WORD_CHECKS = ("Numbers not found", "Too many words", "The text is not in", "Last sentence", "Currency not in the data", "Arabic wording")
+# How each check on the words begins. A check is found again by its beginning, so every beginning is written here once.
+WORD_CHECKS = (NOT_FOUND.split(" in ")[0], TOO_MANY, "The text is not in", "Last sentence", "Currency not in the data", "Arabic wording")
 
 
 def tidy(text, card):
@@ -141,7 +142,7 @@ def tidy(text, card):
     facts = [card.facts.get(k) for k in ("rows_in_table", "rows_used", "rows_in_result")]
     text = _with_separators(_unmarked(text), card.result, facts, of_result(card))
     if card.answer_in == "ar":
-        text = steady(text, english_of(card))
+        text = steady(text, english_of(card), terms_of(card))
     return _without_about(text)
 
 
@@ -164,6 +165,11 @@ def _without_about(text):
         return match.group(0)
     changed = _ABOUT.sub(better, text)
     return changed[:1].upper() + changed[1:] if text[:1].isupper() else changed
+
+
+def terms_of(card):
+    """The author's own terms for the card's data (Table(terms=...)), or none."""
+    return getattr(getattr(card, "source", None), "terms", None) or []
 
 
 def english_of(card):
@@ -397,7 +403,7 @@ def word_problems(card):
         for part in (card.title, card.subtitle, card.text):
             missing += missing_numbers(part, card)
         if missing:
-            problems.append("Numbers not found in the result: " + ", ".join(dict.fromkeys(missing)) + ".")
+            problems.append(NOT_FOUND + ", ".join(dict.fromkeys(missing)) + ".")
         problems += money_problems((card.title, card.subtitle, card.text), card)
     if any(part and language_of(markup.plain(part), _names_in(card.result)) not in (None, card.answer_in)
            for part in (card.title, card.text)):                # the title too: never an English headline over Arabic words
@@ -405,9 +411,9 @@ def word_problems(card):
     over = [f"{name} has {markup.word_count(getattr(card, name))} words (most {card.words[name]})"
             for name in ("title", "subtitle", "text") if markup.word_count(getattr(card, name)) > card.words[name]]
     if over:
-        problems.append("Too many words: " + "; ".join(over) + ".")
+        problems.append(TOO_MANY + ": " + "; ".join(over) + ".")
     if card.answer_in == "ar":
-        problems += term_problems(" ".join(str(t or "") for t in (card.title, card.subtitle, card.text)), english_of(card))
+        problems += term_problems(" ".join(str(t or "") for t in (card.title, card.subtitle, card.text)), english_of(card), terms_of(card))
     return problems
 
 

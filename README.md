@@ -143,6 +143,46 @@ What the two switches mean, at every step and every retry:
 - The chart is drawn by code, so it still uses the documentation (for the order of ordered categories).
 - `card.context["sent"]` lists what each step was sent, and the workings show it. `card.log` holds the full messages.
 
+## What each column holds
+
+Arrawi records once, when the table is first read, what each column holds beyond number, text or date: a **year**, a
+**percentage**, an **identifier**, a **latitude**, a **longitude**, a **country** or a **city**. Every later step reads that
+one record: a year is written 1955 (never 1,955) in the sentences, in the result table and on the chart; an identifier
+is a name, not a measurement.
+
+```python
+table.summary()      # the "read as" column shows the record and where each line came from
+table.kinds          # {"sale_year": ("year", "guess"), "lat": ("latitude", "guess"), ...}
+```
+
+The record comes from three places, in this order:
+
+1. **Your documentation.** A `dataType` there (year, percentage, latitude, longitude, country, city, identifier, or plain
+   number, text, date) always wins.
+2. **The file itself.** A column written as `45%` is a percentage.
+3. **A guess** from the column's name and its values together: a column named `year` that holds whole numbers from 1900
+   to 2100 is a year; a column named `lat` with numbers from -90 to 90 is a latitude. `table.summary()` marks it as a guess.
+   To correct one, give that column a `dataType` in the documentation.
+
+A query may rename a column (`SELECT year AS time`); the record follows the column into the result.
+
+## Word lists and your own terms
+
+Every list of words Arrawi's code recognises is in one file, `arrawi/words.yaml`: the names that mark a year, a share or
+a latitude, the words for a fall ("fell by 120" may be written for -120), currencies, months, "about". Open it, read it,
+add to it. No list is spelled out anywhere else in the code, and nothing in it belongs to one dataset.
+The numbers the chart chooser uses (a pie has 5 parts or fewer, and so on) are in `arrawi/charts/chart_rules.yaml`, under `limits`.
+
+Words of your own field, and the Arabic you want for them, are yours to give, beside the data:
+
+```python
+table = arrawi.Table("sales.csv", terms="my_terms.csv")     # columns: english, arabic, wrong (optional), note (optional)
+```
+
+`examples/terms/property_terms.csv` is an example (off-plan is على الخارطة). A term is given to the model only when its
+English is in the question or the data. A wrong rendering of two words or more is put right by code; a single wrong
+word is asked for again once, and said on the card if it is still there. Arrawi has no terms of its own.
+
 ## Charts
 
 bar, column, grouped_bar, grouped_column, stacked_bar, stacked_column (percent=True), deviation, dot, line (also multiline), area,

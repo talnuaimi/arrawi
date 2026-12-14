@@ -23,7 +23,7 @@ from .checks import language_of, numbers_in, quantities, sentences
 from .dashboard import TextCard
 from .model import ArrawiProblem, call
 from .prompts import LANGUAGE_NAMES
-from .steps import WORD_CHECKS, _is_text, _names_in, _unmarked, _with_separators, _without_about, english_of, missing_numbers, money_problems
+from .steps import NOT_FOUND, TOO_MANY, WORD_CHECKS, _is_text, _names_in, _unmarked, _with_separators, _without_about, english_of, missing_numbers, money_problems
 from .kinds import of_result, written_like_a_year
 from .terms import glossary, steady, term_problems
 from .table import LONGEST_NOTE, clip, number_for_model
@@ -39,7 +39,7 @@ own words and the result its numbers come from) and the author's own words. You 
 Make the items read as one text:
 - title and subtitle (the first two fields): the narrative's own title and subtitle{translate_title}.
 - opening: one short paragraph, at most {opening_words} words, that says what the narrative looks at and what it finds.
-  Begin with the subject itself, never with "This narrative" or "يتناول هذا العرض".
+  Begin with the subject itself. Never begin by naming the text ("this narrative", "this report", or the same in Arabic).
   If the first item is the author's own words, they are the opening: give an empty opening.
 - closing: one short paragraph, at most {closing_words} words, that draws the findings together. No new findings.
   If the last item is the author's own words, they are the closing: give an empty closing.
@@ -64,8 +64,8 @@ Make the items read as one text:
 WORDS_ONLY = """
 - The page shows only the texts, one after another as paragraphs: no titles, no subtitles and no charts. The reader
   never sees a card's title. Each text must say its own finding in full, with the name and the number its title
-  gives, and what is measured and over what period where the reader needs it. Never write "that count", "it" or
-  "the rest" about something only the title says. The texts must read on from one another as one piece."""
+  gives, and what is measured and over what period where the reader needs it. Never point back with a word
+  such as "that", "it" or "the rest" at something only the title says. The texts must read on from one another as one piece."""
 
 
 def narrator_form():
@@ -127,8 +127,18 @@ def _message(narrative, items, lang, prompt):
     if prompt:
         parts += [f"The author asks: {prompt}"]
     if lang == "ar":
-        parts += [glossary(_english(narrative, items))]
+        parts += [glossary(_english(narrative, items), _terms(items))]
     return "\n".join(parts)
+
+
+def _terms(items):
+    """The author's own terms of every table the items were made from, each once."""
+    found = []
+    for item in items:
+        for term in getattr(getattr(item, "source", None), "terms", None) or []:
+            if term not in found:
+                found.append(term)
+    return found
 
 
 def _english(narrative, items):
@@ -137,6 +147,9 @@ def _english(narrative, items):
     for item in items:
         parts += [item.text] if isinstance(item, TextCard) else [english_of(item), str(item.title or ""), str(item.subtitle or ""), str(item.text or "")]
     return " ".join(parts)
+
+
+KEPT = "kept its own words"          # how the changes say that a card's new words were not used
 
 
 def _checked_card(item, title, subtitle, text, lang, translating=False):
@@ -148,7 +161,7 @@ def _checked_card(item, title, subtitle, text, lang, translating=False):
     for part in (title, subtitle, text):
         missing += missing_numbers(part, item, more=_numbers_of(item, unchecked=translating))
     if missing:
-        problems.append("Numbers not found in the result: " + ", ".join(dict.fromkeys(missing)) + ".")
+        problems.append(NOT_FOUND + ", ".join(dict.fromkeys(missing)) + ".")
     problems += money_problems((title, subtitle, text), item)
     names = _names_in(item.result)                      # place and column names in either language, as the card's own check
     if any(markup.plain(part).strip() and language_of(markup.plain(part), names) not in (None, lang) for part in (title, text)):
@@ -165,7 +178,7 @@ def _too_long(item, title, subtitle, text, parts=("title", "subtitle", "text")):
     over = [f"{name} has {markup.word_count(value)} words (most {most})"
             for name, value, most in (("title", title, words["title"]), ("subtitle", subtitle, words["subtitle"]),
                                       ("text", text, words["text"] + LINK_WORDS)) if name in parts and markup.word_count(value) > most]
-    return ["Too many words: " + "; ".join(over) + "."] if over else []
+    return [TOO_MANY + ": " + "; ".join(over) + "."] if over else []
 
 
 def _leaning(title, text):
@@ -197,7 +210,7 @@ def _not_found(item, title, subtitle, text):
     """The check line for numbers in a card's translated words that the result does not account for: the same numbers
     its own words already showed as not checked. [] when there are none."""
     missing = [n for part in (title, subtitle, text) for n in missing_numbers(part, item, more=_numbers_of(item))]
-    return ["Numbers not found in the result: " + ", ".join(dict.fromkeys(missing)) + "."] if missing else []
+    return [NOT_FOUND + ", ".join(dict.fromkeys(missing)) + "."] if missing else []
 
 
 def _added_numbers(before, after, cards, own=()):
@@ -264,14 +277,14 @@ def _same_numbers(before, after, name, cards=None, own=()):
     return [f"{name}: the numbers changed when it was put into another language (they were: {was}; they came back: {now}). Keep every number as it was."]
 
 
-def _clean(text, result=None, cards=(), lang="en", english="", model_words=True):
+def _clean(text, result=None, cards=(), lang="en", english="", model_words=True, terms=()):
     """The model's words made regular by code, before they are checked: no highlight marks, separators in the
     result's numbers, the known Arabic terms steadied, no "about" before a number given in full (the model's own words only)."""
     text = _unmarked(str(text or "").strip())
     for frame, kinds in ([(result, None)] if result is not None else [(card.result, of_result(card)) for card in cards]):
         text = _with_separators(text, frame, (), kinds)
     if lang == "ar":
-        text = steady(text, english)
+        text = steady(text, english, terms)
     return _without_about(text) if model_words else text
 
 
@@ -289,19 +302,19 @@ def reword(narrative, prompt=None, answer_in=None, file=None):
                              translate_title=f", put into {LANGUAGE_NAMES[lang]}" if translating else ", given back as they are",
                              words_only="" if getattr(narrative, "charts", False) else WORDS_ONLY)
     message = _message(narrative, items, lang, prompt)
-    english = _english(narrative, items)
+    english, terms = _english(narrative, items), _terms(items)
     words_only = not getattr(narrative, "charts", False)
     own = [value for part in (narrative.title, narrative.subtitle) for _, value, _, _ in numbers_in(str(part or ""))]
     names = [name for card in cards for name in _names_in(card.result)]
 
     def card_words(entry, item):
-        return tuple(_clean(entry.get(k), item.result, lang=lang, english=english) for k in ("title", "subtitle", "text"))
+        return tuple(_clean(entry.get(k), item.result, lang=lang, english=english, terms=terms) for k in ("title", "subtitle", "text"))
 
     def frame(name):
-        return _clean(reply.get(name), cards=cards, lang=lang, english=english)
+        return _clean(reply.get(name), cards=cards, lang=lang, english=english, terms=terms)
 
     def own_words(entry):
-        return _clean(entry.get("text"), cards=cards, lang=lang, english=english, model_words=False)
+        return _clean(entry.get("text"), cards=cards, lang=lang, english=english, model_words=False, terms=terms)
 
     def translated_problems(written):
         """The title, the subtitle and the author's own words, put into another language: the same numbers as before."""
@@ -309,7 +322,7 @@ def reword(narrative, prompt=None, answer_in=None, file=None):
             return []
         found = []
         for name in ("title", "subtitle"):
-            new = _clean(reply.get(name), cards=cards, lang=lang, english=english, model_words=False)
+            new = _clean(reply.get(name), cards=cards, lang=lang, english=english, model_words=False, terms=terms)
             old = str(getattr(narrative, name) or "")
             if new:
                 found += _same_numbers(old, new, f"The narrative's {name}", cards, own)
@@ -339,8 +352,8 @@ def reword(narrative, prompt=None, answer_in=None, file=None):
         if lang != "ar":
             return []
         everything = " ".join([str(reply.get(k) or "") for k in ("title", "subtitle", "opening", "closing")]
-                              + [steady(str(entry.get(k) or ""), english) for entry in written for k in ("title", "subtitle", "text")])
-        return term_problems(steady(everything, english), english)
+                              + [steady(str(entry.get(k) or ""), english, terms) for entry in written for k in ("title", "subtitle", "text")])
+        return term_problems(steady(everything, english, terms), english, terms)
 
     log, reply, problems = [], None, []
     for attempt in range(2):
@@ -387,7 +400,7 @@ def reword(narrative, prompt=None, answer_in=None, file=None):
         if not found and words_only and not translating and _leaning(title, text):   # its own words stand alone; these do not
             found = [f"the new text left {', '.join(_leaning(title, text))} to its title, and the page does not show titles."]
         if found:                                       # this card keeps its own words: never a number the checks did not find
-            kept.append(f"Item {number} kept its own words: {' '.join(found)}")
+            kept.append(f"Item {number} {KEPT}: {' '.join(found)}")
             new_cards.append(item)
             continue
         card = item._next({"narrative": {"prompt": prompt, "answer_in": lang if translating else None}})
@@ -401,7 +414,7 @@ def reword(narrative, prompt=None, answer_in=None, file=None):
         new_cards.append(card)
     if translating and any(item is old for item, old in zip(new_cards, items) if isinstance(old, Card)):
         raise ArrawiProblem(f"some cards could not be put into {LANGUAGE_NAMES[lang]}, so nothing was changed. The reasons: "
-                            + " ".join(k for k in kept if "kept its own words" in k))
+                            + " ".join(k for k in kept if KEPT in k))
     changed = translated_problems(written)
     if changed:                                         # a translation that changed a number is never shown
         raise ArrawiProblem(f"the narrative's title, subtitle or your own words could not be put into {LANGUAGE_NAMES[lang]} in full with their numbers unchanged. "
@@ -425,8 +438,8 @@ def reword(narrative, prompt=None, answer_in=None, file=None):
     result.cards = pieces
     result.lang = lang
     if translating:
-        result.title = _clean(reply.get("title"), cards=cards, lang=lang, english=english, model_words=False) or narrative.title
-        result.subtitle = _clean(reply.get("subtitle"), cards=cards, lang=lang, english=english, model_words=False) or narrative.subtitle
+        result.title = _clean(reply.get("title"), cards=cards, lang=lang, english=english, model_words=False, terms=terms) or narrative.title
+        result.subtitle = _clean(reply.get("subtitle"), cards=cards, lang=lang, english=english, model_words=False, terms=terms) or narrative.subtitle
     kept += wording(written) + [p for p in leaning(written) if not any(k.startswith(p.split(":")[0] + " kept") for k in kept)]
     result.log = list(getattr(narrative, "log", [])) + log
     result.changes = list(narrative.changes) + [{"reword": {k: v for k, v in (("prompt", prompt), ("answer_in", answer_in)) if v is not None},

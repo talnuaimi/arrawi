@@ -16,9 +16,11 @@ import arrawi  # noqa: E402
 from arrawi.checks import quantities, unsourced_currencies, unsourced_numbers  # noqa: E402
 from arrawi.model import ArrawiProblem  # noqa: E402
 from arrawi.steps import _with_separators, _without_about  # noqa: E402
-from arrawi.terms import glossary, steady, term_problems  # noqa: E402
+from arrawi.terms import glossary, read_terms, steady, term_problems, terms_in  # noqa: E402
 from recorded import Recorded  # noqa: E402
 from simulated_sales import DOCUMENTATION, sales  # noqa: E402
+
+TERMS = os.path.join(os.path.dirname(HERE), "examples", "terms", "property_terms.csv")       # the author's own terms, not Arrawi's
 
 RECORDED = Recorded(os.path.join(HERE, "recorded_ask_replies.json"))
 
@@ -122,14 +124,25 @@ def test_about_is_dropped_before_a_number_written_in_full():
         assert _without_about(rounded) == rounded
 
 
-def test_known_terms_are_said_one_way_in_arabic():
+def test_your_own_terms_are_said_one_way_in_arabic():
+    terms = read_terms(os.path.join(os.path.dirname(HERE), "examples", "terms", "property_terms.csv"))
     english = "What is the average price per square metre, off-plan compared with ready?"
-    assert "على الخارطة" in glossary(english) and glossary("How many villas were sold?") == ""
-    assert steady("للشقق على الخارج نحو", english) == "للشقق على الخارطة نحو"
-    assert steady("على الخريطة وجاهزة", english) == "على الخارطة وجاهزة"
-    assert steady("على الخريطة", "How many villas?") == "على الخريطة"                      # only when the English has the term
-    assert term_problems("أي أن سعر الخارج أعلى", english) and not term_problems("الشقق على الخارطة أعلى", english)
-    assert term_problems("مبيعات الشقق الراكدة في دبي", "Flat sales in Dubai") and not term_problems("مبيعات الشقق في دبي", "Flat sales in Dubai")
+    assert "على الخارطة" in glossary(english, terms) and glossary("How many villas were sold?", terms) == ""
+    assert glossary(english, []) == ""                                                  # Arrawi has no terms of its own
+    assert steady("للشقق على الخارج نحو", english, terms) == "للشقق على الخارطة نحو"
+    assert steady("على الخريطة وجاهزة", english, terms) == "على الخارطة وجاهزة"
+    assert steady("على الخريطة", "How many villas?", terms) == "على الخريطة"             # only when the English has the term
+    assert steady("على الخريطة", english, []) == "على الخريطة"
+    assert term_problems("أي أن سعر الخارج أعلى", english, terms) and not term_problems("الشقق على الخارطة أعلى", english, terms)
+    assert term_problems("مبيعات الشقق الراكدة في دبي", "Flat sales in Dubai", terms)
+    assert not term_problems("مبيعات الشقق في دبي", "Flat sales in Dubai", terms)
+    assert not term_problems("مبيعات الشقق الراكدة في دبي", "Flat sales in Dubai", [])    # no terms given: nothing is flagged
+    assert not terms_in("The line stayed flatter this year", terms) and terms_in("Off plan flats", terms)   # whole words only
+    own = read_terms([{"english": "churn", "arabic": "معدل التسرب", "wrong": "الزبد", "note": "customers who leave"}])
+    assert "- churn (customers who leave): معدل التسرب" in glossary("What is the churn by plan?", own)
+    assert term_problems("ارتفع الزبد هذا الشهر", "churn by plan", own)
+    with pytest.raises(ArrawiProblem, match="english and its arabic"):
+        read_terms([{"english": "churn"}])
 
 
 def test_the_writer_is_given_the_arabic_term_and_its_words_are_steadied():
@@ -140,7 +153,7 @@ def test_the_writer_is_given_the_arabic_term_and_its_words_are_steadied():
         return {"title": "الشقق على الخارج أغلى", "subtitle": "متوسط السعر بالدرهم",
                 "text": "متوسط سعر الشقق على الخريطة أعلى من الجاهزة.", "unit": ""}
     arrawi.use(model=model)
-    table = arrawi.Table(sales(), name="sales", documentation=DOCUMENTATION)
+    table = arrawi.Table(sales(), name="sales", documentation=DOCUMENTATION, terms=TERMS)
     card = table.ask("Are off-plan flats dearer than ready flats?", answer_in="ar",
                      sql="SELECT registration_type, AVG(amount_aed) AS average FROM sales GROUP BY registration_type")
     assert "off-plan" in seen[0] and "على الخارطة" in seen[0]
@@ -163,7 +176,7 @@ SMOOTH = {"title": "", "subtitle": "",
 
 def cards():
     arrawi.use(model=RECORDED)
-    table = arrawi.Table(sales(), name="sales", documentation=DOCUMENTATION)
+    table = arrawi.Table(sales(), name="sales", documentation=DOCUMENTATION, terms=TERMS)
     return [table.ask("Which areas sold the most flats?"), table.ask("How did the number of sales change from month to month?"),
             arrawi.TextCard("Villas are next."), table.ask("How many villas were sold?")]
 

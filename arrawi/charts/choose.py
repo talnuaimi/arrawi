@@ -32,6 +32,11 @@ def rules():
     return _rules
 
 
+def limit(name):
+    """One of the chooser's numbers, from the limits section of chart_rules.yaml."""
+    return rules()["limits"][name]
+
+
 def task_row(task):
     for case in rules()["cases"]:
         for row in case.get("tasks", []):
@@ -105,7 +110,7 @@ def _check_pivot(plan, table, kinds, task):
     names, measures = _columns(table, kinds, "C"), _columns(table, kinds, "N")
     if len(names) != 2 or len(measures) != 1 or len(table.columns) != 3:
         return plan
-    if table[names[1]].nunique() > 6 or table[names[0]].nunique() > 12:
+    if table[names[1]].nunique() > limit("pivot_groups") or table[names[0]].nunique() > limit("pivot_names"):
         return plan
     shaped = _from_shape(table, kinds)
     if not shaped.chart_type.startswith("grouped"):
@@ -120,10 +125,10 @@ def _check_pie(plan, table, kinds, task):
     if plan.chart_type != "pie":
         return
     measures = _columns(table, kinds, "N")
-    most = 5
+    most = limit("pie_parts")
     if len(table) > most or not measures or (table[measures[0]] < 0).any():
         plan.chart_type = "bar"
-        plan.notes.append("Bars, not a pie: a pie needs 5 parts or fewer, all zero or more.")
+        plan.notes.append(f"Bars, not a pie: a pie needs {most} parts or fewer, all zero or more.")
     elif _not_parts(measures[0]):
         plan.chart_type = "bar"
         plan.notes.append(f"Bars, not a pie: {measures[0]!r} looks like an average or a rate, and those are not parts of a whole.")
@@ -153,27 +158,27 @@ def _from_shape(table, kinds):
             return Plan(chart_type="line", x=time, y=measures)
         if names:
             groups = unique[names[0]]
-            if groups <= 6:
+            if groups <= limit("colours"):
                 return Plan(chart_type="line", x=time, y=measures[0], breakdown=names[0])
             return Plan(chart_type="line", x=time, y=measures[0], panels=names[0])
         periods = unique[time]
-        return Plan(chart_type="line" if periods >= 8 else "column", x=time, y=measures[0])
+        return Plan(chart_type="line" if periods >= limit("line_periods") else "column", x=time, y=measures[0])
     if len(measures) >= 2 and rows >= 3:
         x, y = measures[0], measures[1]
         plan = Plan(chart_type="bubble" if len(measures) >= 3 else "scatter", x=x, y=y)
         if len(measures) >= 3:
             plan.bubble_size = measures[2]
         for name in names:
-            if unique[name] == rows and rows <= 40:
+            if unique[name] == rows and rows <= limit("point_labels"):
                 plan.point_labels = name
-            elif unique[name] <= 6 and plan.breakdown is None:
+            elif unique[name] <= limit("colours") and plan.breakdown is None:
                 plan.breakdown = name
             elif plan.panels is None and plan.breakdown is None:
                 plan.panels = name
         return plan
     if len(names) >= 2 and measures:
         first, second = names[0], names[1]
-        if unique[second] <= 5 and unique[first] * unique[second] == rows or unique[second] <= 3:
+        if unique[second] <= limit("grouped_bars") and unique[first] * unique[second] == rows or unique[second] <= limit("grouped_bars_always"):
             return Plan(chart_type="grouped_bar", y=first, x=measures[0], breakdown=second)
         return Plan(chart_type="heatmap", x=second if unique[second] <= unique[first] else first,
                     y=first if unique[second] <= unique[first] else second, value=measures[0])

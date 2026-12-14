@@ -17,6 +17,9 @@ PAIRED_ROWS = 12          # comparisons are checked between the first 12 rows (a
 FREE_NUMBERS = 10          # whole numbers up to this may count rows ("the top 3", "2 of the 5 areas") without being in the result
 
 
+NOT_FOUND = "Numbers not found in the result: "           # how the check on a card's numbers begins, wherever it is read again
+TOO_MANY = "Too many words"
+
 _WORD = re.compile(r"[^\W\d_]+")
 
 
