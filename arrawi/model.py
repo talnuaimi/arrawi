@@ -10,6 +10,8 @@ goes through call() below, and code checks the answer. The settings live here an
 Adding a provider: write one function like _anthropic(system, message, schema, max_tokens) -> (reply, usage)
 and add it to PROVIDERS at the bottom of this file. Nothing else changes.
 """
+import contextlib
+import contextvars
 import inspect
 import json
 import os
@@ -25,15 +27,10 @@ _VARIABLE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 MAX_TOKENS = 16000        # room for the model's thinking as well as the filled-in form
 
 
-def use(model=None, provider=None, key=None, effort=None):
-    """Choose the model. key is the NAME of the environment variable that holds your key, never the key itself.
-
-    arrawi.use(model="claude-haiku-5-5")                the default: the cheapest
-    arrawi.use(model="claude-opus-5-5")                 stronger, and much dearer
-    arrawi.use(model=my_function)                       a function (system, message, schema) -> dict, for tests or replays
-    """
-    new = dict(SETTINGS)                                     # everything is checked on a copy first: a call that is refused
-    if callable(model):                                      # changes nothing
+def changed(base, model=None, provider=None, key=None, effort=None):
+    """A copy of the settings in base with the given ones changed, each checked first. base is left as it is."""
+    new = dict(base)
+    if callable(model):
         new["function"] = model
         new["model"] = getattr(model, "name", "your own function")
     elif model is not None:
@@ -55,17 +52,59 @@ def use(model=None, provider=None, key=None, effort=None):
         if str(effort).lower() not in EFFORTS:
             raise ArrawiProblem(f"effort={effort!r} is not one the model takes. Use one of: {', '.join(EFFORTS)}.")
         new["effort"] = str(effort).lower()
-    SETTINGS.clear()
+    return new
+
+
+# The settings one piece of work runs with. An ask, a requery, a reword or a draft takes its settings once, at the
+# start (arrawi.use, then the table's own, then the ask's own), and every model call it makes, a second try included,
+# uses those: changing arrawi.use meanwhile, or working on two tables with two models, cannot mix them up.
+_AT_WORK = contextvars.ContextVar("arrawi_settings_at_work", default=None)
+
+
+def _now():
+    return _AT_WORK.get() or SETTINGS
+
+
+def chosen(*choices):
+    """The settings for one piece of work: arrawi.use's, changed by each set of choices in turn (a table's, then an
+    ask's). A set of choices is {"model": ..., "provider": ..., "key": ..., "effort": ...} with any of them left out."""
+    new = dict(_now())
+    for choice in choices:
+        if choice:
+            new = changed(new, **choice)
+    return new
+
+
+@contextlib.contextmanager
+def using(settings_at_work):
+    """Run a piece of work with these settings, whatever arrawi.use says meanwhile."""
+    token = _AT_WORK.set(dict(settings_at_work))
+    try:
+        yield
+    finally:
+        _AT_WORK.reset(token)
+
+
+def use(model=None, provider=None, key=None, effort=None):
+    """Choose the model. key is the NAME of the environment variable that holds your key, never the key itself.
+
+    arrawi.use(model="claude-haiku-5-5")                the default: the cheapest
+    arrawi.use(model="claude-opus-5-5")                 stronger, and much dearer
+    arrawi.use(model=my_function)                       a function (system, message, schema) -> dict, for tests or replays
+    """
+    new = changed(SETTINGS, model=model, provider=provider, key=key, effort=effort)   # checked on a copy first: a call that
+    SETTINGS.clear()                                         # is refused changes nothing
     SETTINGS.update(new)
     return settings()
 
 
 def settings():
     """The settings a card records. Never the key, only the name of its variable."""
-    return {k: v for k, v in SETTINGS.items() if k != "function"}
+    return {k: v for k, v in _now().items() if k != "function"}
 
 
 def _key():
+    SETTINGS = _now()
     key = os.environ.get(SETTINGS["key"])
     if not key:
         raise ArrawiProblem(f"there is no key in the environment variable {SETTINGS['key']}. "
@@ -78,6 +117,7 @@ def _anthropic(system, message, schema, max_tokens):
         import anthropic
     except ImportError as problem:
         raise ArrawiProblem("Arrawi needs the anthropic package to ask a model: pip install anthropic") from problem
+    SETTINGS = _now()                                        # the settings this piece of work runs with
     client = anthropic.Anthropic(api_key=_key())
     try:
         response = client.messages.create(
@@ -134,6 +174,7 @@ def call(step, system, message, schema, max_tokens=MAX_TOKENS, function=None):
         raise ArrawiProblem(f"Arrawi built a form for the {step} step that the model's service would refuse: {problems[0]}. "
                             "This is a fault in Arrawi; please report it.")
     started = time.time()
+    SETTINGS = _now()                                        # the settings this piece of work runs with
     function = function or SETTINGS.get("function")
     if function is not None:
         reply = function(system, message, schema, step=step) if _takes_step(function) else function(system, message, schema)

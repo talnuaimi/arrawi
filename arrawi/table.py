@@ -144,6 +144,14 @@ class Table:
     """
 
     def __init__(self, data, documentation=None, name=None, source=None, terms=None):
+        self.connection, self.closed, self.own_settings = None, False, {}
+        try:
+            self._open(data, documentation, name, source, terms)
+        except BaseException:                                    # a table that could not be made leaves nothing open
+            self.close()
+            raise
+
+    def _open(self, data, documentation, name, source, terms):
         from .terms import read_terms
         self.terms = read_terms(terms)                           # your own terms and their Arabic; Arrawi has none of its own
         self.connection = duckdb.connect()
@@ -432,10 +440,56 @@ class Table:
         from .card import ask
         return ask(self, question, **settings)
 
+    def use(self, model=None, provider=None, key=None, effort=None):
+        """Choose the model for this table only, in the same words as arrawi.use. Every ask on this table, and every
+        requery or reword of its cards, then uses it, whatever arrawi.use says: two tables can work with two models.
+
+            table.use(model="claude-opus-5-5")       this table's asks use this model
+            table.use()                              back to whatever arrawi.use says
+
+        Anything left out follows arrawi.use. Returns the settings an ask on this table would run with now."""
+        from .model import chosen
+        given = {k: v for k, v in (("model", model), ("provider", provider), ("key", key), ("effort", effort)) if v is not None}
+        wanted = {**self.own_settings, **given} if given else {}
+        chosen(wanted)                                           # checked first: a choice that is refused changes nothing
+        self.own_settings = wanted
+        return {k: v for k, v in chosen(wanted).items() if k != "function"}
+
+    def close(self):
+        """Let go of the table's data. A table holds its rows in a small database of its own; close() frees it.
+        Cards made from the table keep their results, words and charts, and can still be reworded, redrawn and saved;
+        only a new ask or requery needs an open table. Closing twice does nothing.
+
+            table.close()
+            with arrawi.Table("sales.csv") as table:     closes by itself at the end
+                card = table.ask("...")
+        """
+        connection, self.connection, self.closed = self.connection, _Closed(), True
+        if connection is not None and not isinstance(connection, _Closed):
+            try:
+                connection.close()
+            except Exception:                                    # already gone: nothing left to free
+                pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *problem):
+        self.close()
+        return False
+
     def __repr__(self):
         documented = f", documentation for {sum(c in self.documentation for c in self.columns)} of {len(self.columns)} columns" \
             if self.documentation else ", no documentation"
         return f"<Table {self.name}: {self.rows:,} rows, {len(self.columns)} columns{documented}>"
+
+
+class _Closed:
+    """What a closed table has in place of its data: anything that reaches for the data is told so in plain words."""
+
+    def __getattr__(self, name):
+        raise ArrawiProblem("this table was closed with table.close(), so it has no data to read. "
+                            "Load it again with arrawi.Table(...) to ask or requery.")
 
 
 def _frame_fingerprint(frame):

@@ -17,7 +17,7 @@ charts=True shows the cards in full instead: each card's title as a heading, its
 import html
 import os
 
-from . import number_sources
+from . import files, number_sources
 from .card import LABELS, Card, card_css
 from .charts.chart import Chart
 from .charts.layout import card_pixels, card_size
@@ -112,7 +112,7 @@ class Narrative:
             print(f"Narrative written to {file}.")
 
     # ------------------------------------------------------------------------------------------------------------------
-    def reword(self, prompt=None, answer_in=None, file=None):
+    def reword(self, prompt=None, answer_in=None, file=None, model=None):
         """A new narrative whose cards read as one text: an opening, links between the cards, less repetition and a
         closing. Words only: the charts, queries and results stay as they are. One model call (two if the first
         answer fails the checks).
@@ -127,9 +127,12 @@ class Narrative:
         narrative into another language; then the title, the subtitle and your own words must keep their numbers.
         The checks hold each number to its result. They do not read the sentence: a right number can still sit in
         a sentence that says the wrong thing about it, so read the new words before you publish them.
-        This narrative stays as it is. file: where to write the new one (left out: this file's name with -reworded)."""
+        This narrative stays as it is. file: where to write the new one (left out: this file's name with -reworded).
+        model: a model for this one rewording, in place of arrawi.use's."""
+        from .model import chosen, using
         from .narrative_words import reword
-        return reword(self, prompt=prompt, answer_in=answer_in, file=file)
+        with using(chosen({"model": model} if model is not None else {})):    # taken once, for the second try as well
+            return reword(self, prompt=prompt, answer_in=answer_in, file=file)
 
     @staticmethod
     def _has_words(item):
@@ -245,11 +248,7 @@ class Narrative:
                 f"<meta name='viewport' content='width=device-width, initial-scale=1'><title>{html.escape(self.title or 'Narrative')}</title>"
                 f"<style>{font_faces()}\nbody {{ margin: 0 16px; background: #FFFFFF; }}{self._css()}</style></head>"
                 f"<body>{self.html()}</body></html>")
-        folder = os.path.dirname(os.path.abspath(str(file)))
-        if not os.path.isdir(folder):
-            raise ArrawiProblem(f"there is no folder {folder} to save into.")
-        with open(file, "w", encoding="utf-8") as output:
-            output.write(page)
+        files.write(file, page)                              # all of the page or none of it: see arrawi/files.py
         return file
 
     def _repr_html_(self):

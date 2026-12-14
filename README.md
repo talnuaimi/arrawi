@@ -137,7 +137,16 @@ Each line of `card.checks` is a sentence, and it also carries a short code for i
 ## Ask settings
 
 `sql="SELECT ..."` (your own query), `answer_in="ar"` (default: the question's language), `asked_in=`, `documentation=False`, `stats=False`, `chart_type=`,
-`size=(2, 1)`, `max_words=40` (or `{"title": 12, "subtitle": 15, "text": 40}`).
+`size=(2, 1)`, `max_words=40` (or `{"title": 12, "subtitle": 15, "text": 40}`), `model=` (a model for this one ask).
+
+**Which model.** `arrawi.use(model=...)` sets the model for everything. `table.use(model=...)` sets it for one table, in the
+same words, and `table.ask("...", model=...)` for one ask; a card's later `requery` and `reword` use the model of its ask.
+`table.use()` with nothing in it goes back to `arrawi.use`. Each ask takes its settings once, at the start, and keeps them
+for all its steps, so two tables can work with two models side by side.
+
+**Closing a table.** A table keeps its rows in a small database of its own. `table.close()` frees it, and
+`with arrawi.Table("sales.csv") as table:` closes it at the end of the block. Cards keep their results, words and charts,
+and can still be reworded, redrawn and saved; only a new `ask` or `requery` needs an open table.
 
 What the two switches mean, at every step and every retry:
 
@@ -254,6 +263,12 @@ A colour Arrawi does not know, or a name that is not on the chart, is refused in
 `card.save("card.png")` is a picture of the card: title, words, colour key and chart on a white card (`.svg` too).
 `card.chart.save("chart.png")` is the chart alone. `.html` keeps the workings; `.json` keeps everything.
 
+A dashboard or a narrative writes its page when it is made. To make it first and save it later, give `file=None`:
+`page = arrawi.Dashboard(..., file=None)`, then `page.html()` for the page as text or `page.save("sales.html")` when you want the file.
+
+Every file is written all or nothing: the new page is written beside the old one and swapped in when it is complete, so a
+run that fails half way leaves the page that was there, whole.
+
 When Arrawi cannot do something it raises an `ArrawiProblem`: one plain sentence. In a notebook only the sentence shows.
 `arrawi.problem.SHORT = False` brings back the full report with the lines of code.
 
@@ -277,5 +292,8 @@ pytest tests                          # no key, no network, no browser; about a 
 python examples/try_arrawi.py --recorded   # the whole walk-through on recorded sample replies
 python gallery/build_gallery.py --png # every view in English and Arabic, on simulated numbers
 ```
+
+To add a chart, a model provider, a word list or a check, see [CONTRIBUTING.md](CONTRIBUTING.md). What changed in each
+version is in [CHANGELOG.md](CHANGELOG.md).
 
 The font, IBM Plex Sans Arabic, is bundled under the SIL Open Font License (`arrawi/charts/fonts/OFL.txt`).

@@ -1,9 +1,9 @@
 # What goes into the source release besides the package itself: the tests with their helpers and recorded replies,
 # and the scripts that build the examples and the gallery. Built pages and pictures are left out.
-include LICENSE README.md
+include LICENSE README.md CONTRIBUTING.md CHANGELOG.md
 recursive-include tests *.py *.json
 include examples/*.py
 recursive-include examples/terms *.yaml
 include gallery/*.py
-include tools/*.py
+include tools/*.py tools/*.txt
 global-exclude __pycache__ *.pyc

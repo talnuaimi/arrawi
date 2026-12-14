@@ -1,0 +1,8 @@
+# The lowest version of each library Arrawi says it works with (see dependencies in pyproject.toml).
+# The tests are run on exactly these on every push (the job "lowest" in .github/workflows/tests.yml), so the lowest
+# versions in pyproject.toml are ones that were tried, not guessed. Change both files together.
+pandas==2.0.0
+numpy==1.24.0
+duckdb==1.3.0
+sqlglot==25.0.0
+pyyaml==6.0

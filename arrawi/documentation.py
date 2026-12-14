@@ -6,7 +6,8 @@
 """
 import pandas as pd
 
-from .model import ArrawiProblem, call
+from . import files
+from .model import ArrawiProblem, call, chosen, using
 from .prompts import DOCUMENTER, LANGUAGE_NAMES, documenter_form
 
 
@@ -22,8 +23,9 @@ def draft_documentation(table, language="en", file=None):
     language = "ar" if str(language).lower() in ("ar", "arabic") else "en"
     message = table.describe(documentation=bool(table.documentation), stats=True)
     message += f"\n\nWrite the documentation in {LANGUAGE_NAMES[language]}."
-    reply, record = call("documenter", DOCUMENTER.format(language=LANGUAGE_NAMES[language]), message,
-                         documenter_form(table.columns))
+    with using(chosen(getattr(table, "own_settings", None))):       # the table's own model, when it has one
+        reply, record = call("documenter", DOCUMENTER.format(language=LANGUAGE_NAMES[language]), message,
+                             documenter_form(table.columns))
     listed = reply.get("columns") if isinstance(reply.get("columns"), list) else []
     spelled = {str(c).lower(): c for c in table.columns}          # the service may change a capital letter in a name
     by_name = {}
@@ -41,6 +43,6 @@ def draft_documentation(table, language="en", file=None):
     draft.attrs["arrawi_draft"] = True
     draft.attrs["log"] = record
     path = file or f"{table.name}_documentation_draft.csv"
-    draft.to_csv(path, index=False, encoding="utf-8-sig")
+    files.write(path, "\ufeff" + draft.to_csv(index=False))            # the mark at the start lets Excel read the Arabic
     print(f"Draft saved to {path}. Read it, correct it, and pass the corrected file to Table(documentation=...).")
     return draft

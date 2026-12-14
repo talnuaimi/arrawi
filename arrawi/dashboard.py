@@ -19,6 +19,7 @@ import html
 import os
 import re
 
+from . import files
 from .card import Card, card_css
 from .charts.chart import Chart
 from .charts.page import css as chart_css, font_faces
@@ -221,11 +222,7 @@ class Dashboard:
                 f"<meta name='viewport' content='width=device-width, initial-scale=1'><title>{html.escape(self.title or 'Dashboard')}</title>"
                 f"<style>{font_faces()}\nbody {{ margin: 0 16px; background: #F7F8F7; }}{self._css()}</style></head>"
                 f"<body>{self.html()}</body></html>")
-        folder = os.path.dirname(os.path.abspath(str(file)))
-        if not os.path.isdir(folder):
-            raise ArrawiProblem(f"there is no folder {folder} to save into.")
-        with open(file, "w", encoding="utf-8") as output:
-            output.write(page)
+        files.write(file, page)                              # all of the page or none of it: see arrawi/files.py
         return file
 
     def _repr_html_(self):

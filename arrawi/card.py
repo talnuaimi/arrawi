@@ -8,6 +8,7 @@
     card = card.reword(text="My own sentence.")              # your own words: no model call, numbers still checked
 """
 import copy
+import functools
 import html
 import json
 import os
@@ -16,14 +17,14 @@ import time
 
 import pandas as pd
 
-from . import __version__, card_chart, card_page, guard, markup, steps
+from . import __version__, card_chart, card_page, files, guard, markup, steps
 from .card_page import LABELS, card_css  # noqa: F401  (Dashboard and Narrative use them from here)
 from .charts.chart import Chart
 from .charts.layout import card_size
 from .charts.saved import documentation_of, table_from_saved, table_to_saved
 from .charts.page import css as chart_css, font_faces
 from .checks import code_of, coded, language_of
-from .model import ArrawiProblem, settings
+from .model import ArrawiProblem, chosen, settings, using
 
 WORDS = {"title": 12, "subtitle": 15, "text": 40}
 SAVED_FORM = 3            # the form of a saved card: 2 keeps every number in full and each column's kind; 3 saves lengths of time whole
@@ -86,7 +87,7 @@ def _whole(value):
 
 
 def ask(table, question, *, sql=None, answer_in=None, asked_in=None, documentation=True, stats=True, chart_type=None, size=(2, 1),
-        max_words=None):
+        max_words=None, model=None):
     """Ask a question about a table, or ask for something ("show me ..."). One ask gives one card.
 
     answer_in       "en" or "ar". Left out, the answer is in the language of the question.
@@ -96,6 +97,8 @@ def ask(table, question, *, sql=None, answer_in=None, asked_in=None, documentati
     chart_type      a chart name, when you already know the chart you want
     size            the card's size on the three-unit grid, such as (2, 1); a dashboard redraws it at its own size
     max_words       the most words in the text (40), or {"title": 12, "subtitle": 15, "text": 40}
+    model           a model for this one ask (and for later requery or reword of its card), in place of the table's
+                    or arrawi.use's: table.ask("...", model="claude-opus-5-5")
     sql             your own query: the model does not write one, it only writes the words for your result.
                     table.ask("Average price by sale type", sql="SELECT sale_type, AVG(price_aed) AS price FROM sales GROUP BY 1")
 
@@ -109,18 +112,37 @@ def ask(table, question, *, sql=None, answer_in=None, asked_in=None, documentati
                             "table.ask(\"Average price by sale type\", sql=\"SELECT ...\").")
     if sql is not None and not str(sql).strip():
         raise ArrawiProblem("sql= is empty. Give a SELECT query, or leave sql= out and the model writes one.")
+    _need_open(table, "ask")
     asked = _language(asked_in) or language_of(question, list(table.columns) + table.known_names()) or "en"
-    card = Card(question=str(question).strip(), table=table, asked_in=asked, answer_in=_language(answer_in) or asked,
-                asked_in_given=asked_in is not None, answer_in_given=answer_in is not None, size=card_size(size),
-                words=_words(max_words), context={"documentation": bool(documentation) and bool(table.documentation),
-                                                  "stats": bool(stats)})
-    if sql is not None:
-        card._run_own_query(str(sql))
-    else:
-        card._analyse()
-    if card.status == "answered":
-        _finish(card, chart_type=chart_type)
+    own = {"model": model} if model is not None else {}
+    with using(chosen(getattr(table, "own_settings", None), own)):       # the settings of this ask, taken once for all its steps
+        card = Card(question=str(question).strip(), table=table, asked_in=asked, answer_in=_language(answer_in) or asked,
+                    asked_in_given=asked_in is not None, answer_in_given=answer_in is not None, size=card_size(size),
+                    words=_words(max_words), context={"documentation": bool(documentation) and bool(table.documentation),
+                                                      "stats": bool(stats)})
+        card.own_settings = own
+        if sql is not None:
+            card._run_own_query(str(sql))
+        else:
+            card._analyse()
+        if card.status == "answered":
+            _finish(card, chart_type=chart_type)
     return card
+
+
+def _need_open(table, what):
+    if getattr(table, "closed", False):
+        raise ArrawiProblem(f"{what} needs the table's data, and this table was closed with table.close(). "
+                            "Load it again with arrawi.Table(...).")
+
+
+def _own_settings(method):
+    """A card's requery, reword and redraw run with the settings of its table and of its own ask, taken once at the start."""
+    @functools.wraps(method)
+    def run(self, *args, **kwargs):
+        with using(chosen(getattr(self.source, "own_settings", None), getattr(self, "own_settings", None))):
+            return method(self, *args, **kwargs)
+    return run
 
 
 def _looks_like_sql(question):
@@ -166,6 +188,7 @@ class Card:
         self.highlight = self.unit = None
         self.chart = None
         self.checks, self.log, self.changes = [], [], []
+        self.own_settings = {}                               # a model chosen for this card's own ask (ask(model=...))
         self.percentages = self.currencies = self.currencies_sent = None   # set on a card loaded from a file: what its result's
                                                               # columns are, kept until a new query replaces the result
         self.settings = {**settings(), "arrawi": __version__}
@@ -177,6 +200,7 @@ class Card:
     def _need_table(self, what):
         if self.source is None:
             raise ArrawiProblem(f"{what} needs the table this card came from. Load the card with Card.load(path, table=table).")
+        _need_open(self.source, what)
 
     # ------------------------------------------------------------------------------------------------------------------
     # The steps live in steps.py (model steps), card_chart.py (the chart) and card_page.py (how a card looks)
@@ -249,6 +273,7 @@ class Card:
         except guard.QueryProblem as problem:
             self.status, self.reason, self.sql = "failed", str(problem), sql
 
+    @_own_settings
     def requery(self, prompt=None, sql=None):
         """A new query for the same question: in words (prompt=, 2 model calls) or your own SQL (sql=, 1 model call)."""
         if (prompt is None) == (sql is None):
@@ -269,6 +294,7 @@ class Card:
             _finish(card)
         return card
 
+    @_own_settings
     def redraw(self, prompt=None, size=None, **options):
         """The same result drawn again with other chart settings. No model call, unless you write a prompt.
 
@@ -303,6 +329,7 @@ class Card:
         card.log += records
         return card
 
+    @_own_settings
     def reword(self, text=None, title=None, subtitle=None, answer_in=None, max_words=None):
         """New words for the same result. Your own words (text=, title=, subtitle=): no model call, numbers still checked.
         answer_in= or max_words=: the model writes again from the same result (1 model call)."""
@@ -378,22 +405,16 @@ class Card:
             raise ArrawiProblem(f"there is no folder {folder} to save into.")
         if extension in (".png", ".svg"):
             from . import picture
-            with open(path, "wb") as file:
-                file.write(picture.card_png(self) if extension == ".png" else picture.card_svg(self).encode("utf-8"))
-            return path
+            return files.write(path, picture.card_png(self) if extension == ".png" else picture.card_svg(self).encode("utf-8"))
         if extension == ".json":
-            with open(path, "w", encoding="utf-8") as file:
-                json.dump(self.to_dict(), file, ensure_ascii=False, indent=1, default=str)
-            return path
+            return files.write(path, json.dumps(self.to_dict(), ensure_ascii=False, indent=1, default=str))
         style = self._style()
         direction = "rtl" if self.lang == "ar" else "ltr"
         page = (f"<!DOCTYPE html><html lang='{self.lang}' dir='{direction}'><head><meta charset='utf-8'>"
                 f"<title>{html.escape(markup.plain(self.title) or self.question)}</title><style>{font_faces()}\n"
                 f"body {{ margin: 0 16px; background: #F7F8F7; }}{chart_css(style)}{card_css(style)}</style></head><body>"
                 f"<div class='ar-page'><div class='ar-grid'>{card_page.card_html(self, with_result=True)}</div>{self.workings_html()}</div></body></html>")
-        with open(path, "w", encoding="utf-8") as file:
-            file.write(page)
-        return path
+        return files.write(path, page)
 
     @classmethod
     def load(cls, path, table=None):

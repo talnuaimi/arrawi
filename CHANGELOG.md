@@ -1,0 +1,50 @@
+# What changed
+
+The newest version is first. A version ending in `.dev0` is a working copy and is not released.
+
+## 0.1.4.dev0 (not released)
+
+Added
+- `arrawi.Narrative(...)` is words only by default; `charts=True` shows the cards in full, `show_sources=True` the dotted
+  lines under traced numbers, and `narrative.text` gives the plain text. `narrative.reword()` smooths the cards into one text.
+- Numbers in a card's text are tied to the cells of the result they match (the dotted lines).
+- One record of what each column holds (`table.kinds`): year, percentage, identifier, latitude, longitude, country, city.
+- `chart_type="map"`: dots from a longitude and a latitude, or countries shaded by a number.
+- `Table(terms=...)`: your own terms and their Arabic. All word lists are in `arrawi/words.yaml`.
+- `table.use(model=...)` and `table.ask(..., model=...)`: a model for one table or one ask. `narrative.reword(model=...)`.
+- `table.close()` and `with arrawi.Table(...) as table:`.
+- A result of more than 10,000 rows: totals and averages come from every row, and the rows drawn are picked at random,
+  the same way each time.
+- Each line of `card.checks` carries a short code (`check.code`).
+
+Changed
+- The number check accepts more of what is right (the first rows together, the rest, a share of the rows) and less of what
+  is wrong: a percentage is read from what the query does to it, a currency the data does not name is refused, long whole
+  numbers are compared digit for digit.
+- A saved card keeps what its result means (percentages, currencies) and is checked the same with or without its table.
+- With `stats=False`, a query that fails is described to the model without any value from the table.
+- Word limits are a target for the writer; a long title never blocks an answer or a translation.
+- Every file is written all or nothing.
+- A map draws at most `most_points` dots (1,000), like a scatter.
+- A broken saved file is refused in one plain sentence that names the part.
+
+For developers
+- Tests run on every push: Python 3.10 to 3.13, the lowest library versions, and the built package installed alone.
+- `CONTRIBUTING.md`, this file, and a rule for saved files.
+
+## 0.1.3 (11 December 2026)
+
+- A chart named in the question is drawn. Short whole-number codes are drawn as columns. "Top 10" shows all 10.
+- The number check accepts a share of the table's rows. Over-long text is trimmed by whole sentences.
+- No highlight unless asked for.
+
+## 0.1.2 (10 December 2026)
+
+- First version run against a live model. Fixes the form the model is asked to fill, which 0.1.1 sent in a shape the
+  service refused.
+- A failed ask still gives back a card. `table.ask("question", sql=...)` takes your own query.
+- Dates on two levels (days, with the month once under them); a period with no row keeps an empty slot.
+
+## 0.1.1 (10 December 2026)
+
+- First public version. Its first model call is refused by the service; use 0.1.2 or later.

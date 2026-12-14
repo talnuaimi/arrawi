@@ -6,6 +6,7 @@ import os
 
 import pandas as pd
 
+from .. import files
 from . import language, render
 from .colours import NAMES, TOO_PALE, chosen_style, colour_choice, colour_value, contrast, same
 from .columns import clean_dates, column_types, looks_like_years
@@ -444,9 +445,7 @@ class Chart:
         if extension == ".svg":
             content = self.svg
         elif extension == ".png":
-            with open(path, "wb") as file:
-                file.write(render.to_png(self.specification, self.plan.lang, background=self.style["card_background"]))
-            return path
+            return files.write(path, render.to_png(self.specification, self.plan.lang, background=self.style["card_background"]))
         elif extension == ".json":
             content = json.dumps({"arrawi_chart": 3, "plan": self.plan.to_dict(), "table": table_to_saved(self.table), "kinds": self.kinds,
                                   "documentation": documentation_of(self.documentation, self.table.columns),
@@ -454,9 +453,7 @@ class Chart:
                                  ensure_ascii=False, indent=1, default=str)
         else:
             content = self.html(page=True)
-        with open(path, "w", encoding="utf-8") as file:
-            file.write(content)
-        return path
+        return files.write(path, content)
 
     @classmethod
     def load(cls, path, style=None):
@@ -491,12 +488,10 @@ class Chart:
     def debug_dump(self, folder):
         """Save the table, plan, specification and picture in one folder, to send when a chart looks wrong."""
         os.makedirs(folder, exist_ok=True)
-        self.table.to_csv(os.path.join(folder, "table.csv"), index=False)
+        files.write(os.path.join(folder, "table.csv"), self.table.to_csv(index=False))
         self.save(os.path.join(folder, "chart.json"))
         self.save(os.path.join(folder, "chart.html"))
         if self.specification:
-            with open(os.path.join(folder, "vega-lite.json"), "w", encoding="utf-8") as file:
-                json.dump(self.specification, file, ensure_ascii=False, indent=1, default=str)
-        with open(os.path.join(folder, "plan.txt"), "w", encoding="utf-8") as file:
-            file.write(str(self.plan) + "\n\n" + self.code + "\n")
+            files.write(os.path.join(folder, "vega-lite.json"), json.dumps(self.specification, ensure_ascii=False, indent=1, default=str))
+        files.write(os.path.join(folder, "plan.txt"), str(self.plan) + "\n\n" + self.code + "\n")
         return folder

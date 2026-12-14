@@ -23,6 +23,19 @@ jobs:
           pip install ".[test]"
           pytest tests -q
 
+  lowest:
+    # The oldest libraries the package says it works with, on the oldest Python: see tools/lowest-versions.txt.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Test on the lowest versions
+        run: |
+          pip install -c tools/lowest-versions.txt ".[test]"
+          pytest tests -q
+
   built:
     # What would be published is tested, not only the folder it was built from: the tests are run from the unpacked
     # source release, and the built package is installed alone and run from an empty folder.
