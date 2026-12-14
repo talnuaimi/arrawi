@@ -128,9 +128,14 @@ its result on it and a note saying which step failed (`card.failed_step`). `card
 `card.outline`, `card.sql`, `card.result`, `card.chart.plan`, `card.checks` and `card.log` (every prompt and reply) are the
 workings. In a notebook they are one click away under the card. `card.save("card.json")` keeps everything;
 `arrawi.Card.load("card.json", table=table)` brings it back.
-Without `table=` the card can still be reworded and redrawn, and its numbers are checked the same way: what the file
-said about percentages and currencies is saved with the card. A file that is not a saved card is refused with the part named.
+Without `table=` the card can still be reworded and redrawn, and its numbers are checked the same way: what the table
+said about the result (what its columns mean, which are percentages or years, the currencies, the dates the table covers,
+what one row is) is saved with the card. A file that is not a saved card is refused with the part named.
 That saved meaning belongs to the saved result: a table given at loading is for the next `requery`, which brings its own.
+Until then nothing about the old numbers is read from the new table, so a card loaded with another table, a closed table
+or none is reworded with the same facts. Two things are not in the file and come from where you are now: your own terms
+(`Table(terms=...)`) and the model. A loaded card is reworded by the model in force when you call it (`arrawi.use`, or
+the `use` of the table you gave); the model of its first ask is written in `card.settings` as a record and is not picked again.
 Each line of `card.checks` is a sentence, and it also carries a short code for its kind (`check.code`: `numbers`,
 `currency`, `length`, `language` and so on), so the kind of a check never depends on how the sentence is worded.
 
@@ -140,7 +145,8 @@ Each line of `card.checks` is a sentence, and it also carries a short code for i
 `size=(2, 1)`, `max_words=40` (or `{"title": 12, "subtitle": 15, "text": 40}`), `model=` (a model for this one ask).
 
 **Which model.** `arrawi.use(model=...)` sets the model for everything. `table.use(model=...)` sets it for one table, in the
-same words, and `table.ask("...", model=...)` for one ask; a card's later `requery` and `reword` use the model of its ask.
+same words, and `table.ask("...", model=...)` for one ask; that card's later `requery` and `reword` use the model of its ask for as long as
+the card is in memory (a card loaded from a file uses the model in force when you call it).
 `table.use()` with nothing in it goes back to `arrawi.use`. Each ask takes its settings once, at the start, and keeps them
 for all its steps, so two tables can work with two models side by side.
 

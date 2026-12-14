@@ -21,7 +21,10 @@ Changed
 - The number check accepts more of what is right (the first rows together, the rest, a share of the rows) and less of what
   is wrong: a percentage is read from what the query does to it, a currency the data does not name is refused, long whole
   numbers are compared digit for digit.
-- A saved card keeps what its result means (percentages, currencies) and is checked the same with or without its table.
+- A saved card keeps what its result means (percentages, currencies, and what the table said about the result) and is
+  reworded and checked the same with its table, another table, a closed table or none.
+- An average spelled out as a total over its own count (`SUM(rate) / COUNT(rate)`) is read like `AVG(rate)`. When Arrawi
+  cannot tell how to read a percentage column, the card says the percentage could not be confirmed (`percent_unread`).
 - With `stats=False`, a query that fails is described to the model without any value from the table.
 - Word limits are a target for the writer; a long title never blocks an answer or a translation.
 - Every file is written all or nothing.

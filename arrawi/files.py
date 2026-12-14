@@ -2,9 +2,23 @@
 goes through write(): the new content is written to a spare file beside the real one and swapped in only when all
 of it is on disk. A run that fails half way leaves the file that was there before, whole, and never half a page."""
 import os
-import tempfile
+import secrets
 
 from .problem import ArrawiProblem
+
+
+def _spare(folder, name):
+    """A new, empty spare file in the folder, open for writing: (handle, path). It is made the way any new file is
+    made, so the system gives it the permissions a new file of this user gets, and nothing that belongs to the whole
+    program (its umask) is touched, not even for a moment. It is never an existing file: the name is new each time
+    and the system refuses to open one that is already there."""
+    for _ in range(100):
+        spare = os.path.join(folder, f".{name}.{secrets.token_hex(8)}.part")
+        try:
+            return os.open(spare, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0), 0o666), spare
+        except FileExistsError:
+            continue
+    raise ArrawiProblem(f"could not make a spare file in {folder} to save into.")
 
 
 def write(path, content):
@@ -14,7 +28,7 @@ def write(path, content):
     if not os.path.isdir(folder):
         raise ArrawiProblem(f"there is no folder {folder} to save into.")
     binary = isinstance(content, (bytes, bytearray))
-    handle, spare = tempfile.mkstemp(dir=folder, prefix="." + os.path.basename(path) + ".", suffix=".part")
+    handle, spare = _spare(folder, os.path.basename(path))
     try:
         with (os.fdopen(handle, "wb") if binary else os.fdopen(handle, "w", encoding="utf-8", newline="")) as file:
             file.write(content)
@@ -25,10 +39,6 @@ def write(path, content):
                 os.chmod(spare, os.stat(path).st_mode & 0o777)
             except OSError:
                 pass
-        else:
-            mask = os.umask(0)
-            os.umask(mask)
-            os.chmod(spare, 0o666 & ~mask)
         os.replace(spare, path)                              # one step: readers see the old file or the new one
     except BaseException:
         try:

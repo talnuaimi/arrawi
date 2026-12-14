@@ -17,6 +17,8 @@ PAIRED_ROWS = 12          # comparisons are checked between the first 12 rows (a
 FREE_NUMBERS = 10          # whole numbers up to this may count rows ("the top 3", "2 of the 5 areas") without being in the result
 
 
+PERCENT_UNREAD = ("A percentage could not be confirmed, not shown wrong: Arrawi cannot tell from the query how to read "
+                  "percentages in ")                         # ... followed by the result's columns it could not read
 NOT_FOUND = "Numbers not found in the result: "           # how the check on a card's numbers begins, wherever it is read again
 TOO_MANY = "Too many words"
 
@@ -39,8 +41,8 @@ class Check(str):
 # The codes, each with how its line begins. The beginnings are used only to give a code to a line read from a file
 # saved before lines carried codes.
 CODES = {"numbers": "Numbers not found", "length": TOO_MANY, "language": "The text is not in", "ending": "Last sentence",
-         "currency": "Currency not in the data", "wording": "Arabic wording", "no_rows": "the query returned no rows"}
-WORD_CODES = ("numbers", "length", "language", "ending", "currency", "wording")     # the checks on a card's words
+         "currency": "Currency not in the data", "wording": "Arabic wording", "percent_unread": "A percentage could not be confirmed", "no_rows": "the query returned no rows"}
+WORD_CODES = ("numbers", "percent_unread", "length", "language", "ending", "currency", "wording")     # the checks on a card's words
 NO_ROWS_CODES = ("no_match", "no_rows")                                               # a query that found nothing
 
 

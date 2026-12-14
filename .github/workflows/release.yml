@@ -1,5 +1,6 @@
 # Publish to PyPI when a release is made on GitHub (Releases > Draft a new release).
-# The tests run first; if one fails, nothing is published.
+# Every job of the tests workflow runs first (each Python, the lowest library versions, the built package); if one
+# fails, nothing is built or published.
 # PyPI trusts this workflow by name (a "trusted publisher"), so no password or token is stored anywhere.
 name: release
 
@@ -8,7 +9,11 @@ on:
     types: [published]
 
 jobs:
+  checks:
+    uses: ./.github/workflows/tests.yml
+
   build:
+    needs: checks
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

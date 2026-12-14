@@ -139,6 +139,9 @@ def of_result(card):
     result = getattr(card, "result", None)
     if result is None:
         return {}
+    kept = getattr(card, "told", None)                      # worked out when the result was made, and kept with it
+    if kept is not None and "kinds" in kept:
+        return {name: kind for name, kind in kept["kinds"].items() if name in {str(c) for c in result.columns}}
     recorded = getattr(getattr(card, "source", None), "kinds", {}) or {}
     found = {}
     for position in range(result.shape[1]):
@@ -172,6 +175,9 @@ def _fits_years(values):
 def for_chart(card):
     """The documentation a card's chart is drawn with: the table's, and the kind of each result column as a dataType,
     so the chart reads a year as time and an identifier as a name."""
+    kept = getattr(card, "told", None)                      # worked out when the result was made, and kept with it
+    if kept is not None and "chart" in kept:
+        return dict(kept["chart"]) or None
     table = getattr(card, "source", None)
     documentation = dict(table.documentation) if table is not None and table.documentation else {}
     result = getattr(card, "result", None)

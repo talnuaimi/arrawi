@@ -5,6 +5,7 @@ name: tests
 on:
   push:
   pull_request:
+  workflow_call:                       # the release workflow runs every job here before it publishes
 
 jobs:
   tests:

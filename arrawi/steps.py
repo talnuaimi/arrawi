@@ -6,13 +6,13 @@ import re
 import pandas as pd
 
 from . import guard, markup
-from .checks import NOT_FOUND, NO_ROWS_CODES, TOO_MANY, WORD_CODES, Check, _named_share, code_of, language_of, numbers_in, unsourced_currencies, unsourced_numbers
+from .checks import NOT_FOUND, PERCENT_UNREAD, NO_ROWS_CODES, TOO_MANY, WORD_CODES, Check, _named_share, code_of, language_of, numbers_in, unsourced_currencies, unsourced_numbers
 from .model import call
 from .problem import ArrawiProblem
 from .table import LONGEST_NOTE, clip, number_for_model
 from .prompts import ANALYST, LANGUAGE_NAMES, WRITER, analyst_form, task_list, writer_form
 from . import words
-from .kinds import of_result
+from .kinds import for_chart, of_result
 from .lineage import FRACTION, POINTS, UNRESOLVED, reading, trace, worked_out
 from .terms import glossary, steady, term_problems
 
@@ -99,11 +99,11 @@ def write(card):
                            + (" of the whole result, worked out over every row (use these for totals, counts, averages, spread, lowest and highest):\n"
                               if whole else " (use these for spread, typical values, lowest and highest):\n") + summary)
     documented = []
-    if card.source is not None and card.context.get("documentation", True):
+    if card.context.get("documentation", True):
+        described = told(card)["documentation"]            # as the table described them when the result was made
         for column in card.result.columns:
-            entry = card.source.documentation.get(column)
-            if entry and entry.get("description"):
-                documented.append(f"- {column}: {clip(entry['description'], LONGEST_NOTE)}")
+            if described.get(str(column)):
+                documented.append(f"- {column}: {clip(described[str(column)], LONGEST_NOTE)}")
     message = (f"Question: {card.question}\nAnswer in: {LANGUAGE_NAMES[card.answer_in]}\n\nPlan:\n"
                + "\n".join(f"- {line}" for line in card.outline)
                + f"\n\nQuery:\n{card.sql}\n\nResult ({len(card.result):,} rows"
@@ -219,6 +219,14 @@ def percent_fractions(card):
     return {position for position, read in enumerate(_readings(card)) if read == FRACTION}
 
 
+def percent_unread(card):
+    """The positions of the result's columns worked out from a column written with a % sign in a way Arrawi cannot
+    read (a rate times a count, a total over other rows). Arrawi says nothing about percentages for them."""
+    if getattr(card, "percentages", None):
+        return _saved_positions(card, "unread")
+    return {position for position, read in enumerate(_readings(card)) if read == UNRESOLVED}
+
+
 def _saved_positions(card, name):
     """The result columns a saved card names under card.percentages[name], as positions in its result."""
     names = [str(c) for c in card.percentages.get(name) or []]
@@ -237,7 +245,8 @@ def percentages_to_save(card):
         return None
     columns = [str(c) for c in card.result.columns]
     return {"columns": [columns[p] for p in sorted(percent_columns(card))], "points": [columns[p] for p in sorted(percent_points(card))],
-            "fractions": [columns[p] for p in sorted(percent_fractions(card))]}
+            "fractions": [columns[p] for p in sorted(percent_fractions(card))],
+            "unread": [columns[p] for p in sorted(percent_unread(card))]}
 
 
 def percent_columns(card):
@@ -393,12 +402,64 @@ def sent_to(step, card, described=False):
                    "spelling hints if a text value matches nothing"] if stats else []))
     return (["question, plan and query", f"result (up to {ROWS_TO_WRITER} rows: the first and last {ROWS_TO_WRITER // 2}, with a summary of all of them)", "number of rows in the table and used by the query"]
             + (["documentation of the result's columns"] if described else []) + (["date range of the dates the query used"] if stats and _used_spans(card) else [])
-            + (["shape of the table (empty rows, what one row is)"] if stats and card.source is not None and _shape_line(card.source) else []))
+            + (["shape of the table (empty rows, what one row is)"] if stats and told(card)["shape_line"] else []))
 
 
-def _shape_line(table):
-    from .shape import writer_lines
-    return writer_lines(table)
+# ---------------------------------------------------------------------------------------------------------------------
+# What the table said about a result, kept with the result. The writer, the number check and the way numbers are
+# written need a few things only the table knows: what the result's columns mean, the first and last date of its date
+# columns, what one row is, what kind each result column is, and the documentation its chart is drawn with. They are taken from the table once, when the result
+# is made, and kept on the card (card.told) and in its file. From then on every step reads them from the card and
+# never from the table: so a card says the same about its numbers after its table is closed, and a card loaded from a
+# file with another table (given for the next query) never has old numbers explained with the new table's words. A
+# file saved before this was kept has nothing to go by, and says nothing, in place of borrowing.
+def nothing_told():
+    return {"documentation": {}, "date_spans": {}, "shape_line": "", "rows_with_data": None, "kinds": {}, "chart": {}}
+
+
+def told(card):
+    """What the card's table said about its result when the result was made (see above). Taken on first use, then kept."""
+    kept = getattr(card, "told", None)
+    if kept is not None:
+        return {**nothing_told(), **kept}
+    found, table = nothing_told(), card.source
+    if card.result is None:
+        return found
+    found["kinds"] = dict(of_result(card))
+    names = {str(column) for column in card.result.columns}
+    found["chart"] = {str(name): entry for name, entry in (for_chart(card) or {}).items() if str(name) in names}
+    if table is not None:
+        from .shape import shape, writer_lines
+        documentation = getattr(table, "documentation", None) or {}
+        for column in card.result.columns:
+            entry = documentation.get(column)
+            if isinstance(entry, dict) and entry.get("description"):
+                found["documentation"][str(column)] = str(entry["description"])
+        found["date_spans"] = {str(column): [first, last] for column, (first, last) in table.date_spans().items()}
+        found["shape_line"] = writer_lines(table)
+        rows = shape(table)
+        found["rows_with_data"] = rows["rows_with_data"] if rows["empty_rows"] else None
+    card.told = found
+    return found
+
+
+def told_by_an_older_file(card, documentation=None):
+    """For a card loaded from a file saved before card.told was kept: only what that file itself holds (the
+    documentation saved for its chart) and what the result's own names and values show. Nothing from a table given now."""
+    found, table = nothing_told(), card.source
+    for column, entry in (documentation or {}).items():
+        if isinstance(entry, dict) and entry.get("description"):
+            found["documentation"][str(column)] = str(entry["description"])
+    found["chart"] = {str(name): entry for name, entry in (documentation or {}).items()}
+    card.source = None
+    try:
+        found["kinds"] = dict(of_result(card)) if card.result is not None else {}
+        for name, entry in (for_chart(card) or {}).items():
+            before = found["chart"].get(str(name))
+            found["chart"][str(name)] = {**(before if isinstance(before, dict) else {}), **entry} if isinstance(entry, dict) else entry
+    finally:
+        card.source = table
+    card.told = found
 
 
 def _summary_numbers(result, facts=None):
@@ -425,23 +486,20 @@ def _summary_of(card):
 
 def _used_spans(card):
     """The date ranges of the date columns the query used, when they span more than one day: no trivia about a load date."""
-    if card.source is None:
-        return {}
     sql = (card.sql or "").lower()
-    return {c: (a, b) for c, (a, b) in card.source.date_spans().items()
+    return {c: (a, b) for c, (a, b) in told(card)["date_spans"].items()
             if a != b and re.search(r"(?<![\w])" + re.escape(str(c).lower()) + r"(?![\w])", sql)}
 
 
 def facts_for_writer(card):
     facts = card.facts
     line = f"\nThe whole table has {facts.get('rows_in_table', 0):,} rows."
-    if card.source is not None and card.context.get("stats", True):      # the table's date range is a summary fact
+    if card.context.get("stats", True):                                  # the table's date range is a summary fact
         spans = _used_spans(card)
         if spans:
             line += " Dates in the table: " + "; ".join(f"{c} from {a} to {b}" for c, (a, b) in spans.items()) + "."
-    if card.source is not None and card.context.get("stats", True):      # what the rows are: empty rows, what one row is
-        from .shape import writer_lines
-        shape_line = writer_lines(card.source)
+    if card.context.get("stats", True):                                  # what the rows are: empty rows, what one row is
+        shape_line = told(card)["shape_line"]
         if shape_line:
             line += " " + shape_line
     if "rows_used" in facts:
@@ -469,21 +527,16 @@ def extra_numbers(card):
             for facts in _summary_numbers(card.result, card.facts).values():
                 extra += [v if isinstance(v, int) else float(v) for v in facts.values() if v is not None]
             extra.append(card.facts.get("rows_before_cut"))
-    if card.source is not None:
-        extra.append(_rows_with_data(card))
-        for first, last in card.source.date_spans().values():
-            extra += list(range(int(first[:4]), int(last[:4]) + 1))
-            extra += [int(first[8:10]), int(last[8:10])] if len(first) >= 10 else []
+    extra.append(_rows_with_data(card))
+    for first, last in told(card)["date_spans"].values():
+        extra += list(range(int(first[:4]), int(last[:4]) + 1))
+        extra += [int(first[8:10]), int(last[8:10])] if len(first) >= 10 else []
     return extra
 
 
 def _rows_with_data(card):
     """The rows that are not empty in every column, when the table has empty rows and the writer was told of them."""
-    if card.source is None or not card.context.get("stats", True):
-        return None
-    from .shape import shape
-    found = shape(card.source)
-    return found["rows_with_data"] if found["empty_rows"] else None
+    return told(card)["rows_with_data"] if card.context.get("stats", True) else None
 
 
 def word_problems(card):
@@ -494,6 +547,9 @@ def word_problems(card):
             missing += missing_numbers(part, card)
         if missing:
             problems.append(Check("numbers", NOT_FOUND + ", ".join(dict.fromkeys(missing)) + ".", dict.fromkeys(missing)))
+            unread = [str(card.result.columns[p]) for p in sorted(percent_unread(card))]
+            if unread and any(sign in number for number in missing for sign in words.WORDS["numbers"]["percent_signs"]):
+                problems.append(Check("percent_unread", PERCENT_UNREAD + ", ".join(unread) + ".", unread))
         problems += money_problems((card.title, card.subtitle, card.text, card.unit or ""), card)   # the chart's unit too
     if any(part and language_of(markup.plain(part), _names_in(card.result)) not in (None, card.answer_in)
            for part in (card.title, card.text)):                # the title too: never an English headline over Arabic words

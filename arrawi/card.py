@@ -48,7 +48,8 @@ SAVED_PARTS = {"question": _TEXT, "status": _TEXT, "reason": _TEXT, "title": _TE
                "task": _TEXT, "made": _TEXT, "missing_columns": _LIST, "nearest_columns": _LIST, "outline": _LIST, "checks": _LIST,
                "check_codes": _LIST, "check_items": _LIST, "currencies": _LIST, "currencies_sent": _LIST, "changes": _LIST, "log": _LIST, "size": _LIST,
                "language_given": _RECORD, "facts": _RECORD, "settings": _RECORD, "data": _RECORD, "context": _RECORD, "words": _RECORD,
-               "result": _RECORD, "chart": _RECORD, "percentages": _RECORD, "chart_kinds": _RECORD, "chart_style": _RECORD, "chart_documentation": _RECORD}
+               "result": _RECORD, "chart": _RECORD, "percentages": _RECORD, "chart_kinds": _RECORD, "chart_style": _RECORD, "chart_documentation": _RECORD,
+               "told": _RECORD}
 _PART_NAMES = {_TEXT: "text", _LIST: "a list", _RECORD: "a record of names and values"}
 
 
@@ -189,6 +190,7 @@ class Card:
         self.chart = None
         self.checks, self.log, self.changes = [], [], []
         self.own_settings = {}                               # a model chosen for this card's own ask (ask(model=...))
+        self.told = None                                     # what the table said about the result (steps.told)
         self.percentages = self.currencies = self.currencies_sent = None   # set on a card loaded from a file: what its result's
                                                               # columns are, kept until a new query replaces the result
         self.settings = {**settings(), "arrawi": __version__}
@@ -285,6 +287,7 @@ class Card:
         card.title = card.subtitle = card.text = ""         # the old words described the old result
         card.highlight = card.unit = None
         card.percentages = card.currencies = card.currencies_sent = None    # the new result is read from the table it came from
+        card.told = None
         card._data_now()
         if prompt is not None:
             card._analyse(correction=prompt)
@@ -345,8 +348,8 @@ class Card:
         if own:
             for name, value in own.items():
                 setattr(card, name, str(value))
-            card.checks = [c for c in card.checks if code_of(c) not in ("numbers", "length")]
-            card.checks += [p for p in card._word_problems() if code_of(p) == "numbers"]
+            card.checks = [c for c in card.checks if code_of(c) not in ("numbers", "percent_unread", "length")]
+            card.checks += [p for p in card._word_problems() if code_of(p) in ("numbers", "percent_unread")]
             if card.chart is not None:                      # the picture leaves room for the words above it
                 card.chart = card.chart.copy(title=card.title, subtitle=f"{card.subtitle} {markup.plain(card.text)}")
             return card
@@ -390,6 +393,7 @@ class Card:
                 "size": list(self.size), "words": self.words,
                 "context": self.context, "checks": [str(c) for c in self.checks], "check_codes": [code_of(c) for c in self.checks],
                 "check_items": [getattr(c, "items", None) for c in self.checks],
+                "told": steps.told(self) if self.result is not None else None,
                 "percentages": steps.percentages_to_save(self), "currencies": steps.currencies_to_save(self),
                 "currencies_sent": steps.currencies_to_save(self, sent_only=True), "changes": self.changes, "settings": self.settings, "data": self.data,
                 "log": self.log}
@@ -456,6 +460,11 @@ class Card:
                 card.result = table_from_saved(saved["result"])
             except (ValueError, KeyError, TypeError, AttributeError, IndexError) as problem:
                 raise ArrawiProblem(f"{path} is not a saved card: its result table does not read ({problem}).") from problem
+        if card.result is not None:                          # what the result's own table said about it, never this one
+            if isinstance(saved.get("told"), dict):
+                card.told = {**steps.nothing_told(), **saved["told"]}
+            else:
+                steps.told_by_an_older_file(card, saved.get("chart_documentation"))
         made_from = (card.data or {}).get("fingerprint")
         if table is not None and made_from and made_from != table.fingerprint:
             print("Note: this card was made from other data than the table you gave"

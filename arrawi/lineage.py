@@ -92,6 +92,7 @@ def _trace(sql, table_name, columns, name, position=None):
 #   one such column divided by another                                                a fraction        (0.5 is 50%)
 #   a fraction times 100                                                              points again
 #   points times another column and divided by that column again (a weighted average)  still points
+#   a total divided by the count of the very rows it added up (an average spelled out)  what the average would be
 # Anything else (points times a count, points squared, a function Arrawi does not know) is left unresolved: Arrawi
 # then says nothing about percentages for that column, in place of guessing.
 POINTS, FRACTION, PLAIN, UNRESOLVED = "points", "fraction", "plain", "unresolved"
@@ -104,15 +105,69 @@ class _Amount:
     """What a step of the query holds: points to a power (1 for a percentage column, 0 once two of them are divided),
     the other columns multiplied in or divided out, and the plain number it has been multiplied by."""
 
-    def __init__(self, points=0, others=None, times=1.0, number=False, added=1):
+    def __init__(self, points=0, others=None, times=1.0, number=False, added=1, totals=None):
         self.points, self.others, self.times, self.number = points, collections.Counter(others or {}), times, number
         self.added = added                                  # how many of its like were added together: (a + b) / 2 is their average
+        self.totals = collections.Counter(totals or {})     # the rows it was totalled over (see _rows), each with how many times
 
     def same_kind(self, other):
         return self.points == other.points and self._others() == other._others() and math.isclose(self.times, other.times, rel_tol=1e-9)
 
     def _others(self):
-        return {k: v for k, v in self.others.items() if v}
+        """The other things still multiplied in or divided out. A count that divides a total of the same rows is gone:
+        SUM(x) / COUNT(x) is the average of x, whatever the query does around the two."""
+        return {k: v for k, v in self.others.items() if v and not (v < 0 and self.totals.get(k, 0) >= -v)}
+
+
+_PLAIN_SUMS = tuple(kind for kind in (getattr(exp, name, None) for name in (
+    "Column", "Identifier", "Literal", "Paren", "Mul", "Div", "Add", "Sub", "Neg", "Cast", "TryCast", "DataType", "Round", "Abs",
+    "Star", "Table")) if kind)
+_COMPARED = tuple(kind for kind in (getattr(exp, name, None) for name in ("EQ", "NEQ", "GT", "GTE", "LT", "LTE")) if kind)
+
+
+def _never_empty(condition):
+    """The columns a condition leaves no empty value in: every "x IS NOT NULL" and every comparison of a column
+    (x > 0), joined by AND. Lower case."""
+    found, waiting = set(), [condition]
+    while waiting:
+        part = waiting.pop()
+        while isinstance(part, exp.Paren):
+            part = part.this
+        if isinstance(part, exp.And):
+            waiting += [part.this, part.expression]
+        elif isinstance(part, exp.Not) and isinstance(part.this, exp.Is) and isinstance(part.this.expression, exp.Null):
+            found |= {part.this.this.name.lower()} if isinstance(part.this.this, exp.Column) else set()
+        elif isinstance(part, _COMPARED) or isinstance(part, exp.Between):
+            sides = [part.this] + ([part.expression] if isinstance(part, _COMPARED) else [])
+            found |= {side.name.lower() for side in sides if isinstance(side, exp.Column)}
+    return found
+
+
+def _rows(total):
+    """Which rows a SUM or a COUNT goes over, as something two of them can be compared by: the query they stand in,
+    their own FILTER and OVER, and the columns that must not be empty for a row to be taken. None when that cannot
+    be said (DISTINCT, or an expression that can fill an empty value in)."""
+    inside = total.this
+    if inside is None or any(not isinstance(part, _PLAIN_SUMS) for part in inside.walk()):
+        return None
+    query = total.find_ancestor(exp.Select)
+    if query is None:
+        return None
+    needed = {column.name.lower() for column in inside.find_all(exp.Column)}
+    where = query.args.get("where")
+    if where is not None:
+        needed -= _never_empty(where.this)
+    around, kept = [], total.parent
+    while isinstance(kept, (exp.Filter, exp.Window)):
+        if isinstance(kept, exp.Filter):
+            needed -= _never_empty(kept.expression.this)
+            around.append(kept.expression.sql(dialect="duckdb"))
+        else:
+            around.append(kept.sql(dialect="duckdb").split(" OVER ", 1)[-1])
+        kept = kept.parent
+    rows = query.copy()                                     # the query without what it selects: the rows are what count
+    rows.set("expressions", [])
+    return ("rows", rows.sql(dialect="duckdb"), tuple(around), frozenset(needed))
 
 
 def _amount(expression, node, signed):
@@ -127,7 +182,13 @@ def _amount(expression, node, signed):
         inner = [n for n in node.downstream if str(n.name).replace('"', "").lower() == wanted]
         return _amount_of(inner[0], signed) if len(inner) == 1 else None
     if isinstance(expression, exp.Count):
-        return _Amount(others={expression.sql(): 1})
+        return _Amount(others={_rows(expression) or expression.sql(): 1})
+    if isinstance(expression, exp.Sum):
+        added = _amount(expression.this, node, signed) if expression.this is not None else None
+        rows = _rows(expression)
+        if added is None or rows is None:
+            return added
+        return _Amount(added.points, added.others, added.times, added.number, added.added, added.totals + collections.Counter({rows: 1}))
     if isinstance(expression, (exp.Mul, exp.Div)):
         a, b = _amount(expression.this, node, signed), _amount(expression.expression, node, signed)
         if a is None or b is None or (isinstance(expression, exp.Div) and b.times == 0):
@@ -136,8 +197,11 @@ def _amount(expression, node, signed):
         others = collections.Counter(a.others)
         for name, power in b.others.items():
             others[name] += sign * power
+        totals = collections.Counter(a.totals)
+        for rows, power in b.totals.items():
+            totals[rows] += sign * power
         return _Amount(a.points + sign * b.points, others, a.times * b.times if sign == 1 else a.times / b.times, a.number and b.number,
-                       max(a.added, b.added))
+                       max(a.added, b.added), totals)
     if isinstance(expression, (exp.Add, exp.Sub)):
         a, b = _amount(expression.this, node, signed), _amount(expression.expression, node, signed)
         if a is None or b is None:
@@ -146,7 +210,7 @@ def _amount(expression, node, signed):
             return _Amount(times=a.times + b.times if isinstance(expression, exp.Add) else a.times - b.times, number=True)
         if a.number or b.number:                            # 100 - rate, rate + 0: still what the column is
             return b if a.number else a
-        return _Amount(a.points, a.others, a.times, added=a.added + b.added) if a.same_kind(b) else None
+        return _Amount(a.points, a.others, a.times, added=a.added + b.added, totals=a.totals) if a.same_kind(b) else None
     if isinstance(expression, (exp.Coalesce, exp.Case)):
         if isinstance(expression, exp.Coalesce):
             parts = [expression.this] + list(expression.expressions)

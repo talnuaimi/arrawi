@@ -12,8 +12,8 @@ python tools/smoke.py        # a short run of an installed Arrawi, from any fold
 ```
 
 Every push runs the tests on GitHub (`.github/workflows/tests.yml`): on Python 3.10 to 3.13, on the lowest library
-versions Arrawi allows (`tools/lowest-versions.txt`), and on the built package, installed alone. A release runs the same
-checks on what it is about to publish. The branch that releases are made from is `main`; work for the next version is
+versions Arrawi allows (`tools/lowest-versions.txt`), and on the built package, installed alone. A release runs that same
+workflow first (every job of it), then tests what it built, and publishes only if all of it passed. The branch that releases are made from is `main`; work for the next version is
 done on a branch and joined to `main` when it is ready.
 
 ## Where things live
@@ -81,8 +81,10 @@ the model (a function that returns a filled-in form), so they need no key.
 - **An empty part is a missing part.** A part that is not what it should be is refused with the part named.
 - **The form number** (`arrawi_card`, `arrawi_chart`) goes up only when an older Arrawi could misread a newer file.
   An Arrawi that meets a higher number than it knows asks to be updated instead of guessing.
-- **What a saved result means is saved with it** (which columns are percentages, which currencies the data names),
-  and holds until a new query replaces the result.
+- **What a saved result means is saved with it** (which columns are percentages, which currencies the data names, and
+  what the table said about the result: `card.told`), and holds until a new query replaces the result. No step that
+  runs after the result is made reads the table again; it reads the card. A test gives a loaded card a table that
+  refuses every read.
 
 ## Libraries
 
@@ -96,4 +98,4 @@ has no lowest version tested, because the tests call no model; use a current one
 
 The version is in `pyproject.toml` and `arrawi/__init__.py`. A number ending in `.dev0` is a working copy that is not
 released. Each change a user would notice gets a line in [CHANGELOG.md](CHANGELOG.md). A release is made by
-publishing a GitHub release from `main`; `.github/workflows/release.yml` tests the built package and publishes it.
+publishing a GitHub release from `main`; `.github/workflows/release.yml` runs every job of the tests workflow, tests the built package and publishes it.

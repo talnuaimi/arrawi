@@ -110,7 +110,7 @@ def test_a_saved_card_checks_the_same_words_the_same_way_without_its_table(tmp_p
         assert alone.reword(text=text).checks == live == with_table.reword(text=text).checks, text
     assert alone.reword(text="The rate was 40%.").checks and not alone.reword(text="The rate was 0.4%.").checks
     saved = json.load(open(path, encoding="utf-8"))
-    assert saved["percentages"] == {"points": ["r"], "columns": ["r"], "fractions": []} and saved["currencies"] == ["AED"]
+    assert saved["percentages"] == {"points": ["r"], "columns": ["r"], "fractions": [], "unread": []} and saved["currencies"] == ["AED"]
     again = str(tmp_path / "again.json")                               # saved a second time, from the copy with no table
     alone.save(again)
     assert arrawi.Card.load(again).reword(text="The rate was 40%.").checks
