@@ -303,7 +303,7 @@ def unsourced_numbers(text, result, extra=(), counts=(), totals=(), percent_colu
     return missing
 
 
-# Money. A word or code and the currencies it may stand for: A word such as riyal alone does not say which country's.
+# Money. A word or code and the currencies it may stand for: one word can be the money of several countries.
 _MONEY = words.MONEY                     # the list is in words.yaml
 _MONEY_WORD = re.compile(r"[$€£]|[^\W\d_]+")
 
