@@ -1,7 +1,7 @@
 """Your own terms: words of your trade and the Arabic you want for them, kept in a file of yours beside the data.
 
 Arrawi's code holds no terms of its own. A term of property data ("off-plan" is على الخارطة) or of any other field is
-yours to give: Table("sales.csv", terms="terms.csv"). The file has one row for each term:
+yours to give: Table("sales.csv", terms="terms.csv"). The file (CSV or YAML) has one row for each term:
 
     english   the word or words as they appear in a question or in the data (off-plan)
     arabic    the Arabic to use, every time (على الخارطة)
@@ -25,17 +25,22 @@ _JOINED = "(?:و|ف)?(?:ب|ل|ك)?(?:ال|ل)?"                      # و, ب, �
 
 
 def read_terms(terms):
-    """Terms as a list of {"english", "arabic", "wrong": [..], "note"}, from a CSV file, a DataFrame or a list of dicts."""
+    """Terms as a list of {"english", "arabic", "wrong": [..], "note"}, from a CSV or YAML file, a DataFrame or a list of dicts."""
     if terms is None:
         return []
     if isinstance(terms, (str, os.PathLike)):
         if not os.path.exists(terms):
             raise ArrawiProblem(f"there is no terms file at {terms}.")
-        terms = pd.read_csv(terms, dtype=str, keep_default_na=False, encoding="utf-8-sig")
+        if str(terms).lower().endswith((".yaml", ".yml")):
+            import yaml
+            with open(terms, encoding="utf-8") as file:
+                terms = yaml.safe_load(file) or []
+        else:
+            terms = pd.read_csv(terms, dtype=str, keep_default_na=False, encoding="utf-8-sig")
     if isinstance(terms, pd.DataFrame):
         terms = terms.rename(columns=lambda c: str(c).strip().lower()).to_dict("records")
     if not isinstance(terms, (list, tuple)) or not all(isinstance(term, dict) for term in terms):
-        raise ArrawiProblem("terms= takes a CSV file, a DataFrame or a list of dicts with english and arabic (and, if you like, wrong and note).")
+        raise ArrawiProblem("terms= takes a CSV or YAML file, a DataFrame or a list of dicts with english and arabic (and, if you like, wrong and note).")
     read = []
     for term in terms:
         english, arabic = str(term.get("english") or "").strip(), str(term.get("arabic") or "").strip()

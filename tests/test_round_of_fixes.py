@@ -20,7 +20,7 @@ from arrawi.terms import glossary, read_terms, steady, term_problems, terms_in  
 from recorded import Recorded  # noqa: E402
 from simulated_sales import DOCUMENTATION, sales  # noqa: E402
 
-TERMS = os.path.join(os.path.dirname(HERE), "examples", "terms", "property_terms.csv")       # the author's own terms, not Arrawi's
+TERMS = os.path.join(os.path.dirname(HERE), "examples", "terms", "property_terms.yaml")       # the author's own terms, not Arrawi's
 
 RECORDED = Recorded(os.path.join(HERE, "recorded_ask_replies.json"))
 
@@ -124,8 +124,8 @@ def test_about_is_dropped_before_a_number_written_in_full():
         assert _without_about(rounded) == rounded
 
 
-def test_your_own_terms_are_said_one_way_in_arabic():
-    terms = read_terms(os.path.join(os.path.dirname(HERE), "examples", "terms", "property_terms.csv"))
+def test_your_own_terms_are_said_one_way_in_arabic(tmp_path):
+    terms = read_terms(os.path.join(os.path.dirname(HERE), "examples", "terms", "property_terms.yaml"))
     english = "What is the average price per square metre, off-plan compared with ready?"
     assert "على الخارطة" in glossary(english, terms) and glossary("How many villas were sold?", terms) == ""
     assert glossary(english, []) == ""                                                  # Arrawi has no terms of its own
@@ -141,6 +141,9 @@ def test_your_own_terms_are_said_one_way_in_arabic():
     own = read_terms([{"english": "churn", "arabic": "معدل التسرب", "wrong": "الزبد", "note": "customers who leave"}])
     assert "- churn (customers who leave): معدل التسرب" in glossary("What is the churn by plan?", own)
     assert term_problems("ارتفع الزبد هذا الشهر", "churn by plan", own)
+    as_csv = tmp_path / "terms.csv"
+    as_csv.write_text("english,arabic,wrong,note\nchurn,معدل التسرب,الزبد; الخض,customers who leave\n", encoding="utf-8")
+    assert read_terms(str(as_csv)) == [{"english": "churn", "arabic": "معدل التسرب", "wrong": ["الزبد", "الخض"], "note": "customers who leave"}]
     with pytest.raises(ArrawiProblem, match="english and its arabic"):
         read_terms([{"english": "churn"}])
 

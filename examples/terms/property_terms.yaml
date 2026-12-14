@@ -1,0 +1,10 @@
+# An example of your own terms, for property sales: Table("sales.csv", terms="property_terms.yaml").
+# The same four columns work as a CSV file: english, arabic, wrong (separated by ;), note.
+- english: off-plan
+  arabic: على الخارطة
+  wrong: [على الخريطة, على الخارج, علي الخريطة, علي الخارج, على المخطط, خارج الخطة, خارج المخطط, الخريطة, الخارج]
+  note: a home sold before it is built
+- english: flat
+  arabic: شقة
+  wrong: [راكد, راكدة, مسطح, مستوي, ثابتة]
+  note: "a flat is a home (an apartment); flat sales are sales of flats (مبيعات الشقق), never sales that are not moving"

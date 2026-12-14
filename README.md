@@ -176,10 +176,10 @@ The numbers the chart chooser uses (a pie has 5 parts or fewer, and so on) are i
 Words of your own field, and the Arabic you want for them, are yours to give, beside the data:
 
 ```python
-table = arrawi.Table("sales.csv", terms="my_terms.csv")     # columns: english, arabic, wrong (optional), note (optional)
+table = arrawi.Table("sales.csv", terms="my_terms.csv")     # CSV or YAML; columns: english, arabic, wrong (optional), note (optional)
 ```
 
-`examples/terms/property_terms.csv` is an example (off-plan is على الخارطة). A term is given to the model only when its
+`examples/terms/property_terms.yaml` is an example (off-plan is على الخارطة). A term is given to the model only when its
 English is in the question or the data. A wrong rendering of two words or more is put right by code; a single wrong
 word is asked for again once, and said on the card if it is still there. Arrawi has no terms of its own.
 
