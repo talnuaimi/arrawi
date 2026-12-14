@@ -194,7 +194,7 @@ def _named_share(name):
     return words.column_says(name, "share")
 
 
-def sources(result, extra=(), asked=(), totals=(), percent_columns=None, percent_points=(), extra_percent=()):
+def sources(result, extra=(), asked=(), totals=(), percent_columns=None, percent_points=(), extra_percent=(), percent_fractions=()):
     """Every number an answer may use, in two lists: (plain numbers, percentages).
 
     Plain: the result's numbers, totals, averages, medians, row counts, the dates' parts, numbers inside names,
@@ -212,12 +212,14 @@ def sources(result, extra=(), asked=(), totals=(), percent_columns=None, percent
     steps.percent_columns). Left out, only a column whose name says so (share, percent, rate ...) counts: a column is
     never taken for a percentage because its numbers happen to be small. A temperature of 21.0 is not 21%.
     percent_points: those of them whose numbers are percentages already, as the file writes them ("0.4%"): 0.4 there
-    is 0.4%, never 40%. Any other percentage column may hold fractions, so 0.45 may be written 45%.
+    is 0.4%, never 40%. percent_fractions: those that are fractions for certain (a percentage divided by 100, one rate
+    divided by another): 0.5 there is 50%, never 0.5%. Any other percentage column may be either, so 0.45 may be
+    written 45% or 0.45%.
 
     This is a check that each number can be found, not that it is said of the right thing: "A sold 40" passes when
     40 is B's number. It catches numbers that come from nowhere."""
-    values, shares, fractions = [], [], []
-    percent_points = set(percent_points)
+    values, shares, fractions, certain = [], [], [], []
+    percent_points, percent_fractions = set(percent_points), set(percent_fractions)
     if percent_columns is None:
         percent_columns = {c for c in range(result.shape[1]) if _named_share(result.columns[c])}
     for column in range(result.shape[1]):
@@ -227,7 +229,9 @@ def sources(result, extra=(), asked=(), totals=(), percent_columns=None, percent
         if pd.api.types.is_numeric_dtype(series):
             numbers = [float(v) for v in series.dropna() if math.isfinite(float(v))]
             values.extend(numbers)
-            if column in percent_columns:
+            if column in percent_fractions:
+                certain.extend(numbers)
+            elif column in percent_columns:
                 shares.extend(numbers)
                 fractions.extend([] if column in percent_points else numbers)
         elif pd.api.types.is_datetime64_any_dtype(series):
@@ -242,7 +246,8 @@ def sources(result, extra=(), asked=(), totals=(), percent_columns=None, percent
     base = np.array(values, dtype=float)
     plain = [base, np.array([len(result)], dtype=float)]
     shares, fractions = np.array(shares, dtype=float), np.array(fractions, dtype=float)
-    percent = [shares, fractions[np.abs(fractions) <= 1.5] * 100]       # shares kept as 0.45 may be written 45%
+    certain = np.array(certain, dtype=float)
+    percent = [shares, fractions[np.abs(fractions) <= 1.5] * 100, certain * 100]   # shares kept as 0.45 may be written 45%
     for column in _numeric_columns(result):
         if len(column):
             total = column.sum()
@@ -263,7 +268,10 @@ def sources(result, extra=(), asked=(), totals=(), percent_columns=None, percent
             if pd.api.types.is_numeric_dtype(series) and not pd.api.types.is_bool_dtype(series) and series.notna().sum() > 1:
                 a, b = _compared_pairs(series.dropna().to_numpy(dtype=float))
                 both = a + b
-                percent += [both] + ([] if position in percent_points else [both[np.abs(both) <= 1.5] * 100])
+                if position in percent_fractions:
+                    percent += [both * 100]
+                else:
+                    percent += [both] + ([] if position in percent_points else [both[np.abs(both) <= 1.5] * 100])
         for column in _numeric_columns(result):                        # the first rows taken together, and the rest
             if len(column) > 1:
                 total, top = column.sum(), _first_rows_together(column)
@@ -276,6 +284,9 @@ def sources(result, extra=(), asked=(), totals=(), percent_columns=None, percent
                 share = series.dropna().to_numpy(dtype=float)
                 top = _first_rows_together(share)
                 points = position in percent_points
+                if position in percent_fractions:
+                    percent += [(1 - share) * 100, (1 - top) * 100, top * 100]
+                    continue
                 for parts in (share, top):                             # "the other 28%"
                     percent += [100 - parts] if points else [100 - parts[np.abs(parts) > 1.5], (1 - parts[np.abs(parts) <= 1.5]) * 100]
                 percent += [top] + ([] if points else [top[np.abs(top) <= 1.5] * 100])
@@ -294,9 +305,9 @@ def sources(result, extra=(), asked=(), totals=(), percent_columns=None, percent
     if 0 < len(base) <= 20 and len(whole):                             # "2,583 of the 10,000 books, about 26%": a short result
         counted = base[(base >= 1) & (base == np.round(base))]         # as a share of the rows the writer was told of:
         percent.append((counted[:, None] / whole[None, :] * 100).ravel())   # only a count of rows can be a share of the rows
-    if len(shares) and len(whole):                                     # "21 of the 163 countries": a share of the rows, as a count
+    if (len(shares) or len(certain)) and len(whole):                   # "21 of the 163 countries": a share of the rows, as a count
         as_fraction = np.concatenate([np.where(np.abs(fractions) <= 1.5, fractions, fractions / 100),
-                                      np.setdiff1d(shares, fractions) / 100])
+                                      np.setdiff1d(shares, fractions) / 100, certain])
         counts = np.round(as_fraction[:, None] * whole[None, :]).ravel()
         plain.append(counts[np.abs(counts) >= 1])                      # never 0: a tiny share is not "none"
     if len(whole) > 1:                                                 # "102 books are left out": the rows of the table
@@ -341,7 +352,7 @@ def _near(allowed, value, tolerance):
     return bool(len(near)) and float(np.min(np.abs(near - value))) <= tolerance
 
 
-def unsourced_numbers(text, result, extra=(), counts=(), totals=(), percent_columns=None, percent_points=(), extra_percent=()):
+def unsourced_numbers(text, result, extra=(), counts=(), totals=(), percent_columns=None, percent_points=(), extra_percent=(), percent_fractions=()):
     """The numbers in the text that do not come from the result, as written.
 
     extra: other numbers the text may use (row counts of the table, the years the data covers).
@@ -374,7 +385,7 @@ def unsourced_numbers(text, result, extra=(), counts=(), totals=(), percent_colu
                 missing.append(written)
             continue
         if lists is None:
-            signed = sources(result, extra, counts, totals, percent_columns, percent_points, extra_percent)
+            signed = sources(result, extra, counts, totals, percent_columns, percent_points, extra_percent, percent_fractions)
             lists = [(allowed, np.unique(np.abs(allowed))) for allowed in signed]
         signed, sizes = lists[1] if is_percent else lists[0]
         if minus:

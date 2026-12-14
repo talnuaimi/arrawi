@@ -110,7 +110,7 @@ def test_a_saved_card_checks_the_same_words_the_same_way_without_its_table(tmp_p
         assert alone.reword(text=text).checks == live == with_table.reword(text=text).checks, text
     assert alone.reword(text="The rate was 40%.").checks and not alone.reword(text="The rate was 0.4%.").checks
     saved = json.load(open(path, encoding="utf-8"))
-    assert saved["percentages"] == {"points": ["r"], "columns": ["r"]} and saved["currencies"] == ["AED"]
+    assert saved["percentages"] == {"points": ["r"], "columns": ["r"], "fractions": []} and saved["currencies"] == ["AED"]
     again = str(tmp_path / "again.json")                               # saved a second time, from the copy with no table
     alone.save(again)
     assert arrawi.Card.load(again).reword(text="The rate was 40%.").checks
@@ -267,19 +267,22 @@ def test_terms_with_empty_cells_are_read_whatever_the_empty_cell_is():
 
 # ---------------------------------------------------------------------------------------------------------------------
 # Maps
-def _inside(chart, longitudes):
-    """Every dot's longitude lies on the stretch of the globe the picture is fitted to."""
-    if "fit" not in chart.specification["projection"]:                  # the whole world is drawn
-        return True
-    (west, _), (east, _) = chart.specification["projection"]["fit"]["geometry"]["coordinates"]
-    return all((lon - west) % 360 <= (east - west) % 360 + 1e-9 for lon in longitudes)
+def _inside(chart, longitudes=None):
+    """Every dot is drawn, whole, inside the picture: read from the drawing itself, as a browser would draw it."""
+    import re
+    drawing = chart.svg
+    width, height = map(float, re.search(r'<clipPath[^>]*><rect x="0" y="0" width="([\d.]+)" height="([\d.]+)"', drawing).groups())
+    dots = re.findall(r'aria-roledescription="circle" transform="translate\(([-\d.e]+),([-\d.e]+)\)" d="M([\d.]+),', drawing)
+    assert dots and (longitudes is None or len(dots) == len(longitudes))
+    return all(float(r) <= float(x) <= width - float(r) and float(r) <= float(y) <= height - float(r) for x, y, r in dots)
 
 
 def test_dots_are_inside_the_picture_wherever_on_the_globe_they_are():
     for longitudes in ([-179.0, 179.0], [170.0, -170.0, 175.0], [54.0, 56.0], [-10.0, 10.0], [179.5, -179.5, 178.0]):
         chart = draw(pd.DataFrame({"longitude": longitudes, "latitude": [1.0 + i for i in range(len(longitudes))]}), "map")
-        (west, _), (east, _) = chart.specification["projection"]["fit"]["geometry"]["coordinates"]
-        assert _inside(chart, longitudes) and (east - west) % 360 < 40, longitudes        # close in, not the long way round
+        fitted = [x for x, _ in chart.specification["projection"]["fit"]["geometry"]["coordinates"]]
+        middle = -chart.specification["projection"]["rotate"][0]
+        assert _inside(chart, longitudes) and max(abs((x - middle + 180) % 360 - 180) for x in fitted) < 20, longitudes   # close in, not the long way round
         middle = -chart.specification["projection"]["rotate"][0]
         assert all(abs((lon - middle + 180) % 360 - 180) < 20 for lon in longitudes), longitudes   # and the map faces them
     choose = random.Random(7)
@@ -289,7 +292,8 @@ def test_dots_are_inside_the_picture_wherever_on_the_globe_they_are():
         chart = draw(pd.DataFrame({"longitude": longitudes, "latitude": [choose.uniform(-50, 50) for _ in longitudes]}), "map")
         assert _inside(chart, longitudes), longitudes
     world = draw(pd.DataFrame({"longitude": [-170.0, -60.0, 20.0, 100.0, 170.0], "latitude": [0.0, 10.0, 20.0, 30.0, 40.0]}), "map")
-    assert world.specification["projection"] == {"type": "equalEarth"}                    # places all round the globe: the whole world
+    assert world.specification["projection"]["type"] == "equalEarth" and "fit" not in world.specification["projection"]   # the whole world
+    assert _inside(world)
 
 
 def _fills(chart):

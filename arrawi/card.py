@@ -45,7 +45,7 @@ def _language(value):
 _TEXT, _LIST, _RECORD = (str,), (list,), (dict,)
 SAVED_PARTS = {"question": _TEXT, "status": _TEXT, "reason": _TEXT, "title": _TEXT, "subtitle": _TEXT, "text": _TEXT, "sql": _TEXT,
                "task": _TEXT, "made": _TEXT, "missing_columns": _LIST, "nearest_columns": _LIST, "outline": _LIST, "checks": _LIST,
-               "check_codes": _LIST, "check_items": _LIST, "currencies": _LIST, "changes": _LIST, "log": _LIST, "size": _LIST,
+               "check_codes": _LIST, "check_items": _LIST, "currencies": _LIST, "currencies_sent": _LIST, "changes": _LIST, "log": _LIST, "size": _LIST,
                "language_given": _RECORD, "facts": _RECORD, "settings": _RECORD, "data": _RECORD, "context": _RECORD, "words": _RECORD,
                "result": _RECORD, "chart": _RECORD, "percentages": _RECORD, "chart_kinds": _RECORD, "chart_style": _RECORD, "chart_documentation": _RECORD}
 _PART_NAMES = {_TEXT: "text", _LIST: "a list", _RECORD: "a record of names and values"}
@@ -166,7 +166,8 @@ class Card:
         self.highlight = self.unit = None
         self.chart = None
         self.checks, self.log, self.changes = [], [], []
-        self.percentages = self.currencies = None            # set on a card loaded from a file (see steps.percent_columns)
+        self.percentages = self.currencies = self.currencies_sent = None   # set on a card loaded from a file: what its result's
+                                                              # columns are, kept until a new query replaces the result
         self.settings = {**settings(), "arrawi": __version__}
         self.made = time.strftime("%Y-%m-%d %H:%M:%S")
         self.data = {"source": getattr(table, "source", None), "named_source": getattr(table, "named_source", None),
@@ -258,6 +259,7 @@ class Card:
         card.result, card.chart, card.reason, card.missing_columns, card.nearest_columns = None, None, "", [], []
         card.title = card.subtitle = card.text = ""         # the old words described the old result
         card.highlight = card.unit = None
+        card.percentages = card.currencies = card.currencies_sent = None    # the new result is read from the table it came from
         card._data_now()
         if prompt is not None:
             card._analyse(correction=prompt)
@@ -361,7 +363,8 @@ class Card:
                 "size": list(self.size), "words": self.words,
                 "context": self.context, "checks": [str(c) for c in self.checks], "check_codes": [code_of(c) for c in self.checks],
                 "check_items": [getattr(c, "items", None) for c in self.checks],
-                "percentages": steps.percentages_to_save(self), "currencies": steps.currencies_to_save(self), "changes": self.changes, "settings": self.settings, "data": self.data,
+                "percentages": steps.percentages_to_save(self), "currencies": steps.currencies_to_save(self),
+                "currencies_sent": steps.currencies_to_save(self, sent_only=True), "changes": self.changes, "settings": self.settings, "data": self.data,
                 "log": self.log}
 
     def save(self, path):
@@ -409,6 +412,9 @@ class Card:
         if saved["arrawi_card"] > SAVED_FORM:
             raise ArrawiProblem(f"{path} was saved by a newer Arrawi than this one. Update Arrawi to open it: pip install --upgrade arrawi")
         _check_saved(saved, path)
+        saved = {name: value for name, value in saved.items() if not (value is None and name in SAVED_PARTS)}   # an empty part is a missing part
+        if "question" not in saved:                          # the one part a card cannot do without
+            raise ArrawiProblem(f"{path} is not a saved card: it has no question.")
         try:
             languages = [_language(saved[name]) or "en" for name in ("asked_in", "answer_in")]
         except (ArrawiProblem, KeyError) as problem:
@@ -422,7 +428,8 @@ class Card:
                 setattr(card, name, saved[name])
         card.checks = coded(list(card.checks or []), saved.get("check_codes"), saved.get("check_items"))
         card.percentages = saved.get("percentages")          # which result columns are percentages, and the currencies the
-        card.currencies = saved.get("currencies")            # data names, for a card with no table
+        card.currencies = saved.get("currencies")            # data names: they belong to the saved result, and a table given
+        card.currencies_sent = saved.get("currencies_sent")  # now is for the next query
         if saved.get("result"):
             try:
                 card.result = table_from_saved(saved["result"])

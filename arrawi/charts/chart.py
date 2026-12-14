@@ -460,8 +460,11 @@ class Chart:
 
     @classmethod
     def load(cls, path, style=None):
-        with open(path, encoding="utf-8") as file:
-            saved = json.load(file)
+        try:
+            with open(path, encoding="utf-8") as file:
+                saved = json.load(file)
+        except (ValueError, UnicodeDecodeError) as problem:
+            raise ChartProblem(f"{path} is not a saved chart. Charts are loaded from the .json file chart.save() writes.") from problem
         if not isinstance(saved, dict) or "plan" not in saved or "table" not in saved:
             raise ChartProblem(f"{path} is not a saved chart. Charts are loaded from the .json file chart.save() writes.")
         form = saved.get("arrawi_chart", 1)
@@ -474,10 +477,16 @@ class Chart:
         except (ValueError, KeyError, TypeError, AttributeError, IndexError) as problem:
             raise ChartProblem(f"{path} is not a saved chart: its table does not read ({problem}).") from problem
         if style is None:
-            style = read_style(**saved.get("style", {}))
+            given = saved.get("style") or {}
+            if not isinstance(given, dict):
+                raise ChartProblem(f"{path} is not a saved chart: its style should be a record of names and values.")
+            style = read_style(**given)
+        for name in ("title", "subtitle"):
+            if saved.get(name) is not None and not isinstance(saved[name], str):
+                raise ChartProblem(f"{path} is not a saved chart: its {name} should be text.")
         return cls(table, Plan.from_dict(saved["plan"]), kinds=saved_kinds(saved.get("kinds"), table),
                    documentation=saved.get("documentation") or None, style=style,
-                   title=saved.get("title", ""), subtitle=saved.get("subtitle", ""), colours=saved.get("colours"))
+                   title=saved.get("title") or "", subtitle=saved.get("subtitle") or "", colours=saved.get("colours"))
 
     def debug_dump(self, folder):
         """Save the table, plan, specification and picture in one folder, to send when a chart looks wrong."""

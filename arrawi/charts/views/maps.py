@@ -28,6 +28,7 @@ NAMES = ["map"]
 PANELS = False
 WORLD_FILE = os.path.join(os.path.dirname(os.path.dirname(__file__)), "world.json")
 WHOLE_WORLD_FROM = (140, 90)   # a box wider or taller than this many degrees is most of the world: all of it is drawn
+EDGE_STEPS = 12                 # the edge of the part of the world shown is followed in this many steps a side
 ROUGH_BELOW = 3               # degrees: closer in than this, the outline of countries is too rough to trust for detail
 
 
@@ -221,13 +222,22 @@ def _arc(longitudes):
     return points[(widest + 1) % len(points)], points[widest]
 
 
-def _projection(box):
+def _projection(box, margin=0):
+    """How the part of the world in the box is laid on the picture. margin: room kept free at each side, in pixels, so
+    a dot at the very edge of the box is still drawn whole (half the width of the largest dot)."""
+    inside = {"extent": {"expr": f"[[{margin}, {margin}], [width - {margin}, height - {margin}]]"}} if margin else {}
     if box is None:
-        return {"type": "equalEarth"}
+        return {"type": "equalEarth", **inside}
     width = (box[2] - box[0]) % 360
     middle = _turn(box[0] + width / 2)                       # the map is turned to face the middle of the box, so a box that
-    corners = {"type": "Feature", "geometry": {"type": "MultiPoint", "coordinates": [[box[0], box[1]], [box[2], box[3]]]}}   # crosses 180 is one piece
-    return {"type": "mercator" if max(abs(box[1]), abs(box[3])) < 75 else "equalEarth", "rotate": [-middle, 0, 0], "fit": corners}
+    steps = [i / EDGE_STEPS for i in range(EDGE_STEPS + 1)]  # crosses 180 is one piece
+    across = [_turn(box[0] + width * step) for step in steps]
+    up = [box[1] + (box[3] - box[1]) * step for step in steps]
+    # The picture is fitted to the whole edge of the box, not to two of its corners: on a curved map the widest part
+    # of a box is not always at a corner (near a pole the bottom edge is wider than the top), and a dot must not fall outside.
+    edge = [[x, box[1]] for x in across] + [[x, box[3]] for x in across] + [[box[0], y] for y in up] + [[box[2], y] for y in up]
+    fitted = {"type": "Feature", "geometry": {"type": "MultiPoint", "coordinates": edge}}
+    return {"type": "mercator" if max(abs(box[1]), abs(box[3])) < 75 else "equalEarth", "rotate": [-middle, 0, 0], "fit": fitted, **inside}
 
 
 def spec(plan, frame, canvas):
@@ -278,4 +288,6 @@ def spec(plan, frame, canvas):
         frame = frame.sort_values("size", ascending=False, kind="stable")            # small dots on top of large ones
     rows = frame[[c for c in ("lon", "lat", "size", "group") if c in frame]].to_dict("records")
     layers = [{"data": {"values": _backdrop(box, style)}, "mark": land}, {"data": {"values": rows}, "mark": dot, "encoding": encoding}]
-    return {"width": canvas.width, "height": canvas.height, "projection": _projection(box), "layer": layers}
+    widest = encoding["size"]["scale"]["range"][1] if "size" in encoding else dot["size"]      # a dot's size is its area
+    margin = round(widest ** 0.5 / 2 + dot["strokeWidth"] + 1, 1)
+    return {"width": canvas.width, "height": canvas.height, "projection": _projection(box, margin), "layer": layers}

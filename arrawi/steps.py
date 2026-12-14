@@ -13,7 +13,7 @@ from .table import LONGEST_NOTE, clip, number_for_model
 from .prompts import ANALYST, LANGUAGE_NAMES, WRITER, analyst_form, task_list, writer_form
 from . import words
 from .kinds import of_result
-from .lineage import Trace, trace, worked_out
+from .lineage import FRACTION, POINTS, UNRESOLVED, reading, trace, worked_out
 from .terms import glossary, steady, term_problems
 
 ROWS_TO_WRITER = 60
@@ -182,31 +182,41 @@ def english_of(card):
     return " ".join([str(card.question or ""), str(card.sql or "")] + _names_in(card.result)[:300])
 
 
+def _signed(table):
+    """The table's columns the file writes with a % sign ("0.4%", kept in table.units), in lower case."""
+    units = getattr(table, "units", None) or {}
+    return {str(c).lower() for c, unit in units.items() if any(str(sign) in str(unit) for sign in words.WORDS["numbers"]["percent_signs"])}
+
+
+def _readings(card):
+    """For each column of the result, how the query leaves the numbers of a column written with a % sign
+    (lineage.reading): points, a fraction, plain, or unresolved."""
+    result, table = card.result, card.source
+    if result is None:
+        return []
+    signed = _signed(table)
+    return [reading(card.sql, table, str(result.columns[position]), signed, position) for position in range(result.shape[1])]
+
+
 def percent_points(card):
     """The positions of the result's columns that are percentages already, as the file writes them: the table read
     "0.4%" as 0.4 and kept the sign in table.units, so 0.4 is 0.4% and never 40%. A column counts when it is such a
-    column as it is, or the query works its column out from one (its average, the same number times 1.0, a weighted
-    average of it). Only dividing by 100 turns such a column into a fraction (0.4% becomes 0.004).
+    column as it is, or the query leaves it in points (its average, the same number times 1.0, a weighted average of
+    it). What each operation does is in lineage.reading.
 
-    A card loaded from a file without its table uses what was saved with it, so the same words get the same check."""
-    result, table = card.result, card.source
-    if table is None and getattr(card, "percentages", None):
+    A card loaded from a file uses what was saved with its result, with or without a table, until a new query
+    replaces the result: the table given at loading is for the next query, not for the old numbers."""
+    if getattr(card, "percentages", None):
         return _saved_positions(card, "points")
-    units = getattr(table, "units", None) or {}
-    signed = {str(c).lower() for c, unit in units.items() if any(str(sign) in str(unit) for sign in words.WORDS["numbers"]["percent_signs"])}
-    if result is None or not signed:
-        return set()
-    found = set()
-    for position in range(result.shape[1]):
-        came = trace(card.sql, table, str(result.columns[position]))       # followed through the whole query, under any name
-        if came is None:
-            came = Trace([], [c for c in table.columns if str(c).lower() == str(result.columns[position]).lower()], True)
-        if any(str(c).lower() in signed for c in came.columns) and not any(_DIVIDED_BY_100.search(e) for e in came.expressions):
-            found.add(position)
-    return found
+    return {position for position, read in enumerate(_readings(card)) if read == POINTS}
 
 
-_DIVIDED_BY_100 = re.compile(r"/\s*100(?:\.0+)?(?![\w.])|\*\s*0\.01(?![\d])")
+def percent_fractions(card):
+    """The positions of the result's columns that are fractions for certain: a column written with a % sign divided by
+    100, or one such column divided by another. 0.5 there is 50%, and never 0.5%."""
+    if getattr(card, "percentages", None):
+        return _saved_positions(card, "fractions")
+    return {position for position, read in enumerate(_readings(card)) if read == FRACTION}
 
 
 def _saved_positions(card, name):
@@ -215,9 +225,10 @@ def _saved_positions(card, name):
     return {position for position, column in enumerate(card.result.columns) if str(column) in names} if card.result is not None else set()
 
 
-def currencies_to_save(card):
-    """The currencies the card's data names, to save with the card, so its words are checked the same without the table."""
-    return sorted(unsourced_currencies("", data_says(card))[1])
+def currencies_to_save(card, sent_only=False):
+    """The currencies the card's data names, to save with the card, so its words are checked the same without the
+    table. sent_only: those the model was sent (with documentation=False, none that only the documentation names)."""
+    return sorted(unsourced_currencies("", data_says(card, sent_only=sent_only))[1])
 
 
 def percentages_to_save(card):
@@ -225,7 +236,8 @@ def percentages_to_save(card):
     if card.result is None:
         return None
     columns = [str(c) for c in card.result.columns]
-    return {"columns": [columns[p] for p in sorted(percent_columns(card))], "points": [columns[p] for p in sorted(percent_points(card))]}
+    return {"columns": [columns[p] for p in sorted(percent_columns(card))], "points": [columns[p] for p in sorted(percent_points(card))],
+            "fractions": [columns[p] for p in sorted(percent_fractions(card))]}
 
 
 def percent_columns(card):
@@ -241,8 +253,9 @@ def percent_columns(card):
     result, table = card.result, card.source
     if result is None:
         return set()
-    if table is None and getattr(card, "percentages", None):
+    if getattr(card, "percentages", None):                  # a loaded card: what was saved with its result
         return _saved_positions(card, "columns")
+    readings = _readings(card)
     sql = str(card.sql or "")
     columns = {str(c).lower(): c for c in table.columns} if table is not None else {}
     recorded = getattr(table, "kinds", {}) or {}            # the table's one record of what each column holds
@@ -265,7 +278,14 @@ def percent_columns(card):
         series, name = result.iloc[:, position], str(result.columns[position])
         if not pd.api.types.is_numeric_dtype(series) or pd.api.types.is_bool_dtype(series):
             continue
-        came = trace(sql, table, name)
+        if readings[position] in (POINTS, FRACTION):               # worked out from a column written with a % sign, and
+            found.add(position)                                    # the operations say what it is now
+            continue
+        if readings[position] == UNRESOLVED:                       # ... and they do not: only its own name can say
+            if _named_share(name):
+                found.add(position)
+            continue
+        came = trace(sql, table, name, position)
         expressions = came.expressions if came is not None else worked_out(sql, table, name)
         source = came.columns[0] if came is not None and came.as_is and came.columns else columns.get(name.lower()) if not expressions else None
         if source is not None:                                     # a column of the table, as it is, under any name
@@ -291,16 +311,16 @@ def data_says(card, sent_only=False):
     parts = [str(card.question or ""), str(card.sql or "")]
     if card.result is not None:
         parts += [str(c) for c in card.result.columns]
+    if getattr(card, "currencies", None) is not None:       # a loaded card: the currencies saved with its result, whatever
+        sent = getattr(card, "currencies_sent", None)       # table it has been given for the next query
+        return " ".join(parts + [str(c) for c in (sent if sent_only and sent is not None else card.currencies)])
     table = card.source
     if table is not None:
         parts += [str(c) for c in table.columns] + [str(u) for u in (getattr(table, "units", {}) or {}).values()]
         if sent_only and not card.context.get("documentation", True):
             return " ".join(parts)
-    elif getattr(card, "currencies", None):                 # a card loaded without its table: the currencies saved with it
-        parts += [str(c) for c in card.currencies]
-    if table is not None:
-        for entry in (getattr(table, "documentation", {}) or {}).values():
-            parts += [str(v) for v in entry.values() if v] if isinstance(entry, dict) else [str(entry)]
+    for entry in (getattr(table, "documentation", {}) or {}).values() if table is not None else ():
+        parts += [str(v) for v in entry.values() if v] if isinstance(entry, dict) else [str(entry)]
     return " ".join(parts)
 
 
@@ -310,7 +330,8 @@ def missing_numbers(text, card, more=(), more_percent=()):
     asked = _asked_numbers(card)
     return unsourced_numbers(text, card.result, extra_numbers(card) + asked + list(more), counts=asked,
                              totals=[card.facts.get("rows_in_table"), card.facts.get("rows_used"), _rows_with_data(card)],
-                             percent_columns=percent_columns(card), percent_points=percent_points(card), extra_percent=more_percent)
+                             percent_columns=percent_columns(card), percent_points=percent_points(card), extra_percent=more_percent,
+                             percent_fractions=percent_fractions(card))
 
 
 def money_problems(texts, card):

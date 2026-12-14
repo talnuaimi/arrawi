@@ -5,9 +5,12 @@ it really is: in  WITH c AS (SELECT sales AS customer_id FROM data) SELECT custo
 sales is the table's sales, whatever it was called on the way. The steps that check the words, mark the numbers and
 choose the chart all ask here, so they agree.
 """
+import collections
 import functools
+import math
 import re
 
+import sqlglot
 from sqlglot import exp
 from sqlglot.lineage import lineage
 
@@ -24,19 +27,40 @@ class Trace:
         self.expressions, self.columns, self.as_is = expressions, columns, as_is
 
 
-def trace(sql, table, name):
-    """The Trace of one result column, or None when there is no query, no table or the query cannot be followed."""
+def trace(sql, table, name, position=None):
+    """The Trace of one result column, or None when there is no query, no table or the query cannot be followed.
+    position: where the column stands in the result, for a column the query gave no name (AVG(rate) with no AS)."""
     if not sql or table is None:
         return None
-    return _trace(str(sql).strip().rstrip(";"), str(table.name), tuple(str(c) for c in table.columns), str(name))
+    return _trace(str(sql).strip().rstrip(";"), str(table.name), tuple(str(c) for c in table.columns), str(name), position)
 
 
 @functools.lru_cache(maxsize=512)
-def _trace(sql, table_name, columns, name):
-    known = {c.lower(): c for c in columns}
+def _top(sql, table_name, columns, name, position):
+    """The result column as the start of its tree of steps, or None when the query cannot be followed. A column is
+    found by its name; one the query did not name is found by where it stands."""
+    schema = {table_name: {c: "text" for c in columns}}
     try:
-        top = lineage(name, sql, dialect="duckdb", schema={table_name: {c: "text" for c in columns}})
-    except Exception:                                       # a query the reader cannot follow: read as written instead
+        return lineage(name, sql, dialect="duckdb", schema=schema)
+    except Exception:
+        pass
+    try:
+        tree = sqlglot.parse_one(sql, read="duckdb")
+        chosen = tree.expressions
+        if position is None or position >= len(chosen) or any(e.find(exp.Star) and not isinstance(e, exp.Alias) and e.is_star for e in chosen):
+            return None
+        given = f"arrawi_column_{position}"
+        chosen[position].replace(exp.alias_(chosen[position].unalias(), given))
+        return lineage(given, tree, dialect="duckdb", schema=schema)
+    except Exception:
+        return None
+
+
+@functools.lru_cache(maxsize=512)
+def _trace(sql, table_name, columns, name, position=None):
+    known = {c.lower(): c for c in columns}
+    top = _top(sql, table_name, columns, name, position)
+    if top is None:                                         # a query the reader cannot follow: read as written instead
         expressions = _written_as(sql, name)
         if not expressions:
             return Trace([], [known[name.lower()]] if name.lower() in known else [], name.lower() in known)
@@ -57,6 +81,121 @@ def _trace(sql, table_name, columns, name):
             expressions.append(inner.sql(dialect="duckdb"))
         waiting += node.downstream
     return Trace(expressions, leaves, as_is and len(leaves) == 1)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# How a column worked out from percentages is to be read. The file writes some columns with a % sign ("0.4%"), and the
+# table keeps their numbers as written: 0.4 there is 0.4 percentage points. What the query then does decides what its
+# result is, step by step, from the operation itself and never from how the query happens to be spelled:
+#   the same number passed on, rounded, averaged, added to its like, times 1          still points      (0.4 is 0.4%)
+#   points divided by 100, or times 0.01, either way round                            a fraction        (0.004 is 0.4%)
+#   one such column divided by another                                                a fraction        (0.5 is 50%)
+#   a fraction times 100                                                              points again
+#   points times another column and divided by that column again (a weighted average)  still points
+# Anything else (points times a count, points squared, a function Arrawi does not know) is left unresolved: Arrawi
+# then says nothing about percentages for that column, in place of guessing.
+POINTS, FRACTION, PLAIN, UNRESOLVED = "points", "fraction", "plain", "unresolved"
+_PASSED_ON = tuple(kind for kind in (getattr(exp, name, None) for name in (
+    "Alias", "Paren", "Neg", "Cast", "TryCast", "Round", "Abs", "Avg", "Min", "Max", "Sum", "Median", "Quantile",
+    "PercentileCont", "PercentileDisc", "AnyValue", "First", "Last", "Window", "Filter", "Distinct", "Nullif", "Floor", "Ceil")) if kind)
+
+
+class _Amount:
+    """What a step of the query holds: points to a power (1 for a percentage column, 0 once two of them are divided),
+    the other columns multiplied in or divided out, and the plain number it has been multiplied by."""
+
+    def __init__(self, points=0, others=None, times=1.0, number=False, added=1):
+        self.points, self.others, self.times, self.number = points, collections.Counter(others or {}), times, number
+        self.added = added                                  # how many of its like were added together: (a + b) / 2 is their average
+
+    def same_kind(self, other):
+        return self.points == other.points and self._others() == other._others() and math.isclose(self.times, other.times, rel_tol=1e-9)
+
+    def _others(self):
+        return {k: v for k, v in self.others.items() if v}
+
+
+def _amount(expression, node, signed):
+    """The _Amount of one expression inside one step of the query, or None when it cannot be said."""
+    if isinstance(expression, exp.Literal):
+        try:
+            return _Amount(times=float(expression.name), number=True) if not expression.is_string else None
+        except ValueError:
+            return None
+    if isinstance(expression, exp.Column):
+        wanted = (f"{expression.table}.{expression.name}" if expression.table else expression.name).lower()
+        inner = [n for n in node.downstream if str(n.name).replace('"', "").lower() == wanted]
+        return _amount_of(inner[0], signed) if len(inner) == 1 else None
+    if isinstance(expression, exp.Count):
+        return _Amount(others={expression.sql(): 1})
+    if isinstance(expression, (exp.Mul, exp.Div)):
+        a, b = _amount(expression.this, node, signed), _amount(expression.expression, node, signed)
+        if a is None or b is None or (isinstance(expression, exp.Div) and b.times == 0):
+            return None
+        sign = 1 if isinstance(expression, exp.Mul) else -1
+        others = collections.Counter(a.others)
+        for name, power in b.others.items():
+            others[name] += sign * power
+        return _Amount(a.points + sign * b.points, others, a.times * b.times if sign == 1 else a.times / b.times, a.number and b.number,
+                       max(a.added, b.added))
+    if isinstance(expression, (exp.Add, exp.Sub)):
+        a, b = _amount(expression.this, node, signed), _amount(expression.expression, node, signed)
+        if a is None or b is None:
+            return None
+        if a.number and b.number:
+            return _Amount(times=a.times + b.times if isinstance(expression, exp.Add) else a.times - b.times, number=True)
+        if a.number or b.number:                            # 100 - rate, rate + 0: still what the column is
+            return b if a.number else a
+        return _Amount(a.points, a.others, a.times, added=a.added + b.added) if a.same_kind(b) else None
+    if isinstance(expression, (exp.Coalesce, exp.Case)):
+        if isinstance(expression, exp.Coalesce):
+            parts = [expression.this] + list(expression.expressions)
+        else:
+            parts = [branch.args.get("true") for branch in expression.args.get("ifs") or []] + [expression.args.get("default")]
+        found = [_amount(part, node, signed) for part in parts if part is not None and not isinstance(part, exp.Null)]
+        named = [a for a in found if a is not None and not a.number]
+        if any(a is None for a in found) or not named or not all(a.same_kind(named[0]) for a in named):
+            return None
+        return named[0]
+    if isinstance(expression, _PASSED_ON) and expression.this is not None:
+        return _amount(expression.this, node, signed)
+    return None
+
+
+def _amount_of(node, signed):
+    if isinstance(node.expression, exp.Table):              # a column of the table itself
+        column = str(node.name).split(".")[-1].strip('"').lower()
+        return _Amount(points=1) if column in signed else _Amount(others={column: 1})
+    if isinstance(node.source, exp.Union) or isinstance(node.expression, exp.Union):   # the same column from several queries
+        found = [_amount_of(inner, signed) for inner in node.downstream]
+        return found[0] if found and all(a is not None and a.same_kind(found[0]) for a in found) else None
+    return _amount(node.expression, node, signed)
+
+
+def reading(sql, table, name, signed, position=None):
+    """How the numbers of one result column are to be read, given the table's columns written with a % sign (signed,
+    lower case): POINTS (0.4 is 0.4%), FRACTION (0.5 is 50%), PLAIN (no such column goes into it) or UNRESOLVED."""
+    signed = {str(c).lower() for c in signed}
+    if not signed or table is None:
+        return PLAIN
+    if not sql:                                             # no query: the result is the table's own columns
+        return POINTS if str(name).lower() in signed else PLAIN
+    found = trace(sql, table, name, position)
+    if not any(str(c).lower() in signed for c in found.columns):
+        return PLAIN
+    top = _top(str(sql).strip().rstrip(";"), str(table.name), tuple(str(c) for c in table.columns), str(name), position)
+    if top is None:                                         # the query could not be followed: only a column passed on as it is
+        return POINTS if found.as_is else UNRESOLVED
+    amount = _amount_of(top, signed)
+    if amount is None or amount.number or amount._others():
+        return UNRESOLVED
+    def times(wanted):                                      # as it is, or the average of the ones added together
+        return math.isclose(amount.times, wanted) or math.isclose(amount.times * amount.added, wanted)
+    if amount.points == 1:
+        return POINTS if times(1) else FRACTION if times(0.01) else UNRESOLVED
+    if amount.points == 0:
+        return FRACTION if times(1) else POINTS if times(100) else UNRESOLVED
+    return UNRESOLVED
 
 
 def worked_out(sql, table, name):

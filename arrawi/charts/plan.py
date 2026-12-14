@@ -150,8 +150,10 @@ class Plan:
         number, a list ...), so a file changed by hand is refused with the part named and never half drawn."""
         if not isinstance(values, dict):
             raise ChartProblem("the saved chart plan is not a record of names and values.")
-        values = dict(values)
+        values = {name: value for name, value in values.items() if value is not None}   # an empty part takes its usual value
         fields = {f.name: f for f in dataclasses.fields(cls)}
+        if "chart_type" not in values:
+            raise ChartProblem("the saved chart plan does not say which chart it is (chart_type).")
         size = values.get("size")
         if "size" in values:
             if not isinstance(size, (list, tuple)) or len(size) != 2 or not all(isinstance(n, int) and not isinstance(n, bool) for n in size):

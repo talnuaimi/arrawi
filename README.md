@@ -130,6 +130,7 @@ workings. In a notebook they are one click away under the card. `card.save("card
 `arrawi.Card.load("card.json", table=table)` brings it back.
 Without `table=` the card can still be reworded and redrawn, and its numbers are checked the same way: what the file
 said about percentages and currencies is saved with the card. A file that is not a saved card is refused with the part named.
+That saved meaning belongs to the saved result: a table given at loading is for the next `requery`, which brings its own.
 Each line of `card.checks` is a sentence, and it also carries a short code for its kind (`check.code`: `numbers`,
 `currency`, `length`, `language` and so on), so the kind of a check never depends on how the sentence is worded.
 
