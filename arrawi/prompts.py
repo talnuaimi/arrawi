@@ -1,8 +1,9 @@
 """What Arrawi asks the model, in one place. Each step fills a form; code checks the answer."""
+from . import words
 from .charts.choose import rules
 from .charts.plan import CHART_TYPES
 
-LANGUAGE_NAMES = {"en": "English", "ar": "Modern Standard Arabic"}
+LANGUAGE_NAMES = words.LANGUAGE_NAMES            # the list is in words.yaml
 
 
 def task_list():

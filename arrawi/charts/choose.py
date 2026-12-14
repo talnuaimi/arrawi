@@ -6,6 +6,7 @@ import os
 
 import yaml
 
+from .. import words
 from .plan import ChartProblem, Plan
 
 RULES_FILE = os.path.join(os.path.dirname(__file__), "chart_rules.yaml")
@@ -129,9 +130,8 @@ def _check_pie(plan, table, kinds, task):
 
 
 def _not_parts(column):
-    from .views.common import _NOT_ADDITIVE
-    name = str(column).lower()
-    return any(word in name for word in _NOT_ADDITIVE if word not in ("share", "percent", "pct", "نسبة"))
+    """An average, a rate or a price: not parts of a whole. A share is, so a column named for one may be a pie."""
+    return words.column_says(column, "not_additive") and not words.column_says(column, "parts_of_a_whole")
 
 
 def _from_shape(table, kinds):

@@ -48,4 +48,5 @@ Issues = "https://github.com/talnuaimi/arrawi/issues"
 include = ["arrawi*"]
 
 [tool.setuptools.package-data]
+"arrawi" = ["*.yaml"]
 "arrawi.charts" = ["*.yaml", "fonts/*.ttf", "fonts/OFL.txt"]

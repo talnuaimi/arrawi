@@ -11,6 +11,7 @@ from .model import call
 from .problem import ArrawiProblem
 from .table import LONGEST_NOTE, clip, number_for_model
 from .prompts import ANALYST, LANGUAGE_NAMES, WRITER, analyst_form, task_list, writer_form
+from . import words
 from .terms import glossary, steady, term_problems
 
 ROWS_TO_WRITER = 60
@@ -143,8 +144,9 @@ def tidy(text, card):
     return _without_about(text)
 
 
-_FULL_NUMBER = r"(?:(?:AED|SAR|QAR|KWD|BHD|OMR|EGP|USD|EUR|GBP)\s?)?(\d{1,3}(?:,\d{3})+|\d{4,})(\.\d+)?(?![\d,]|\.\d|\s?(?:%|٪|percent|k\b|m\b|bn?\b|thousand|million|billion|ألف|آلاف|مليون|ملايين|مليار|بالمئة|بالمائة|في المئة|في المائة))"
-_ABOUT = re.compile(r"(?:(?<![\u0621-\u064A])(?:نحو|حوالي|قرابة)|\b(?:about|around|roughly|approximately))\s+(?=" + _FULL_NUMBER + ")", re.I)
+_FULL_NUMBER = (r"(?:(?:" + words.CODE + r")\s?)?(\d{1,3}(?:,\d{3})+|\d{4,})(\.\d+)?(?![\d,]|\.\d|\s?(?:" + words.PERCENT + "|"
+                + "|".join(re.escape(w) + (r"\b" if w.isascii() else "") for w in sorted(words.SCALES, key=len, reverse=True)) + "))")
+_ABOUT = re.compile(r"(?:(?<![\u0621-\u064A])(?:" + words.ABOUT_AR + r")|\b(?:" + words.ABOUT_EN + r"))\s+(?=" + _FULL_NUMBER + ")", re.I)
 
 
 def _without_about(text):
@@ -423,9 +425,6 @@ def _text_or_none(value):
     return None if value is None or not str(value).strip() else str(value)
 
 
-YEAR_NAME = re.compile(r"(year|yr|سنة|السنة|عام|العام)", re.IGNORECASE)
-
-
 def _whole_values(result):
     """The whole numbers in the result's number columns, as the card's tables write them with separators, and whether
     the result holds years (a date column, a number column named for years, or a first column of different whole
@@ -443,7 +442,7 @@ def _whole_values(result):
             has_years = True
             continue
         if pd.api.types.is_numeric_dtype(series) and not pd.api.types.is_bool_dtype(series):
-            if YEAR_NAME.search(str(column)):
+            if words.column_says(column, "year"):
                 has_years = True
                 continue
             for v in series.dropna().head(5000):
@@ -455,12 +454,7 @@ def _whole_values(result):
     return values, has_years
 
 
-YEAR_WORDS = {"in", "since", "from", "to", "until", "year", "years", "of", "during", "by", "between", "and", "or", "before", "after",
-              "في", "عام", "سنة", "منذ", "حتى", "بين", "إلى", "الى", "من", "و", "قبل", "بعد", "العام"}
-MONTH_WORDS = {m for names in (["January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
-                                "November", "December"], ["Jan", "Feb", "Mar", "Apr", "Jun", "Jul", "Aug", "Sep", "Sept", "Oct", "Nov", "Dec"],
-                               ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"])
-               for m in names}
+YEAR_WORDS, MONTH_WORDS = words.BEFORE_A_YEAR, words.MONTH_NAMES            # the lists are in words.yaml
 
 
 def _with_separators(text, result, extra=()):

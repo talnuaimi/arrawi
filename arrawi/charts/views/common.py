@@ -4,6 +4,7 @@ import difflib
 
 import pandas as pd
 
+from ... import words
 from .. import language
 from ..columns import as_dates, as_numbers, documented, label_text, natural_order
 from ..plan import ChartProblem
@@ -232,12 +233,9 @@ def apply_sort(plan, names, totals, kind, value_column, category_column, documen
     return ordered
 
 
-_NOT_ADDITIVE = ("avg", "average", "mean", "median", "rate", "ratio", "percent", "pct", "share", "per_", "_per", "price", "متوسط", "معدل", "نسبة")
-
-
 def check_other_is_honest(plan, value_column):
     """other=True adds hidden bars together, which is honest only for sums and counts."""
-    if plan.other and any(word in str(value_column).lower() for word in _NOT_ADDITIVE):
+    if plan.other and words.column_says(value_column, "not_additive"):
         raise ChartProblem(f"other=True adds the hidden bars together, which is only honest for sums and counts, and {value_column!r} looks like an "
                            "average, a rate or a share. Leave other= out: the card then says how many are hidden.")
 

@@ -15,6 +15,7 @@ import numpy
 import pandas as pd
 import sqlglot
 
+from . import words
 from .model import ArrawiProblem
 
 _NAME_HEADERS = ("column_name", "column", "name", "field", "field_name", "variable", "اسم_العمود", "العمود")
@@ -434,13 +435,12 @@ _ARABIC_DIGITS = "'٠١٢٣٤٥٦٧٨٩٬٫', '0123456789,.'"       # ١٢٣ is 
 
 
 EXACT_DIGITS = 15              # a number with more digits than this cannot be kept exactly as a decimal number
-_TEXT_TYPES = ("text", "string", "str", "varchar", "char", "identifier", "id", "code", "category", "نص", "معرف", "معرّف", "رمز", "فئة")
 
 
 def _kept_as_text(documentation):
     """The columns the documentation says are text, identifiers or categories (dataType): they are never read as numbers."""
     return {str(column).lower() for column, entry in (documentation or {}).items()
-            if str(entry.get("dataType", "")).strip().lower() in _TEXT_TYPES}
+            if words.data_type(entry.get("dataType")) == "text"}
 
 
 def _numbers_in_text(connection, name, keep=()):
@@ -472,8 +472,7 @@ def _numbers_in_text(connection, name, keep=()):
               "which cannot be kept exactly as numbers, so " + ("it is" if len(long) == 1 else "they are") + " kept as text (as identifiers are).")
 
 
-_UNITS = ("%", "٪", "$", "€", "£", "¥", "₹", "aed", "sar", "qar", "kwd", "bhd", "omr", "egp", "jod", "usd", "eur", "gbp", "dhs", "dh",
-          "د.إ", "ر.س", "ر.ق", "د.ك", "د.ب", "ر.ع", "ج.م", "درهم", "ريال", "دينار", "جنيه")
+_UNITS = words.UNIT_MARKS            # the list is in words.yaml
 _NUMBER_PART = r"[-+]?[0-9][0-9,]*([.][0-9]+)?"
 
 

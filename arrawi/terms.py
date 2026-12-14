@@ -19,9 +19,6 @@ TERMS = [
      "note": "a flat is a home (an apartment); \"flat sales\" are sales of flats (مبيعات الشقق), never sales that are not moving"},
 ]
 
-ABOUT = ("نحو", "حوالي", "قرابة", "تقريبا", "تقريباً")
-
-
 def terms_in(text):
     """The terms whose English is in the text (a question, a query, the data's own values, English words to translate)."""
     text = str(text or "")

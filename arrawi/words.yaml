@@ -1,0 +1,115 @@
+# Every word list Arrawi's own code uses, in one place. Open it, read it, add to it.
+#
+# Arrawi reads these words to recognise things without asking the model: a column named "year" holds years,
+# "fell by 120" may be written for -120, "AED" is money. Nothing here belongs to one dataset. A word that only
+# makes sense for your data (a term of your trade and its Arabic) goes in your own terms file: Table(terms=...).
+#
+# Capital and small letters are the same. In a column name, words are read one at a time:
+# sale_year, "Sale Year" and saleYear all hold the word "year"; a plural s is allowed (years).
+
+# ----------------------------------------------------------------------------------------------------------------------
+# Column names. What a column is, read from its name. The values are checked too (see arrawi/kinds.py):
+# a column named year must hold whole numbers from 1900 to 2100, a latitude must be from -90 to 90, and so on.
+column_names:
+  year: [year, yr, سنة, السنة, عام, العام]
+  latitude: [lat, latitude, خط العرض, العرض الجغرافي]
+  longitude: [lon, lng, long, longitude, خط الطول, الطول الجغرافي]
+  country: [country, nation, دولة, الدولة, بلد, البلد]
+  city: [city, town, municipality, مدينة, المدينة, بلدية, البلدية]
+  # A part of time, drawn in its own order (hour 0, 1, 2 ... 23), not as a measurement.
+  clock: [hour, hr, month, mon, day, weekday, dow, week, quarter, qtr, minute, ساعة, الساعة, شهر, الشهر, يوم, اليوم, أسبوع, الأسبوع, ربع, الربع]
+  # A percentage or a share: its numbers may be written with a % sign.
+  share: [percent, percentage, pct, share, rate, ratio, growth, change, "%", "٪", نسبة, حصة, معدل, تغير]
+  # An average, a rate or a price: adding its rows together means nothing, so no pie and no "Other" bar.
+  not_additive: [avg, average, mean, median, rate, ratio, percent, percentage, pct, share, per, price, متوسط, معدل, نسبة]
+  # A share is still a part of a whole, so these are taken out of not_additive when a pie is considered.
+  parts_of_a_whole: [share, percent, percentage, pct, نسبة]
+  # An identifier is a name, not a measurement, even when it is written in digits (a licence number, a plot code).
+  identifier:
+    last_word: [id, ids, code, "no", num, number, key, ref, reference, licence, license, plot, permit, phone, zip, postcode, رقم, الرقم, معرف, معرّف]
+    first_word: [id, code, رقم, رمز, كود, معرف, معرّف]
+
+# ----------------------------------------------------------------------------------------------------------------------
+# The dataType column of your documentation. What you write there wins over anything Arrawi guesses.
+data_types:
+  date: [date, time, timestamp, datetime, تاريخ]
+  text: [text, string, str, varchar, char, category, categorical, id, identifier, code, نص, معرف, معرّف, رمز, فئة]
+  number: [number, numeric, int, integer, float, double, decimal, bigint, رقمي, رقم]
+  year: [year, سنة, عام]
+  percentage: [percent, percentage, "%", نسبة, نسبة مئوية]
+  latitude: [latitude, lat, خط العرض]
+  longitude: [longitude, lon, lng, خط الطول]
+  country: [country, دولة, بلد]
+  city: [city, مدينة]
+
+# ----------------------------------------------------------------------------------------------------------------------
+# Numbers in a sentence.
+numbers:
+  percent_signs: ["%", "٪", percent, per cent, بالمئة, بالمائة, في المئة, في المائة]
+  scales:
+    1000: [k, thousand, ألف, آلاف]
+    1000000: [m, mn, million, millions, مليون, ملايين]
+    1000000000: [b, bn, billion, billions, مليار, مليارات]
+  # "about" before a number written out to its last digit is dropped: "about 4,197,837" is not about.
+  about_before_a_number:
+    en: [about, around, roughly, approximately]
+    ar: [نحو, حوالي, قرابة]
+  # A four-digit number after one of these is a year and gets no comma: "in 2026", "بين 1955 و 2005".
+  before_a_year:
+    en: [in, since, from, to, until, year, years, of, during, by, between, and, or, before, after]
+    ar: [في, عام, سنة, منذ, حتى, بين, إلى, الى, من, و, قبل, بعد, العام]
+
+# ----------------------------------------------------------------------------------------------------------------------
+# Words that say a number is the size of a fall, a loss or a gap: "fell by 120" may be written for -120.
+# In English a * stands for any ending (drop* is drop, drops, dropped). An Arabic word is found inside longer words.
+fall_words:
+  en: [fell, fall, falls, fallen, falling, drop*, declin*, decreas*, loss, losses, lost, lose, loses, losing, down, lower*, less, fewer,
+       below, under, negative, minus, deficit, shortfall, shrank, shrunk, shrink*, reduc*, cut, cuts, behind, short, worse, slump*,
+       dip*, slid*, contract*, debt, owe, owes, owed, discount*, cheaper, smaller, slower, weaker, colder]
+  ar: [خفض, خفاض, تراجع, هبط, هبوط, خسار, خسائر, خسر, أقل, اقل, أدنى, سالب, ناقص, عجز, نقص, تقلص, دون, تحت, أرخص, أصغر]
+
+# ----------------------------------------------------------------------------------------------------------------------
+# Money. Each line: the words, codes and signs, and the currencies they may stand for.
+# "riyal" alone does not say which country's, so it stands for several.
+money:
+  - {words: [aed], currencies: [AED]}
+  - {words: [dirham, dirhams, درهم, دراهم, درهما, درهماً], currencies: [AED, MAD]}
+  - {words: [mad], currencies: [MAD]}
+  - {words: [sar], currencies: [SAR]}
+  - {words: [qar], currencies: [QAR]}
+  - {words: [omr], currencies: [OMR]}
+  - {words: [riyal, riyals, ريال, ريالات, ريالا, ريالاً], currencies: [SAR, QAR, OMR, YER]}
+  - {words: [rial, rials], currencies: [OMR, YER, IRR]}
+  - {words: [kwd], currencies: [KWD]}
+  - {words: [bhd], currencies: [BHD]}
+  - {words: [jod], currencies: [JOD]}
+  - {words: [dinar, dinars, دينار, دنانير], currencies: [KWD, BHD, JOD, IQD, TND, DZD, LYD]}
+  - {words: [egp], currencies: [EGP]}
+  - {words: [جنيه, جنيهات], currencies: [EGP, GBP, SDG]}
+  - {words: [usd, dollar, dollars, "$", دولار, دولارات], currencies: [USD]}
+  - {words: [eur, euro, euros, "€", يورو], currencies: [EUR]}
+  - {words: [gbp, sterling, "£"], currencies: [GBP]}
+# Marks beside a number in the file itself ("45%", "AED 1200", "1200 د.إ"): the column is read as numbers.
+unit_marks: ["%", "٪", "$", "€", "£", "¥", "₹", aed, sar, qar, kwd, bhd, omr, egp, jod, usd, eur, gbp, dhs, dh,
+             د.إ, ر.س, ر.ق, د.ك, د.ب, ر.ع, ج.م, درهم, ريال, دينار, جنيه]
+
+# ----------------------------------------------------------------------------------------------------------------------
+# The calendar.
+months:
+  en: [January, February, March, April, May, June, July, August, September, October, November, December]
+  en_short: [Jan, Feb, Mar, Apr, May, Jun, Jul, Aug, Sep, Oct, Nov, Dec]
+  ar: [يناير, فبراير, مارس, أبريل, مايو, يونيو, يوليو, أغسطس, سبتمبر, أكتوبر, نوفمبر, ديسمبر]
+  ar_levant: [كانون الثاني, شباط, آذار, نيسان, أيار, حزيران, تموز, آب, أيلول, تشرين الأول, تشرين الثاني, كانون الأول]
+days:                       # the week starts on Monday
+  en: [Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday]
+  en_short: [Mon, Tue, Wed, Thu, Fri, Sat, Sun]
+  ar: [الاثنين, الثلاثاء, الأربعاء, الخميس, الجمعة, السبت, الأحد]
+
+# ----------------------------------------------------------------------------------------------------------------------
+# Categories that go last in an ordered chart, whatever their size.
+last_categories: [other, others, unknown, missing, none, أخرى, غير معروف, مفقود]
+
+# The languages Arrawi answers in, as the model is told them.
+languages:
+  en: English
+  ar: Modern Standard Arabic

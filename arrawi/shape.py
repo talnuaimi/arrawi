@@ -8,12 +8,12 @@ import re
 
 import duckdb
 
+from . import words
 from .charts.language import ARABIC_LETTERS
 
 PAIR_CANDIDATES = 8          # the columns tried two at a time when no one column tells the rows apart
 LONGEST_SPELLING_CHECK = 5000  # a text column with more different values than this is not checked for names written two ways
 EXAMPLES = 2                 # names written two ways shown for each column
-_ID_WORDS = re.compile(r"(^|_|\b)(id|ids|no|num|number|code|key|ref|reference|رقم|معرف|معرّف|الرقم)($|_|\b)", re.IGNORECASE)
 
 
 def _q(column):
@@ -63,18 +63,18 @@ def _candidates(table, con, rows):
 def _key(table, con, rows, with_data, found):
     candidates = _candidates(table, con, rows)
     unique = [c for c, (distinct, filled) in candidates.items() if distinct == with_data and filled == with_data
-              and (table.kind(c) != "number" or _ID_WORDS.search(str(c)))]      # a count such as pop differs on every row by chance
+              and (table.kind(c) != "number" or words.column_says(c, "identifier"))]      # a count such as pop differs on every row by chance
     if unique:
-        found["key"] = [sorted(unique, key=lambda c: (not _ID_WORDS.search(str(c)), table.columns.index(c)))[0]]
+        found["key"] = [sorted(unique, key=lambda c: (not words.column_says(c, "identifier"), table.columns.index(c)))[0]]
         return
     near = [c for c, (distinct, filled) in candidates.items()
-            if _ID_WORDS.search(str(c)) and filled == with_data and with_data * 0.99 <= distinct < with_data]
+            if words.column_says(c, "identifier") and filled == with_data and with_data * 0.99 <= distinct < with_data]
     if near:
         column = near[0]
         found["near_key"] = {"column": column, "repeated": with_data - candidates[column][0]}
         return
     tried = sorted((c for c, (distinct, filled) in candidates.items() if 1 < distinct < with_data and filled == with_data
-                    and (table.kind(c) != "number" or _ID_WORDS.search(str(c)) or distinct <= 100)),
+                    and (table.kind(c) != "number" or words.column_says(c, "identifier") or distinct <= 100)),
                    key=lambda c: -candidates[c][0])[:PAIR_CANDIDATES]
     pairs = []
     for i, first in enumerate(tried):

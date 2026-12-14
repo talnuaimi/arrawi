@@ -6,16 +6,15 @@ import numpy as np
 import pandas as pd
 
 from .charts.language import ARABIC_LETTERS, normalise_digits
+from . import words
 from .markup import plain
 
 _LATIN = re.compile(r"[A-Za-z]")
-_SCALES = {"k": 1e3, "thousand": 1e3, "ألف": 1e3, "آلاف": 1e3, "m": 1e6, "mn": 1e6, "million": 1e6, "millions": 1e6, "مليون": 1e6,
-           "ملايين": 1e6, "b": 1e9, "bn": 1e9, "billion": 1e9, "billions": 1e9, "مليار": 1e9, "مليارات": 1e9}
-_NUMBER = re.compile(r"(?:(?<![A-Za-z0-9_.,])|(?<=AED)|(?<=SAR)|(?<=QAR)|(?<=KWD)|(?<=BHD)|(?<=OMR)|(?<=EGP)|(?<=USD)|(?<=EUR)|(?<=GBP))(-?\d{1,3}(?:,\d{3})+(?:\.\d+)?|-?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+(?![A-Za-z0-9]))?)(\s?(?:%|٪|percent\b|per cent\b|بالمئة|بالمائة|في المئة|في المائة))?(?:\s?(k|m|mn|b|bn|thousand|millions?|billions?|"
-                     r"ألف|آلاف|مليون|ملايين|مليار|مليارات)(?![A-Za-z]))?", re.I)
+_NUMBER = re.compile(r"(?:(?<![A-Za-z0-9_.,])|" + "|".join(f"(?<={code})" for code in words.CURRENCY_CODES) + r")"
+                     r"(-?\d{1,3}(?:,\d{3})+(?:\.\d+)?|-?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+(?![A-Za-z0-9]))?)"
+                     r"(\s?(?:" + words.PERCENT + r"))?(?:\s?(" + words.SCALE + r")(?![A-Za-z]))?", re.I)
 PAIRED_ROWS = 12          # comparisons are checked between the first 12 rows (and the last 3) of a long result
 FREE_NUMBERS = 10          # whole numbers up to this may count rows ("the top 3", "2 of the 5 areas") without being in the result
-_SHARE_NAMES = ("percent", "pct", "share", "rate", "ratio", "growth", "change", "%", "٪", "نسبة", "حصة", "معدل", "تغير")
 
 
 _WORD = re.compile(r"[^\W\d_]+")
@@ -46,11 +45,7 @@ def language_of(text, names=()):
 
 _SENTENCE_END = re.compile(r"[.!?؟](?=\s|$)|\n")
 # Words that say a number is the size of a fall, a loss or a gap: "fell by 120" may be written for -120.
-_DOWN_WORDS = re.compile(
-    r"\b(?:fell|falls?|fallen|falling|drop\w*|declin\w*|decreas\w*|loss(?:es)?|lost|los(?:e|es|ing)|down|lower\w*|less|fewer|below|under|"
-    r"negative|minus|deficit|shortfall|shrank|shrunk|shrink\w*|reduc\w*|cut|cuts|behind|short|worse|slump\w*|dip\w*|slid\w*|"
-    r"contract\w*|debt|owe[sd]?|discount\w*|cheaper|smaller|slower|weaker|colder)\b"
-    r"|خفض|خفاض|تراجع|هبط|هبوط|خسار|خسائر|خسر|أقل|اقل|أدنى|سالب|ناقص|عجز|نقص|تقلص|دون|تحت|أرخص|أصغر", re.I)
+_DOWN_WORDS = words.FALL                 # the list is in words.yaml
 
 
 def sentences(text):
@@ -76,7 +71,7 @@ def _numbers_at(text):
         entry = {"written": match.group(0).strip(), "digits": written, "percent": bool(percent), "scale": scale,
                  "sentence": text[begin:close.end() if close else len(text)]}
         value = float(written.replace(",", ""))
-        factor = _SCALES.get((scale or "").lower(), 1)
+        factor = words.SCALES.get((scale or "").lower(), 1)
         if "e" in written.lower():                           # 1.2e9: right to the digits that are written
             digits = written.lower().split("e")[0].lstrip("-")
             decimals = len(digits.split(".")[1]) if "." in digits else 0
@@ -135,14 +130,14 @@ def _finite(parts):
 def _is_share(name, column):
     """A result column whose numbers may be written with a % sign: its name says so (share, percent, rate ...),
     or its numbers are fractions no larger than 100. A column of counts or prices is not a percentage."""
-    if any(word in str(name).lower() for word in _SHARE_NAMES):
+    if words.column_says(name, "share"):
         return True
     return len(column) > 0 and bool(np.all(np.abs(column) <= 100)) and bool(np.any(column != np.round(column)))
 
 
 def _named_share(name):
     """A column whose name says its numbers are shares or percentages."""
-    return any(word in str(name).lower() for word in _SHARE_NAMES)
+    return words.column_says(name, "share")
 
 
 def sources(result, extra=(), asked=(), totals=(), percent_columns=None):
@@ -309,20 +304,7 @@ def unsourced_numbers(text, result, extra=(), counts=(), totals=(), percent_colu
 
 
 # Money. A word or code and the currencies it may stand for: "riyal" alone does not say which country's.
-_MONEY = {
-    "aed": {"AED"}, "dirham": {"AED", "MAD"}, "dirhams": {"AED", "MAD"}, "درهم": {"AED", "MAD"}, "دراهم": {"AED", "MAD"},
-    "درهما": {"AED", "MAD"}, "درهماً": {"AED", "MAD"}, "mad": {"MAD"},
-    "sar": {"SAR"}, "qar": {"QAR"}, "omr": {"OMR"}, "riyal": {"SAR", "QAR", "OMR", "YER"}, "riyals": {"SAR", "QAR", "OMR", "YER"},
-    "rial": {"OMR", "YER", "IRR"}, "rials": {"OMR", "YER", "IRR"}, "ريال": {"SAR", "QAR", "OMR", "YER"}, "ريالات": {"SAR", "QAR", "OMR", "YER"},
-    "ريالا": {"SAR", "QAR", "OMR", "YER"}, "ريالاً": {"SAR", "QAR", "OMR", "YER"},
-    "kwd": {"KWD"}, "bhd": {"BHD"}, "jod": {"JOD"}, "dinar": {"KWD", "BHD", "JOD", "IQD", "TND", "DZD", "LYD"},
-    "dinars": {"KWD", "BHD", "JOD", "IQD", "TND", "DZD", "LYD"}, "دينار": {"KWD", "BHD", "JOD", "IQD", "TND", "DZD", "LYD"},
-    "دنانير": {"KWD", "BHD", "JOD", "IQD", "TND", "DZD", "LYD"},
-    "egp": {"EGP"}, "جنيه": {"EGP", "GBP", "SDG"}, "جنيهات": {"EGP", "GBP", "SDG"},
-    "usd": {"USD"}, "dollar": {"USD"}, "dollars": {"USD"}, "$": {"USD"}, "دولار": {"USD"}, "دولارات": {"USD"},
-    "eur": {"EUR"}, "euro": {"EUR"}, "euros": {"EUR"}, "€": {"EUR"}, "يورو": {"EUR"},
-    "gbp": {"GBP"}, "sterling": {"GBP"}, "£": {"GBP"},
-}
+_MONEY = words.MONEY                     # the list is in words.yaml
 _MONEY_WORD = re.compile(r"[$€£]|[^\W\d_]+")
 
 
