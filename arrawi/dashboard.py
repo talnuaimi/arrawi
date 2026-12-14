@@ -34,7 +34,8 @@ class TextCard:
 
     def __init__(self, text, lang=None):
         self.text = str(text)
-        self.lang = lang or language_of(plain(self.text)) or "en"
+        from .card import _language
+        self.lang = _language(lang) or language_of(plain(self.text)) or "en"
 
     def html(self, size=(1, 1)):
         direction = "rtl" if self.lang == "ar" else "ltr"

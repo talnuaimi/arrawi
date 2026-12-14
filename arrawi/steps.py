@@ -54,8 +54,9 @@ def analyse(card, correction=None):
         try:
             result, warnings, facts = guard.run(card.sql, card.source)
         except guard.QueryProblem as found:
-            problem = str(found)
-            message += f"\nYour query could not be used: {problem}\nWrite the plan and query again.\n"
+            problem = str(found)                           # the person sees the reason in full; the model only what it may know
+            told = problem if card.context.get("stats", True) else guard.without_cells(problem, card.sql, card.source)
+            message += f"\nYour query could not be used: {told}\nWrite the plan and query again.\n"
             continue
         no_match = [w for w in warnings if "matches no rows" in w or "returned no rows" in w]
         if no_match and attempt == 0:
@@ -116,7 +117,7 @@ def write(card):
         problems = word_problems(card)
         if not problems:
             break
-        message += "\nYour last answer could not be used: " + " ".join(problems) + "\nWrite it again.\n"
+        message += "\nYour last answer could not be used: " + " ".join(for_model(problems, card)) + "\nWrite it again.\n"
     wrong_language = f"The text is not in {LANGUAGE_NAMES[card.answer_in]}."
     if wrong_language in problems:                      # one more try, then a plain refusal: never a card in the wrong language
         reply, record = call("writer", system, message + f"\nWrite every word in {LANGUAGE_NAMES[card.answer_in]}.\n", writer_form())
@@ -127,6 +128,8 @@ def write(card):
         if wrong_language in problems:
             raise ArrawiProblem(f"the model wrote in another language, not {LANGUAGE_NAMES[card.answer_in]}, three times. "
                                 "Try again; if it keeps happening, try another model with arrawi.use(model=...).")
+    if card.unit and money_problems((card.unit,), card):   # a currency the data does not name never goes on the chart's numbers
+        card.unit = None
     problems = _within_words(card, problems)
     card.checks = [c for c in card.checks if not c.startswith(WORD_CHECKS)]
     card.checks += problems
@@ -198,6 +201,27 @@ def _expressions_for(sql, name):
     return found
 
 
+def percent_points(card):
+    """The positions of the result's columns that are percentages already, as the file writes them: the table read
+    "0.4%" as 0.4 and kept the sign in table.units, so 0.4 is 0.4% and never 40%. A column counts when it is such a
+    column as it is, or the query takes it without dividing or multiplying (its average, its highest)."""
+    result, table = card.result, card.source
+    units = getattr(table, "units", None) or {}
+    signed = {str(c).lower() for c, unit in units.items() if any(str(sign) in str(unit) for sign in words.WORDS["numbers"]["percent_signs"])}
+    if result is None or not signed:
+        return set()
+    found = set()
+    for position in range(result.shape[1]):
+        name = str(result.columns[position])
+        expressions = _expressions_for(str(card.sql or ""), name)
+        if not expressions:
+            if name.lower() in signed:
+                found.add(position)
+        elif all(not re.search(r"[*/]", e) and any(w.lower() in signed for w in re.findall(r"[^\W\d]\w*", e)) for e in expressions):
+            found.add(position)
+    return found
+
+
 def percent_columns(card):
     """The positions of the result's columns whose own numbers may be written with a % sign.
 
@@ -220,7 +244,7 @@ def percent_columns(card):
 
     def from_percent(expression):
         """The expression uses a percentage column, or a name that says share or rate, or multiplies by 100."""
-        if re.search(r"(?<![\w.])100(?:\.0+)?(?![\w.])", expression):
+        if re.search(r"\*\s*100(?:\.0+)?(?![\w.])|(?<![\w.])100(?:\.0+)?\s*\*", expression):   # times 100, not plus 100
             return True
         words = re.findall(r"[^\W\d]\w*", expression)
         return any(own_percent(columns[w.lower()]) if w.lower() in columns else (table is None and _named_share(w)) for w in words)
@@ -244,26 +268,30 @@ def percent_columns(card):
     return found
 
 
-def data_says(card):
+def data_says(card, sent_only=False):
     """Everything the data says about itself, as text, for the currency check: column names, documentation, units,
-    the question and the query."""
+    the question and the query. sent_only: only what the model was sent, so with documentation=False nothing the
+    documentation says."""
     parts = [str(card.question or ""), str(card.sql or "")]
     if card.result is not None:
         parts += [str(c) for c in card.result.columns]
     table = card.source
     if table is not None:
         parts += [str(c) for c in table.columns] + [str(u) for u in (getattr(table, "units", {}) or {}).values()]
+        if sent_only and not card.context.get("documentation", True):
+            return " ".join(parts)
         for entry in (getattr(table, "documentation", {}) or {}).values():
             parts += [str(v) for v in entry.values() if v] if isinstance(entry, dict) else [str(entry)]
     return " ".join(parts)
 
 
-def missing_numbers(text, card, more=()):
-    """The numbers in the text that the card's result and facts do not account for, as written."""
+def missing_numbers(text, card, more=(), more_percent=()):
+    """The numbers in the text that the card's result and facts do not account for, as written. more: other plain
+    numbers the text may use; more_percent: other percentages it may use, as percentages only."""
     asked = _asked_numbers(card)
     return unsourced_numbers(text, card.result, extra_numbers(card) + asked + list(more), counts=asked,
                              totals=[card.facts.get("rows_in_table"), card.facts.get("rows_used"), _rows_with_data(card)],
-                             percent_columns=percent_columns(card))
+                             percent_columns=percent_columns(card), percent_points=percent_points(card), extra_percent=more_percent)
 
 
 def money_problems(texts, card):
@@ -275,6 +303,19 @@ def money_problems(texts, card):
         return []
     says = f"The data says {', '.join(sorted(known))}." if known else "The data names no currency: leave the currency out."
     return ["Currency not in the data: " + ", ".join(dict.fromkeys(wrong)) + ". " + says]
+
+
+def for_model(problems, card):
+    """The check's findings as the model may read them. The check knows the documentation even when the ask was made
+    with documentation=False; the model was not sent it, so a currency only the documentation names is not said."""
+    told = []
+    for problem in problems:
+        if problem.startswith("Currency not in the data") and "The data says" in problem:
+            sent = unsourced_currencies("", data_says(card, sent_only=True))[1]
+            head = problem.split(" The data says")[0]
+            problem = head + (f" The data says {', '.join(sorted(sent))}." if sent else " Leave the currency out.")
+        told.append(problem)
+    return told
 
 
 def _within_words(card, problems):
@@ -301,7 +342,8 @@ def sent_to(step, card, described=False):
     can see which of documentation= and stats= was really in play. The full messages are in card.log.
 
     documentation=False: no step is sent the documentation. stats=False: no step is sent facts about the table's
-    values (ranges, common values, the date range, spelling hints on a retry). Always sent: column names and kinds,
+    values (ranges, common values, the date range, spelling hints on a retry). Always sent: column names and kinds
+    (a kind includes the % or currency sign a file writes on a column of numbers),
     the number of rows, and to the writer the result of the query."""
     documentation, stats = card.context.get("documentation", True), card.context.get("stats", True)
     if step == "analyst":
@@ -404,7 +446,7 @@ def word_problems(card):
             missing += missing_numbers(part, card)
         if missing:
             problems.append(NOT_FOUND + ", ".join(dict.fromkeys(missing)) + ".")
-        problems += money_problems((card.title, card.subtitle, card.text), card)
+        problems += money_problems((card.title, card.subtitle, card.text, card.unit or ""), card)   # the chart's unit too
     if any(part and language_of(markup.plain(part), _names_in(card.result)) not in (None, card.answer_in)
            for part in (card.title, card.text)):                # the title too: never an English headline over Arabic words
         problems.append(f"The text is not in {LANGUAGE_NAMES[card.answer_in]}.")

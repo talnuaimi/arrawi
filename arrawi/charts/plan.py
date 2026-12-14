@@ -133,6 +133,10 @@ class Plan:
     given: list = dataclasses.field(default_factory=list)          # the options you set yourself, in the order you set them
 
     # ------------------------------------------------------------------------------------------------------------------
+    def __post_init__(self):
+        if self.lang not in ("en", "ar"):                    # a plan read from a file too: the language is written into the page
+            raise ChartProblem(f"lang={self.lang!r} is not a language Arrawi writes. Use 'en' or 'ar'.")
+
     def to_dict(self):
         return {k: (list(v) if isinstance(v, tuple) else v) for k, v in dataclasses.asdict(self).items()}
 

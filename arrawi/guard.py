@@ -62,22 +62,35 @@ def check(sql, table):
         name = function.sql_name() if not isinstance(function, exp.Anonymous) else str(function.this)
         if _BLOCKED_FUNCTIONS.match(name or ""):
             problems.append(f"the query uses {name}, which Arrawi does not allow.")
+    made = _made_in_query(tree)
     for node in tree.find_all((exp.EQ, exp.NEQ)):
         column, value = node.this, node.expression
         if isinstance(value, exp.Column) and isinstance(column, exp.Literal):
             column, value = value, column
-        if isinstance(column, exp.Column) and isinstance(value, exp.Literal) and value.is_string:
+        if isinstance(column, exp.Column) and isinstance(value, exp.Literal) and value.is_string and column.name.lower() not in made:
             known = table.values_of(column.name)
             if known is not None and value.this not in known:
                 warnings.append(_unknown_value(value.this, column.name, known, isinstance(node, exp.NEQ) != _negated(node)))
     for node in tree.find_all(exp.In):
         column = node.this
-        if isinstance(column, exp.Column):
+        if isinstance(column, exp.Column) and column.name.lower() not in made:
             known = table.values_of(column.name)
             for value in node.expressions:
                 if known is not None and isinstance(value, exp.Literal) and value.is_string and value.this not in known:
                     warnings.append(_unknown_value(value.this, column.name, known, _negated(node)))
     return problems, warnings
+
+
+def _made_in_query(tree):
+    """The names the query gives to something it works out (UPPER(area) AS area, a count AS area). A value compared
+    with such a name is compared with what the query made, not with the table's column, so the table's own values
+    say nothing about it."""
+    made = set()
+    for alias in tree.find_all(exp.Alias):
+        inner = alias.this
+        if not (isinstance(inner, exp.Column) and inner.name.lower() == alias.alias.lower()):
+            made.add(alias.alias.lower())
+    return made
 
 
 def _negated(node):
@@ -93,7 +106,7 @@ def _unknown_value(value, column, known, leaves_out):
     """The warning for a text value the column does not have. A filter that keeps only that value matches no rows;
     a filter that leaves it out (<>, NOT IN) changes nothing, which is said differently and does not call for a new query."""
     if leaves_out:
-        return f"'{value}' is not a value of {column}, so leaving it out changes nothing.{_hint(value, known)}"
+        return f"'{value}' is not a value of {column}, so leaving it out changes nothing among the rows that have a {column}.{_hint(value, known)}"
     return f"'{value}' is not a value of {column}, so it matches no rows.{_hint(value, known)}"
 
 
@@ -119,6 +132,22 @@ _HINT = re.compile(r" (Did you mean '|Its values are: |Close values: ).*$", re.S
 def without_values(warning):
     """A warning without the column's real values in it (the "did you mean" part), for an ask made with stats=False."""
     return _HINT.sub("", warning)
+
+
+_QUOTED = re.compile(r"'[^']*'|\"[^\"]*\"|(?<![\w.])\d[\d.,]*(?!\w)")
+
+
+def without_cells(problem, sql, table):
+    """The reason a query did not run, without anything from the table's cells, for an ask made with stats=False.
+    The database quotes the cell it stumbled on ("could not convert 'Jane Doe' to a number"). A quoted piece or a
+    number stays only when the model already has it: it is in the query the model wrote, or it is a column's name."""
+    known = {str(c).lower() for c in table.columns} | {table.name.lower()}
+    query = str(sql or "").lower()
+
+    def keep(match):
+        piece = match.group(0).strip("'\"").lower()
+        return match.group(0) if piece in known or (piece and piece in query) else "(a value in the data)"
+    return _QUOTED.sub(keep, problem)
 
 
 _ARABIC_SAME = str.maketrans({"ة": "ه", "أ": "ا", "إ": "ا", "آ": "ا", "ى": "ي", "ؤ": "و", "ئ": "ي", "ـ": None})
@@ -179,6 +208,8 @@ def _tidy(result, warnings):
             continue
         first = values.iloc[0]
         if isinstance(first, decimal.Decimal):
+            if any(v is not None and v.is_finite() and decimal.Decimal(repr(float(v))) != v for v in values):
+                warnings.append(f"{column} holds numbers with more digits than Arrawi keeps (about 15), so their last digits are rounded.")
             result[column] = pd.to_numeric(result[column].map(lambda v: None if v is None else float(v)), errors="coerce")
         elif isinstance(first, datetime.timedelta):
             result[column] = result[column].map(lambda v: None if v is None or pd.isna(v) else v.total_seconds() / 86400)

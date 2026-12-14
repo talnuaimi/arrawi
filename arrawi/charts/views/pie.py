@@ -10,7 +10,7 @@ from .. import language
 from ..colours import fixed_colour, group_colours, ink_on
 from ..language import NumberFormat
 from ..plan import ChartProblem
-from .common import apply_sort, categories, check_highlight, check_unique, need_kind, numbers
+from .common import apply_sort, categories, check_highlight, check_unique, need_kind, numbers, rest_name
 
 NAMES = ["pie"]
 PANELS = False
@@ -42,6 +42,7 @@ def prepare(plan, table, kinds, canvas):
         raise ChartProblem("the slices add up to zero, so there is no whole to divide. Use a bar chart.")
     totals = dict(zip(frame["cat"], frame["value"]))
     names = list(frame["cat"])
+    rest_called = None
     order = apply_sort(plan, names, totals, kinds[plan.x], plan.y, plan.x, canvas.documentation, table_order=names)
     wanted = check_highlight(plan, order, "slices")
     most = plan.top if plan.top is not None else int(canvas.style["most_pie_slices"])
@@ -51,10 +52,10 @@ def prepare(plan, table, kinds, canvas):
         keep = max(1, most - 1) if plan.top is None else most
         biggest = (wanted + [n for n in sorted(names, key=lambda n: -totals[n]) if n not in wanted])[:max(keep, len(wanted))]   # a highlighted slice is always kept
         rest = frame[~frame["cat"].isin(biggest)]
-        other = language.shown(words["other"])
+        other = rest_called = rest_name(words, names)
         frame = pd.concat([frame[frame["cat"].isin(biggest)], pd.DataFrame({"cat": [other], "value": [rest["value"].sum()]})], ignore_index=True)
         order = [n for n in order if n in biggest] + [other]
-        plan.notes.append(f"{words['other']}: {len(rest)} " + ("smaller slices added together." if canvas.lang != "ar" else "شرائح أصغر مجموعة معًا."))
+        plan.notes.append(f"{language.plain(other)}: {len(rest)} " + ("smaller slices added together." if canvas.lang != "ar" else "شرائح أصغر مجموعة معًا."))
     total = frame["value"].sum()
     frame["share"] = frame["value"] / total * 100
     canvas.fmt = NumberFormat(frame["share"], canvas.lang, "{}%", 0 if plan.decimals is None else plan.decimals, short=False)
@@ -65,8 +66,11 @@ def prepare(plan, table, kinds, canvas):
     frame = frame.sort_values("position")
     if plan.labels is None:
         plan.labels = True
-    frame.attrs.update(order=order, marked=marked, key_names=order)
+    frame.attrs.update(order=order, marked=marked, key_names=order, rest=rest_called)
     return frame
+
+
+SMALLEST_LABELLED = 6     # a slice under this share (in percent) is too thin for a label inside it; the key still gives it
 
 
 def _ink(colour):
@@ -80,7 +84,7 @@ def domains(plan, frame, canvas):
 def spec(plan, frame, canvas):
     style, d = canvas.style, canvas.direction
     order, marked = frame.attrs["order"], frame.attrs["marked"]
-    other = language.shown(canvas.words["other"])
+    other = frame.attrs.get("rest")                               # the slice Arrawi added up, never a row of the data named Other
     if marked:
         colours = group_colours(order, style, marked)
         greys = [style["greys"][i % len(style["greys"])] for i in (2, 4, 5, 1, 3)]
@@ -88,7 +92,8 @@ def spec(plan, frame, canvas):
         colours.update({n: greys[i % len(greys)] for i, n in enumerate(rest)})
     else:
         colours = group_colours([n for n in order if n != other], style)
-        colours[other] = style["neutral_colour"]
+        if other is not None:
+            colours[other] = style["neutral_colour"]
     for name in order:                                              # a slice given a colour by name
         colours[name] = fixed_colour(canvas.colours, name) or colours[name]
     frame = frame.copy()
@@ -106,8 +111,10 @@ def spec(plan, frame, canvas):
     if plan.labels:
         middle = radius * (0.78 if plan.donut else 0.66)
         text = {"type": "text", "radius": middle, "fontWeight": int(float(style["data_label_weight"])), "baseline": "middle", "align": "center"}
-        layers.append({"transform": [{"filter": "datum.share >= 6"}], "mark": text,      # one layer, so the slices' angles stay whole
-                       "encoding": {"theta": angle, "order": sort, "text": {"field": "label", "type": "nominal"},
+        # every slice stays in the labels' layer, so each label sits on its own slice; a thin slice's label is left empty
+        frame["label_shown"] = [label if share >= SMALLEST_LABELLED else "" for label, share in zip(frame["label"], frame["share"])]
+        layers.append({"mark": text,
+                       "encoding": {"theta": angle, "order": sort, "text": {"field": "label_shown", "type": "nominal"},
                                     "color": {"condition": {"test": "datum.ink === '#FFFFFF'", "value": "#FFFFFF"}, "value": "#1A1A1A"}}})
     canvas.key = [(f"{language.plain(n)}  {language.plain(frame.loc[frame['cat'] == n, 'label'].iloc[0])}", colours[n], "square") for n in order]
     return {"width": canvas.width, "height": canvas.height, "data": {"values": frame.to_dict("records")}, "layer": layers}

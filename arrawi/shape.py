@@ -88,6 +88,12 @@ def _key(table, con, rows, with_data, found):
         found["per_value"] = {"column": first, "rows": round(with_data / candidates[first][0], 1)}
 
 
+def one_spelling(quoted):
+    """The SQL that makes the spellings of one name the same: capitals, spaces at the ends, spaces twice inside.
+    Written once: the note that finds such names and the advice on how to put them together use this expression."""
+    return f"LOWER(REGEXP_REPLACE(TRIM(CAST({quoted} AS VARCHAR)), '\\s+', ' ', 'g'))"
+
+
 def _spellings(table, con, rows, found):
     """Text columns where one name is written in more than one way: capitals, spaces at the ends or twice inside."""
     stats = table._stats()
@@ -96,7 +102,7 @@ def _spellings(table, con, rows, found):
             continue
         q = _q(column)
         groups = con.execute(
-            f"SELECT LIST(DISTINCT v ORDER BY v) FROM (SELECT CAST({q} AS VARCHAR) AS v, LOWER(REGEXP_REPLACE(TRIM(CAST({q} AS VARCHAR)), '\\s+', ' ', 'g')) AS k "
+            f"SELECT LIST(DISTINCT v ORDER BY v) FROM (SELECT CAST({q} AS VARCHAR) AS v, {one_spelling(q)} AS k "
             f"FROM {rows} WHERE {q} IS NOT NULL) GROUP BY k HAVING COUNT(DISTINCT v) > 1 ORDER BY COUNT(*) DESC").fetchall()
         if groups:
             found["spellings"][column] = {"names": len(groups), "examples": [list(g[0])[:3] for g in groups[:EXAMPLES]]}
@@ -130,7 +136,7 @@ def spelling_note(table, column):
         return None
     examples = "; ".join(" / ".join(f"'{v}'" for v in group) for group in found["examples"])
     return (f"{found['names']:,} name{'s are' if found['names'] > 1 else ' is'} written in more than one way (capitals or spaces), "
-            f"e.g. {examples}: group by UPPER(TRIM({column})) to put them together")
+            f"e.g. {examples}: group by {one_spelling(_q(column))} to put them together")
 
 
 def writer_lines(table):

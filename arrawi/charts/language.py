@@ -4,6 +4,7 @@ Digits are always 1, 2, 3 in both languages. Arabic charts use Arabic month name
 (ألف, مليون, مليار) instead of k, M, B.
 """
 import math
+import numbers
 import re
 
 import pandas as pd
@@ -21,7 +22,7 @@ DAYS = {"en": ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday",
 
 # The words a chart writes itself. Everything else comes from the data or from you.
 WORDS = {
-    "en": {"missing": "Missing", "other": "Other", "top": "Top {shown} of {total} shown.", "hidden_other": "The other {hidden} are not shown.",
+    "en": {"missing": "Missing", "other": "Other", "other_rest": "All the rest", "top": "Top {shown} of {total} shown.", "hidden_other": "The other {hidden} are not shown.",
            "sample": "A random {shown:,} of {total:,} points shown.", "sample_highlight": "{shown:,} of {total:,} points shown: every highlighted point and a random sample of the others.", "dropped": "{count:,} row{s} with an empty value left out.",
            "correlation": "Pearson correlation r = {r}, from {count:,} rows.", "no_correlation": "{count:,} rows. One column never changes, so there is no correlation.", "few_rows": "{count:,} row{s}: too few for a correlation.",
            "to": "to", "days": "{n:,} days", "day": "1 day", "gap": "Gaps in the line are periods with no value.",
@@ -30,7 +31,7 @@ WORDS = {
            "thousand": "K", "million": "M", "billion": "B", "log": "Log scale.",
            "average": "Average {value}", "largest": "Largest: {name} {value}", "note_average": "Under each panel name: the average of {column}.",
            "note_latest": "Under each panel name: the latest value.", "note_largest": "Under each panel name: the largest bar."},
-    "ar": {"missing": "مفقود", "other": "أخرى", "top": "يظهر أعلى {shown} من {total}.", "hidden_other": "لا يظهر الباقي ({hidden}).",
+    "ar": {"missing": "مفقود", "other": "أخرى", "other_rest": "كل الباقي", "top": "يظهر أعلى {shown} من {total}.", "hidden_other": "لا يظهر الباقي ({hidden}).",
            "sample": "تظهر عينة عشوائية من {shown:,} نقطة من أصل {total:,}.", "sample_highlight": "تظهر {shown:,} نقطة من أصل {total:,}: كل النقاط المميزة وعينة عشوائية من البقية.", "dropped": "تُرك {count:,} صف بلا قيمة.",
            "correlation": "معامل ارتباط بيرسون r = {r}، وعدد الصفوف {count:,}.", "no_correlation": "عدد الصفوف {count:,}. أحد العمودين لا يتغير، فلا يوجد ارتباط.", "few_rows": "عدد الصفوف {count:,}: لا يكفي لحساب الارتباط.",
            "to": "إلى", "days": "{n:,} يومًا", "day": "يوم واحد", "gap": "الفجوات في الخط فترات بلا قيمة.",
@@ -138,6 +139,8 @@ class NumberFormat:
             return "–"
         scaled = float(value) / self.factor
         written = f"{scaled:,.{self.decimals}f}"                   # every number of a chart with the same places: 1.50M beside 1.53M
+        if self.factor == 1 and not self.decimals and isinstance(value, numbers.Integral) and not isinstance(value, bool):
+            written = f"{int(value):,}"                            # a whole number written in full keeps every digit, however long
         if self.factor != 1 and round(scaled, self.decimals) == 0:
             # Too small for the chart's scale: 1 beside 19.6K is written 1, never 0K, and nothing is written 0.0K.
             number = float(value)

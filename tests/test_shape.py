@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.dirname(HERE))
 
 import arrawi  # noqa: E402
 from arrawi.checks import currencies_in, unsourced_currencies  # noqa: E402
-from arrawi.shape import describe_lines, shape  # noqa: E402
+from arrawi.shape import describe_lines, one_spelling, shape  # noqa: E402
 
 
 class StandIn:
@@ -105,7 +105,9 @@ def test_names_written_more_than_one_way_are_flagged_on_their_column():
     assert found["names"] == 2
     text = table.describe()
     assert "2 names are written in more than one way" in text and "'BUSINESS BAY' / 'Business Bay'" in text
-    assert "UPPER(TRIM(area))" in text
+    advice = one_spelling('"area"')                            # the advice is the expression the finding was made with
+    assert advice in text
+    assert table.connection.execute(f"SELECT COUNT(DISTINCT {advice}) FROM {table.quoted_name}").fetchone()[0] == 3
 
 
 def test_stats_off_sends_no_shape():

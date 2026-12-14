@@ -268,10 +268,15 @@ class Table:
             self._kinds = of_table(self)
         return self._kinds
 
+    def holds_lists(self, column):
+        """True for a column whose cells are lists, records or lengths of time rather than one plain value."""
+        duck = self.types[column].upper()
+        return duck.endswith("]") or duck.startswith(("STRUCT", "MAP", "UNION", "INTERVAL"))
+
     def kind(self, column):
         """number, text, date or yes/no."""
         duck = self.types[column].upper()
-        if duck.endswith("]") or duck.startswith(("STRUCT", "MAP", "UNION", "INTERVAL")):      # lists and the like are read as text
+        if self.holds_lists(column):                           # lists and the like are read as text
             return "text"
         if any(word in duck for word in ("INT", "DOUBLE", "FLOAT", "DECIMAL", "REAL", "HUGEINT", "NUMERIC")):
             return "number"
@@ -293,7 +298,7 @@ class Table:
     def values_of(self, column):
         """The set of values of a text column with few enough values, or None."""
         match = next((c for c in self.columns if c.lower() == str(column).lower()), None)
-        if match is None or self.kind(match) != "text":
+        if match is None or self.kind(match) != "text" or self.holds_lists(match):     # a list is not a value a query compares with
             return None
         if match not in self._values:
             q = quote(match)

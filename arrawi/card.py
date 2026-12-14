@@ -330,6 +330,7 @@ class Card:
                 "outline": self.outline, "sql": self.sql, "task": self.task, "asked_chart": self.asked_chart, "query_by": self.query_by,
                 "failed_step": self.failed_step, "facts": self.facts, "result": result,
                 "chart": self.chart.plan.to_dict() if self.chart is not None else None,
+                "chart_kinds": self.chart.kinds if self.chart is not None else None,
                 "chart_style": self.chart.style_changes() if self.chart is not None else {},
                 "chart_colours": self.chart.colours if self.chart is not None else None,
                 "chart_documentation": documentation_of(documentation, self.result.columns) if self.result is not None else {},
@@ -381,7 +382,11 @@ class Card:
             raise ArrawiProblem(f"{path} is not a saved card. Cards are loaded from the .json file card.save() writes.")
         if saved["arrawi_card"] > SAVED_FORM:
             raise ArrawiProblem(f"{path} was saved by a newer Arrawi than this one. Update Arrawi to open it: pip install --upgrade arrawi")
-        card = cls(saved["question"], table=table, asked_in=saved["asked_in"], answer_in=saved["answer_in"],
+        try:
+            languages = [_language(saved[name]) or "en" for name in ("asked_in", "answer_in")]
+        except (ArrawiProblem, KeyError) as problem:
+            raise ArrawiProblem(f"{path} is not a saved card: its language is not one Arrawi writes.") from problem
+        card = cls(saved["question"], table=table, asked_in=languages[0], answer_in=languages[1],
                    size=tuple(saved.get("size", (2, 1))), words=saved.get("words"), context=saved.get("context"))
         for name in ("language_given", "status", "reason", "missing_columns", "nearest_columns", "title", "subtitle", "text",
                      "highlight", "unit", "outline", "sql", "task", "asked_chart", "query_by", "failed_step", "facts", "checks", "changes",
@@ -406,7 +411,9 @@ class Card:
             documentation = saved["chart_documentation"] if "chart_documentation" in saved \
                 else (table.documentation if table is not None else None)
             documentation = documentation or None
-            card.chart = Chart(card.result, Plan.from_dict(saved["chart"]), documentation=documentation, title=card.title,
+            from .charts.chart import saved_kinds
+            card.chart = Chart(card.result, Plan.from_dict(saved["chart"]), kinds=saved_kinds(saved.get("chart_kinds"), card.result),
+                               documentation=documentation, title=card.title,
                                subtitle=f"{card.subtitle} {markup.plain(card.text)}", style=read_style(**(saved.get("chart_style") or {})),
                                colours=saved.get("chart_colours") or None)
         return card

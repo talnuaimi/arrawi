@@ -11,7 +11,7 @@ from ..colours import fixed_colour, group_colours
 from ..language import NumberFormat
 from ..layout import most_columns, most_date_columns, most_flat_bars
 from ..plan import ChartProblem
-from .common import (apply_sort, categories, check_highlight, check_other_is_honest, check_unique, default_order, js, label_layers,
+from .common import (apply_sort, categories, check_highlight, check_other_is_honest, rest_name, check_unique, default_order, js, label_layers,
                      need_column, need_kind, number_axis, numbers, period_names)
 
 NAMES = ["bar", "column", "grouped_bar", "grouped_column", "stacked_bar", "stacked_column", "deviation", "dot"]
@@ -149,11 +149,12 @@ def prepare(plan, table, kinds, canvas):
                 rest = frame[~frame["cat"].isin(kept)]
                 group_keys = [k for k in ("group", "panel") if k in frame]
                 summed = rest.groupby(group_keys, sort=False)["value"].sum().reset_index() if group_keys else pd.DataFrame({"value": [rest["value"].sum()]})
-                summed["cat"] = language.shown(words["other"])
+                rest_called = rest_name(words, names)
+                summed["cat"] = rest_called
                 frame = pd.concat([frame[frame["cat"].isin(kept)], summed], ignore_index=True)
-                kept = kept + [language.shown(words["other"])]
-                totals[language.shown(words["other"])] = float(summed["value"].sum())
-                plan.notes.append(f"{words['other']}: {total - keep} " + ("more" if canvas.lang != "ar" else "أخرى") + ".")
+                kept = kept + [rest_called]
+                totals[rest_called] = float(summed["value"].sum())
+                plan.notes.append(f"{language.plain(rest_called)}: {total - keep} " + ("more" if canvas.lang != "ar" else "أخرى") + ".")
             else:
                 plan.notes.append(words["top"].format(shown=keep, total=total))
         order = [n for n in order if n in kept] + [n for n in kept if n not in order]

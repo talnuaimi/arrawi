@@ -233,6 +233,19 @@ def apply_sort(plan, names, totals, kind, value_column, category_column, documen
     return ordered
 
 
+def rest_name(words, names):
+    """The name of the bar or slice that adds the hidden ones together: "Other", unless the data has a row of that name
+    already. Then it gets a name of its own, so the data's row and the added-up rest stay two things."""
+    taken = {" ".join(language.plain(str(n)).split()).casefold() for n in names}
+    name = words["other"]
+    if name.casefold() in taken:
+        name, count = words["other_rest"], 1
+        while name.casefold() in taken:
+            count += 1
+            name = f"{words['other_rest']} {count}"
+    return language.shown(name)
+
+
 def check_other_is_honest(plan, value_column):
     """other=True adds hidden bars together, which is honest only for sums and counts."""
     if plan.other and words.column_says(value_column, "not_additive"):

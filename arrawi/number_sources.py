@@ -15,7 +15,7 @@ import numpy as np
 import pandas as pd
 
 from .kinds import written_like_a_year
-from .checks import FREE_NUMBERS, NOT_FOUND, PAIRED_ROWS, _is_share, compared_rows, numbers_in
+from .checks import FREE_NUMBERS, NOT_FOUND, PAIRED_ROWS, _named_share, compared_rows, numbers_in
 
 ROWS_SHOWN = 50            # rows of the result shown under the words for the marks: a longer result is cut, the words still say the row
 MOST_PAIRS = 60            # differences and shares are looked for between the first rows only (a long result would be slow)
@@ -89,17 +89,23 @@ def _numeric(result):
     return out
 
 
-def _ties(result, value, tolerance, percent, words):
+def _ties(result, value, tolerance, percent, words, shares=(), points=()):
     """[(words, [(row, column position), ...])] for one number: the plainest source found, in this order: one cell,
     the row count, a total, a share of a total, a change or a difference between rows the card's check compares.
-    A plainer source found stops the search, so a coincidence between two far rows never hides the cell itself."""
+    A plainer source found stops the search, so a coincidence between two far rows never hides the cell itself.
+    shares, points: the positions of the columns the card's own check takes for percentages, and those of them that
+    are percentages as written (steps.percent_columns, steps.percent_points). A percentage is tied to a cell only in
+    such a column: the label follows the same rule as the check, so 40% is never "the cell 40.0 of temperature"."""
     columns = _numeric(result)
     found = []
     for position, name, numbers in columns:                     # one cell (a percentage may already be in a column, as 24.3 or 0.243)
         values = numbers.to_numpy()
         if percent:
-            share = _is_share(name, values[np.isfinite(values)])
-            near = ((np.abs(values - value) <= tolerance) & share) | ((np.abs(values) <= 1.5) & (np.abs(values * 100 - value) <= tolerance))
+            if position not in shares:
+                continue
+            near = np.abs(values - value) <= tolerance
+            if position not in points:
+                near = near | ((np.abs(values) <= 1.5) & (np.abs(values * 100 - value) <= tolerance))
         else:
             near = np.abs(values - value) <= tolerance
         for row in np.flatnonzero(near)[:3]:
@@ -128,8 +134,8 @@ def _ties(result, value, tolerance, percent, words):
             if percent and abs(abs(a - b) / abs(b) * 100 - value) <= tolerance:
                 found.append((words["change"].format(**dict(zip(("hi", "lo", "b"), _plain_numbers(max(a, b), min(a, b), b))),
                                                      column=_name(name)), [(a_row, position), (b_row, position)]))
-            if percent and a_row < b_row and _is_share(name, values[np.isfinite(values)]) and \
-                    min(abs(a + b - value), abs((a + b) * 100 - value) if abs(a + b) <= 1.5 else np.inf) <= tolerance:
+            if percent and a_row < b_row and position in shares and \
+                    min(abs(a + b - value), abs((a + b) * 100 - value) if abs(a + b) <= 1.5 and position not in points else np.inf) <= tolerance:
                 found.append((words["sum"].format(**dict(zip(("a", "b"), _plain_numbers(a, b))), column=_name(name)),
                               [(a_row, position), (b_row, position)]))
             if not percent and a > b and abs((a - b) - value) <= tolerance:
@@ -158,6 +164,11 @@ def sources(card):
     unchecked = set(not_checked(card))
     result = card.result.reset_index(drop=True)
     small = min(FREE_NUMBERS, len(result))
+    try:                                                    # the same columns the card's check takes for percentages
+        from .steps import percent_columns, percent_points
+        shares, points = percent_columns(card), percent_points(card)
+    except Exception:                                       # a card with no query to read: as the check does then, by name
+        shares, points = {c for c in range(result.shape[1]) if _named_share(result.columns[c])}, set()
     out = []
     for written, value, tolerance, percent in numbers_in(card.text):
         if written in unchecked:
@@ -167,7 +178,7 @@ def sources(card):
             out.append({"written": written, "kind": "free", "say": "", "cells": []})
             continue
         try:
-            ties = _ties(result, value, tolerance, percent, words)
+            ties = _ties(result, value, tolerance, percent, words, shares, points)
         except Exception:                                   # the marks are a help for the reader: they never stop a card showing
             ties = []
         if _is_year(written, value, percent):               # a year is marked only when it is a value in the result;

@@ -140,6 +140,8 @@ What the two switches mean, at every step and every retry:
 - **`stats=False`:** no summary of the table's values is sent to any step: no ranges, no common values, no date range,
   and no spelling hint when a text value matches nothing. The model that writes the words still gets the result of the query. So a misspelt value (`'flat'` for `'Flat'`) is less likely to
   be corrected, and the card may come back with no rows. That is the cost of asking without the summary.
+  When a query fails and the model is asked again, the reason it is given has no value from the table in it either.
+- A `%` or currency sign the file writes on a column of numbers (`45%`, `AED 1200`) counts as part of the column's kind, so it is always sent.
 - The chart is drawn by code, so it still uses the documentation (for the order of ordered categories).
 - `card.context["sent"]` lists what each step was sent, and the workings show it. `card.log` holds the full messages.
 

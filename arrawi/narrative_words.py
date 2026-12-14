@@ -19,11 +19,11 @@ import pandas as pd
 
 from . import markup
 from .card import Card
-from .checks import language_of, numbers_in, quantities, sentences
+from .checks import currencies_in, language_of, numbers_in, quantities, sentences, unsourced_currencies
 from .dashboard import TextCard
 from .model import ArrawiProblem, call
 from .prompts import LANGUAGE_NAMES
-from .steps import NOT_FOUND, TOO_MANY, WORD_CHECKS, _is_text, _names_in, _unmarked, _with_separators, _without_about, english_of, missing_numbers, money_problems
+from .steps import NOT_FOUND, TOO_MANY, WORD_CHECKS, _is_text, _names_in, _unmarked, _with_separators, _without_about, data_says, english_of, missing_numbers, money_problems
 from .kinds import of_result, written_like_a_year
 from .terms import glossary, steady, term_problems
 from .table import LONGEST_NOTE, clip, number_for_model
@@ -159,7 +159,7 @@ def _checked_card(item, title, subtitle, text, lang, translating=False):
     problems = []
     missing = []
     for part in (title, subtitle, text):
-        missing += missing_numbers(part, item, more=_numbers_of(item, unchecked=translating))
+        missing += _missing(part, item, unchecked=translating)
     if missing:
         problems.append(NOT_FOUND + ", ".join(dict.fromkeys(missing)) + ".")
     problems += money_problems((title, subtitle, text), item)
@@ -202,14 +202,23 @@ def _numbers_of(card, unchecked=False):
     those through as well, for the same words in another language, where the caller marks them again."""
     from .number_sources import not_checked
     left_out = set() if unchecked else set(not_checked(card))
-    return [value for part in (card.title, card.subtitle, card.text) for written, value, _, _ in numbers_in(part or "")
+    return [(value, percent) for part in (card.title, card.subtitle, card.text) for written, value, _, percent in numbers_in(part or "")
             if written not in left_out]
+
+
+def _missing(text, card, unchecked=False, own=()):
+    """The numbers in new words that neither the card's result nor its own words account for. A number said before
+    may be said again as what it was: "40%" may come back as 40%, never as a plain 40 ("40 units"). own: the
+    numbers of the narrative's title and subtitle, as (value, is a percentage)."""
+    said = _numbers_of(card, unchecked) + list(own)
+    return missing_numbers(text, card, more=[value for value, percent in said if not percent],
+                           more_percent=[value for value, percent in said if percent])
 
 
 def _not_found(item, title, subtitle, text):
     """The check line for numbers in a card's translated words that the result does not account for: the same numbers
     its own words already showed as not checked. [] when there are none."""
-    missing = [n for part in (title, subtitle, text) for n in missing_numbers(part, item, more=_numbers_of(item))]
+    missing = [n for part in (title, subtitle, text) for n in _missing(part, item)]
     return [NOT_FOUND + ", ".join(dict.fromkeys(missing)) + "."] if missing else []
 
 
@@ -219,7 +228,7 @@ def _added_numbers(before, after, cards, own=()):
     was = list(quantities(before))
     added = []
     for written, value, _, percent in numbers_in(after):
-        key = (float(f"{value:.12g}"), percent)
+        key = quantities(written)[0] if len(quantities(written)) == 1 else (float(f"{value:.12g}"), percent)
         if key in was:
             was.remove(key)
         else:
@@ -227,7 +236,7 @@ def _added_numbers(before, after, cards, own=()):
     if not added:
         return [], not was
     sentence = " ".join(added)
-    nowhere = [n for n in added if all(n in missing_numbers(sentence, card, more=_numbers_of(card) + list(own)) for card in cards)]
+    nowhere = [n for n in added if all(n in _missing(sentence, card, own=own) for card in cards)]
     return nowhere, not was
 
 
@@ -242,7 +251,7 @@ def _checked_frame(text, cards, most, lang, name, own=()):
     for sentence in sentences(text):
         if not numbers_in(sentence):
             continue
-        misses = [missing_numbers(sentence, card, more=_numbers_of(card) + list(own)) for card in cards]
+        misses = [_missing(sentence, card, own=own) for card in cards]
         if any(not miss for miss in misses):
             continue
         in_no_card = set(misses[0]).intersection(*misses[1:])
@@ -255,6 +264,10 @@ def _checked_frame(text, cards, most, lang, name, own=()):
     if mixed:
         problems.append(f"{name}: a sentence may use the numbers of one card only. This puts numbers from different cards together: "
                         + " ".join(f'"{sentence}"' for sentence in mixed))
+    wrong, known = unsourced_currencies(text, " ".join(data_says(card) for card in cards))
+    if wrong:                                               # the same rule as a card's own words: only a currency the data names
+        problems.append(f"{name}: currency not in the data: {', '.join(dict.fromkeys(wrong))}. "
+                        + (f"The data says {', '.join(sorted(known))}." if known else "The data names no currency: leave the currency out."))
     if language_of(markup.plain(text), [name for card in cards for name in _names_in(card.result)]) not in (None, lang):
         problems.append(f"{name}: not in {LANGUAGE_NAMES[lang]}.")
     if markup.word_count(text) > most:
@@ -275,6 +288,16 @@ def _same_numbers(before, after, name, cards=None, own=()):
     was = ", ".join(n[0] for n in numbers_in(before)) or "none"
     now = ", ".join(n[0] for n in numbers_in(after)) or "none"
     return [f"{name}: the numbers changed when it was put into another language (they were: {was}; they came back: {now}). Keep every number as it was."]
+
+
+def _same_money(before, after, name):
+    """Words put into another language must name the same money. A currency word in the new words must be one the
+    old words could mean: "AED 120" may come back as 120 درهم, never as 120 دولار."""
+    was = set().union(*currencies_in(markup.plain(before)).values()) if currencies_in(markup.plain(before)) else set()
+    changed = [word for word, codes in currencies_in(markup.plain(after)).items() if not codes & was]
+    if not changed:
+        return []
+    return [f"{name}: the currency changed when it was put into another language ({', '.join(changed)} was not in it). Keep the currency as it was."]
 
 
 def _clean(text, result=None, cards=(), lang="en", english="", model_words=True, terms=()):
@@ -304,7 +327,7 @@ def reword(narrative, prompt=None, answer_in=None, file=None):
     message = _message(narrative, items, lang, prompt)
     english, terms = _english(narrative, items), _terms(items)
     words_only = not getattr(narrative, "charts", False)
-    own = [value for part in (narrative.title, narrative.subtitle) for _, value, _, _ in numbers_in(str(part or ""))]
+    own = [(value, percent) for part in (narrative.title, narrative.subtitle) for _, value, _, percent in numbers_in(str(part or ""))]
     names = [name for card in cards for name in _names_in(card.result)]
 
     def card_words(entry, item):
@@ -325,12 +348,17 @@ def reword(narrative, prompt=None, answer_in=None, file=None):
             new = _clean(reply.get(name), cards=cards, lang=lang, english=english, model_words=False, terms=terms)
             old = str(getattr(narrative, name) or "")
             if new:
-                found += _same_numbers(old, new, f"The narrative's {name}", cards, own)
+                found += _same_numbers(old, new, f"The narrative's {name}", cards, own) + _same_money(old, new, f"The narrative's {name}")
             if markup.plain(old).strip() and (not new or language_of(markup.plain(new), names) not in (None, lang)):
                 found.append(f"The narrative's {name} (the first two fields) must be given in {LANGUAGE_NAMES[lang]}: it is \"{old}\".")
         for number, (item, entry) in enumerate(zip(items, written), start=1):
-            if isinstance(item, TextCard) and own_words(entry):
-                found += _same_numbers(item.text, own_words(entry), f"Item {number} (the author's own words)")
+            if not isinstance(item, TextCard):
+                continue
+            new, label = own_words(entry), f"Item {number} (the author's own words)"
+            if new:
+                found += _same_numbers(item.text, new, label) + _same_money(item.text, new, label)
+            if markup.plain(item.text).strip() and (not new or language_of(markup.plain(new), names) not in (None, lang)):
+                found.append(f"{label} must be given in {LANGUAGE_NAMES[lang]}: it is \"{clip(item.text, LONGEST_NOTE)}\".")
         return found
 
     def leaning(written):

@@ -45,6 +45,14 @@ def _no_gridlines(part, colour):
             _no_gridlines(value, colour)
 
 
+def saved_kinds(kinds, table):
+    """How each column was read when the chart was saved (a year as a time, a code as a name), so a loaded chart is the
+    same chart. A file from before this was saved, or one that does not fit the table, is read afresh."""
+    if isinstance(kinds, dict) and list(kinds) == [str(c) for c in table.columns] and all(k in ("N", "C", "T") for k in kinds.values()):
+        return dict(kinds)
+    return None
+
+
 def _language(lang):
     text = str(lang or "en").strip().lower()
     if text in ("ar", "arabic", "عربي", "العربية"):
@@ -438,7 +446,7 @@ class Chart:
                 file.write(render.to_png(self.specification, self.plan.lang, background=self.style["card_background"]))
             return path
         elif extension == ".json":
-            content = json.dumps({"arrawi_chart": 3, "plan": self.plan.to_dict(), "table": table_to_saved(self.table),
+            content = json.dumps({"arrawi_chart": 3, "plan": self.plan.to_dict(), "table": table_to_saved(self.table), "kinds": self.kinds,
                                   "documentation": documentation_of(self.documentation, self.table.columns),
                                   "title": self.title, "subtitle": self.subtitle, "style": self.style_changes(), "colours": self.colours},
                                  ensure_ascii=False, indent=1, default=str)
@@ -465,7 +473,8 @@ class Chart:
             raise ChartProblem(f"{path} is not a saved chart: its table does not read ({problem}).") from problem
         if style is None:
             style = read_style(**saved.get("style", {}))
-        return cls(table, Plan.from_dict(saved["plan"]), documentation=saved.get("documentation") or None, style=style,
+        return cls(table, Plan.from_dict(saved["plan"]), kinds=saved_kinds(saved.get("kinds"), table),
+                   documentation=saved.get("documentation") or None, style=style,
                    title=saved.get("title", ""), subtitle=saved.get("subtitle", ""), colours=saved.get("colours"))
 
     def debug_dump(self, folder):

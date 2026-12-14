@@ -261,7 +261,7 @@ def test_leaving_out_a_value_the_column_does_not_have_is_not_no_rows():
                 "SELECT * FROM data WHERE NOT (kind = 'Boat')"):
         result, warnings, _ = guard.run(sql, table)
         assert len(result) == 3 and len(warnings) == 1
-        assert "leaving it out changes nothing" in warnings[0] and "matches no rows" not in warnings[0]
+        assert "leaving it out changes nothing among the rows that have a" in warnings[0] and "matches no rows" not in warnings[0]
     for sql in ("SELECT * FROM data WHERE kind = 'Boat'", "SELECT * FROM data WHERE kind IN ('Boat')",
                 "SELECT * FROM data WHERE NOT (kind <> 'Boat')"):
         assert "matches no rows" in guard.run(sql, table)[1][0]

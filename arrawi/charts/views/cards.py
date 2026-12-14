@@ -55,6 +55,9 @@ def content(plan, table, canvas):
     if plan.chart_type == "number":
         value = numbers(table, plan.value).iloc[0]
         fmt = NumberFormat([value], canvas.lang, plan.unit, plan.decimals, canvas.short, canvas.style.thousands_letter)
+        written = table[plan.value].iloc[0]                 # a whole number goes to the card as it is, so no digit of a
+        if isinstance(written, (int, numpy.integer)) and not isinstance(written, (bool, numpy.bool_)):   # long one is lost
+            value = int(written)
         caption = []
         for column in table.columns:
             if column == plan.value:
