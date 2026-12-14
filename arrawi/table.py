@@ -214,7 +214,7 @@ class Table:
         self.rows = int(self.connection.execute(f'SELECT COUNT(*) FROM "{self.name}"').fetchone()[0])
         if self.rows == 0:
             raise ArrawiProblem(f"{self.source} has no rows of data, so there is nothing to ask about.")
-        self._values, self._summary = {}, None
+        self._values, self._summary, self._shape = {}, None, None
         self.documentation, self.documentation_status = {}, "none"
         if documentation is not None:
             self.document(documentation)
@@ -341,6 +341,9 @@ class Table:
         """What a model is told about the table: the columns and their kinds, with documentation and summary if asked. No rows."""
         lines = [f"Table {self.name}: {self.rows:,} rows, {len(self.columns)} columns."]
         summary = self._stats() if stats else {}
+        if stats:                                    # the shape of the table: empty rows, what one row is
+            from .shape import describe_lines
+            lines += describe_lines(self)
         for column in self.columns:
             kind = self.kind(column)
             line = f"- {column} ({kind}" + (f", written in the data as {self.units[column].format('N')}" if column in self.units else "") + ")"
@@ -364,6 +367,10 @@ class Table:
                                      (" ..." if facts["distinct"] > len(facts["top"]) else ""))
                     elif facts.get("top") and facts["distinct"] < self.rows * 0.9:
                         parts.append("most common: " + ", ".join(f"'{clip(v)}' ({n:,})" for v, n in facts["top"][:5]))
+                    from .shape import spelling_note
+                    note = spelling_note(self, column)
+                    if note:
+                        parts.append(note)
                 line += "\n    " + "; ".join(parts)
             lines.append(line)
         return "\n".join(lines)

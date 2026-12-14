@@ -344,8 +344,6 @@ def unsourced_currencies(text, data_says):
     """The money words in the text that name a currency the data does not: (as written in the text, the data's currencies).
 
     data_says: everything the data says about itself, as text (column names, documentation, units, the question).
-    When that names no currency at all, nothing is checked: Arrawi does not know the currency, and says nothing."""
+    When that names no currency at all, every currency in the text is one the data does not give."""
     known = set().union(*currencies_in(data_says).values()) if currencies_in(data_says) else set()
-    if not known:
-        return [], known
     return [word for word, codes in currencies_in(plain(text)).items() if not codes & known], known

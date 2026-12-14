@@ -97,7 +97,7 @@ def test_a_currency_the_data_does_not_name_is_refused():
     assert unsourced_currencies("متوسط السعر 1,200 درهم.", "price_sar")[0] == ["درهم"]
     assert unsourced_currencies("متوسط السعر 1,200 ريال.", "price_sar")[0] == []
     assert unsourced_currencies("Flats average AED 1,200, or 1,200 dirhams.", "amount_aed")[0] == []
-    assert unsourced_currencies("Flats average AED 1,200.", "price, size")[0] == []       # the data names no currency: nothing to check
+    assert unsourced_currencies("Flats average AED 1,200.", "price, size")[0] == ["AED"]  # the data names no currency: the words may not name one
     arrawi.use(model=writer("Villas average USD 3,200,000", "Villas average USD 3,200,000."))
     table = arrawi.Table(sales(), name="sales", documentation=DOCUMENTATION)
     card = table.ask("What do villas cost?", sql="SELECT AVG(amount_aed) AS average FROM sales WHERE property_sub_type = 'Villa'")

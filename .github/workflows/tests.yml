@@ -1,0 +1,20 @@
+# Run every test each time code is pushed or a pull request is opened, on any copy of the code.
+# A fix that slips shows up here as a red mark beside the change that broke it.
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Test
+        run: |
+          pip install ".[test]"
+          pytest tests -q

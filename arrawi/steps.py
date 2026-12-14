@@ -258,7 +258,8 @@ def missing_numbers(text, card, more=()):
     """The numbers in the text that the card's result and facts do not account for, as written."""
     asked = _asked_numbers(card)
     return unsourced_numbers(text, card.result, extra_numbers(card) + asked + list(more), counts=asked,
-                             totals=[card.facts.get("rows_in_table"), card.facts.get("rows_used")], percent_columns=percent_columns(card))
+                             totals=[card.facts.get("rows_in_table"), card.facts.get("rows_used"), _rows_with_data(card)],
+                             percent_columns=percent_columns(card))
 
 
 def money_problems(texts, card):
@@ -268,7 +269,8 @@ def money_problems(texts, card):
         wrong += found
     if not wrong:
         return []
-    return ["Currency not in the data: " + ", ".join(dict.fromkeys(wrong)) + f". The data says {', '.join(sorted(known))}."]
+    says = f"The data says {', '.join(sorted(known))}." if known else "The data names no currency: leave the currency out."
+    return ["Currency not in the data: " + ", ".join(dict.fromkeys(wrong)) + ". " + says]
 
 
 def _within_words(card, problems):
@@ -300,9 +302,16 @@ def sent_to(step, card, described=False):
     documentation, stats = card.context.get("documentation", True), card.context.get("stats", True)
     if step == "analyst":
         return (["column names and kinds", "number of rows"] + (["documentation"] if documentation else [])
-                + (["summary of each column", "spelling hints if a text value matches nothing"] if stats else []))
+                + (["summary of each column", "shape of the table (empty rows, what one row is, names written more than one way)",
+                   "spelling hints if a text value matches nothing"] if stats else []))
     return (["question, plan and query", f"result (up to {ROWS_TO_WRITER} rows: the first and last {ROWS_TO_WRITER // 2}, with a summary of all of them)", "number of rows in the table and used by the query"]
-            + (["documentation of the result's columns"] if described else []) + (["date range of the dates the query used"] if stats and _used_spans(card) else []))
+            + (["documentation of the result's columns"] if described else []) + (["date range of the dates the query used"] if stats and _used_spans(card) else [])
+            + (["shape of the table (empty rows, what one row is)"] if stats and card.source is not None and _shape_line(card.source) else []))
+
+
+def _shape_line(table):
+    from .shape import writer_lines
+    return writer_lines(table)
 
 
 def _summary_numbers(result):
@@ -340,6 +349,11 @@ def facts_for_writer(card):
         spans = _used_spans(card)
         if spans:
             line += " Dates in the table: " + "; ".join(f"{c} from {a} to {b}" for c, (a, b) in spans.items()) + "."
+    if card.source is not None and card.context.get("stats", True):      # what the rows are: empty rows, what one row is
+        from .shape import writer_lines
+        shape_line = writer_lines(card.source)
+        if shape_line:
+            line += " " + shape_line
     if "rows_used" in facts:
         line += (f" Rows that passed the query's filters: {facts['rows_used']:,} (counted before any grouping or LIMIT,"
                  " so not what the result's rows cover).")
@@ -362,10 +376,20 @@ def extra_numbers(card):
             for facts in _summary_numbers(card.result).values():
                 extra += [float(v) for v in facts.values()]
     if card.source is not None:
+        extra.append(_rows_with_data(card))
         for first, last in card.source.date_spans().values():
             extra += list(range(int(first[:4]), int(last[:4]) + 1))
             extra += [int(first[8:10]), int(last[8:10])] if len(first) >= 10 else []
     return extra
+
+
+def _rows_with_data(card):
+    """The rows that are not empty in every column, when the table has empty rows and the writer was told of them."""
+    if card.source is None or not card.context.get("stats", True):
+        return None
+    from .shape import shape
+    found = shape(card.source)
+    return found["rows_with_data"] if found["empty_rows"] else None
 
 
 def word_problems(card):
