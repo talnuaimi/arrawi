@@ -156,3 +156,35 @@ def test_the_opening_may_repeat_the_year_in_the_narratives_title():
     arrawi.use(model=fixed(narrator=reply))
     smooth = story.reword(file=None)
     assert smooth.text.count("In 2025, B sold the most.") == 1 and smooth.changes[-1]["checks"] == []
+
+
+def test_number_sources_marks_the_numbers_on_the_page_of_words():
+    story = _story()
+    assert "class='ar-n " not in story.html()                             # the default page is plain words
+    marked = arrawi.Narrative(title="Sales by city", cards=list(story.cards), file=None, number_sources=True)
+    page = marked.html()
+    assert page.count("class='ar-n ") == 2 and "<h2>" not in page and "ar-figure" not in page
+    assert marked.text == arrawi.Narrative(title="Sales by city", cards=list(story.cards), file=None).text
+    full = arrawi.Narrative(title="Sales by city", cards=list(story.cards), file=None, charts=True, number_sources=False)
+    assert "class='ar-n " not in full.html()
+    with pytest.raises(ArrawiProblem, match="number_sources"):
+        arrawi.Narrative(title="Sales by city", cards=list(story.cards), file=None, number_sources="yes")
+
+
+def test_a_title_over_its_word_limit_never_blocks_a_translation():
+    story = _story()
+    long_title = "المدينة B هي الأعلى مبيعا بين المدينتين في هذه الفترة كلها بعدد 20"            # 13 words, most 12
+    item = {**ARABIC_ITEM, "title": long_title}
+    reply = {"title": "المبيعات حسب المدينة في 2025", "subtitle": "مقارنة بين مدينتين", "opening": "", "closing": "", "items": [item]}
+    model = fixed(narrator=reply)
+    arrawi.use(model=model)
+    arabic = story.reword(answer_in="ar", file=None)
+    assert arabic.lang == "ar" and arabic.cards[0].title == long_title
+    assert len([step for step, _, _ in model.seen if step == "narrator"]) == 2      # a shorter title was asked for once
+    assert any("Too many words: title has 13 words" in check and "Kept as written" in check for check in arabic.changes[-1]["checks"])
+
+    wrong = {**reply, "items": [{**ARABIC_ITEM, "text": "باعت المدينة B 25 وباعت المدينة A 10."}]}
+    arrawi.use(model=fixed(narrator=wrong))
+    with pytest.raises(ArrawiProblem, match="Numbers not found in the result: 25") as problem:
+        story.reword(answer_in="ar", file=None)
+    assert "every number found" not in str(problem.value) and "nothing was changed" in str(problem.value)

@@ -50,6 +50,9 @@ class Narrative:
     chart_size        how big each chart is drawn, on the dashboard's grid: (2, 1) is two units across and one down
     workings          True puts "How this was worked out" under each answer, closed; False leaves it out.
                       Left out: shown with charts=True, left out of the words-only page.
+    number_sources    True puts a faint dotted line under each number that was traced to the result; pointing at the
+                      number says where it comes from. False leaves the numbers plain.
+                      Left out: shown with charts=True, left out of the words-only page.
     lang              "en" or "ar"; left out, the language of the cards
     style             your own style file (see arrawi/charts/chart_style.yaml), or a few of its lines: style={"font": "Arial"}
     colour            one colour for the bars, lines and points of every chart on the page, such as "teal" or "#0072B2"
@@ -61,7 +64,7 @@ class Narrative:
     """
 
     def __init__(self, title="", subtitle="", source="", cards=None, file="narrative.html", chart_size=(2, 1), workings=None,
-                 lang=None, style=None, colour=None, highlight_colour=None, colours=None, compact=None, charts=False):
+                 lang=None, style=None, colour=None, highlight_colour=None, colours=None, compact=None, charts=False, number_sources=None):
         if isinstance(cards, dict):
             raise ArrawiProblem("Narrative takes cards= as a list in reading order, for example cards=[intro, card_a, card_b]. "
                                 "A dict with letters is for arrawi.Dashboard.")
@@ -83,6 +86,9 @@ class Narrative:
             raise ArrawiProblem(f"charts={charts!r} is not understood. Use charts=True to show the charts, or leave it out for words only.")
         self.charts = charts
         self.workings = charts if workings is None else bool(workings)
+        if number_sources is not None and not isinstance(number_sources, bool):
+            raise ArrawiProblem(f"number_sources={number_sources!r} is not understood. Use number_sources=True or number_sources=False.")
+        self.number_sources = charts if number_sources is None else number_sources
         self.style, self.cards = page_colours(read_style(style), self.cards, colour, highlight_colour, colours)
         self.cards = page_numbers(self.cards, compact)
         if lang is None:
@@ -167,8 +173,14 @@ class Narrative:
         if not self.charts:                                 # words only: the card's words as one paragraph, nothing else
             if not self._has_words(item):
                 return ""
-            workings = item.workings_html() if self.workings else ""
-            return self._passage(lang, "", f"<p>{inline(item.text, lang)}</p>", "", False, workings)
+            text, table, script = inline(item.text, lang), "", ""
+            if self.number_sources:
+                key = number_sources.new_key()
+                text = number_sources.marked(text, item, key)
+                script = number_sources.SCRIPT if "class='ar-n " in text else ""
+                table = number_sources.result_table(item, key)
+            workings = (table + item.workings_html()) if self.workings else ""
+            return self._passage(lang, "", f"<p>{text}</p>{script}", "", False, workings)
         if item.status in ("cannot answer", "failed"):
             heading = f"<h2>{html.escape(labels['cannot'] if item.status == 'cannot answer' else labels['failed'])}</h2>"
             words = f"<p class='ar-lede'>{html.escape(item.question)}</p><p>{inline(item.reason, lang)}</p>"
@@ -178,7 +190,8 @@ class Narrative:
         heading = f"<h2>{inline(item.title, lang)}</h2>" if item.title else ""
         key = number_sources.new_key()
         words = (f"<p class='ar-lede'>{inline(item.subtitle, lang)}</p>" if item.subtitle and self.charts else "") + \
-                (f"<p>{number_sources.marked(inline(item.text, lang), item, key)}</p>" if item.text else "")
+                (f"<p>{number_sources.marked(inline(item.text, lang), item, key) if self.number_sources else inline(item.text, lang)}</p>"
+                 if item.text else "")
         if "class='ar-n " in words:
             words += number_sources.SCRIPT
         small = self.charts and item.chart is not None and item.chart.plan.chart_type in SMALL_CHARTS

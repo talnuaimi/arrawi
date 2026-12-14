@@ -54,7 +54,9 @@ number is checked against its card, and a card whose new words fail the check ke
 closing, a sentence may use the numbers of one card only. Put into another language, the title, the subtitle and your
 own words must come back in that language with their numbers. The page of words does not show card titles, so a
 new text that leaves its number to its title is asked for again, and failing that the card keeps its own words.
-`story.changes` says what changed; the narrative you started from stays as it was.
+A title or a translation that runs over its word limit is asked for again once and then kept, with a note: length
+never blocks a translation. `number_sources=True` puts the faint dotted line under each traced number on the page of
+words too. `story.changes` says what changed; the narrative you started from stays as it was.
 
 These checks hold each number to the result it came from. They do not read the sentence: a right number can still
 sit in a sentence that says the wrong thing about it, and a translation can choose a poor word. Read the new words

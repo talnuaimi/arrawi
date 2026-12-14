@@ -150,15 +150,19 @@ def _checked_card(item, title, subtitle, text, lang):
     names = _names_in(item.result)                      # place and column names in either language, as the card's own check
     if any(markup.plain(part).strip() and language_of(markup.plain(part), names) not in (None, lang) for part in (title, text)):
         problems.append(f"Not in {LANGUAGE_NAMES[lang]}.")
-    words = item.words
-    over = [f"{name} has {markup.word_count(value)} words (most {most})"
-            for name, value, most in (("title", title, words["title"]), ("subtitle", subtitle, words["subtitle"]),
-                                      ("text", text, words["text"] + LINK_WORDS)) if markup.word_count(value) > most]
-    if over:
-        problems.append("Too many words: " + "; ".join(over) + ".")
     if not title.strip() or not text.strip():
         problems.append("A card needs a title and a text.")
     return problems
+
+
+def _too_long(item, title, subtitle, text, parts=("title", "subtitle", "text")):
+    """The parts of a card's new words that run over their word limits. Length is asked for again once and is never
+    by itself a reason to throw a translation away: a title one word over is still the right title."""
+    words = item.words
+    over = [f"{name} has {markup.word_count(value)} words (most {most})"
+            for name, value, most in (("title", title, words["title"]), ("subtitle", subtitle, words["subtitle"]),
+                                      ("text", text, words["text"] + LINK_WORDS)) if name in parts and markup.word_count(value) > most]
+    return ["Too many words: " + "; ".join(over) + "."] if over else []
 
 
 def _leaning(title, text):
@@ -313,7 +317,8 @@ def reword(narrative, prompt=None, answer_in=None, file=None):
             problems = []
             for number, (item, entry) in enumerate(zip(items, written), start=1):
                 if isinstance(item, Card):
-                    problems += [f"Item {number}: {p}" for p in _checked_card(item, *card_words(entry, item), lang)]
+                    problems += [f"Item {number}: {p}" for p in _checked_card(item, *card_words(entry, item), lang)
+                                 + (_too_long(item, *card_words(entry, item)) if attempt == 0 else [])]
             problems += _checked_frame(frame("opening"), cards, OPENING_WORDS, lang, "opening", own)
             problems += _checked_frame(frame("closing"), cards, CLOSING_WORDS, lang, "closing", own)
             problems += translated_problems(written)
@@ -337,6 +342,11 @@ def reword(narrative, prompt=None, answer_in=None, file=None):
         if not translating:
             subtitle = subtitle or item.subtitle
         found = _checked_card(item, title, subtitle, text, lang)
+        if not translating:                             # a text still too long after being asked again: the card's own words stay
+            found += _too_long(item, title, subtitle, text, parts=("text",))
+        long = [] if found else _too_long(item, title, subtitle, text)
+        if long:                                        # a title a word over, or a translation that runs long, is kept and said
+            kept.append(f"Item {number}: {' '.join(long)} Kept as written.")
         if not found and words_only and not translating and _leaning(title, text):   # its own words stand alone; these do not
             found = [f"the new text left {', '.join(_leaning(title, text))} to its title, and the page does not show titles."]
         if found:                                       # this card keeps its own words: never a number the checks did not find
@@ -352,8 +362,8 @@ def reword(narrative, prompt=None, answer_in=None, file=None):
                 card.chart = card.chart.copy(lang=lang)
         new_cards.append(card)
     if translating and any(item is old for item, old in zip(new_cards, items) if isinstance(old, Card)):
-        raise ArrawiProblem(f"some cards could not be put into {LANGUAGE_NAMES[lang]} with every number found. "
-                            "Nothing was changed: " + " ".join(kept))
+        raise ArrawiProblem(f"some cards could not be put into {LANGUAGE_NAMES[lang]}, so nothing was changed. The reasons: "
+                            + " ".join(k for k in kept if "kept its own words" in k))
     changed = translated_problems(written)
     if changed:                                         # a translation that changed a number is never shown
         raise ArrawiProblem(f"the narrative's title, subtitle or your own words could not be put into {LANGUAGE_NAMES[lang]} in full with their numbers unchanged. "
