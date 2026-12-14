@@ -227,3 +227,65 @@ def test_a_title_over_its_word_limit_never_blocks_a_translation():
     with pytest.raises(ArrawiProblem, match="Numbers not found in the result: 25") as problem:
         story.reword(answer_in="ar", file=None)
     assert "every number found" not in str(problem.value) and "nothing was changed" in str(problem.value)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Right text the checks refused in the live run of 14 December
+
+def test_the_first_rows_together_and_the_rest_are_numbers_from_the_result():
+    sizes = pd.DataFrame({"size": ["1", "2", "3", "4"], "households": [2133066, 1628841, 895289, 779047]})
+    said = "The first two together hold 3,761,907 of 5,436,243 households, about 69%; the others hold 1,674,336, about 31%."
+    assert unsourced_numbers(said, sizes) == []
+    assert unsourced_numbers("Together they hold 3,761,908, about 72%.", sizes) == ["3,761,908", "72%"]     # one off is still wrong
+    assert unsourced_numbers("Sizes 2 and 4 together hold 2,407,888.", sizes) == ["2,407,888"]             # not any two rows: the first rows
+
+    shares = pd.DataFrame({"category": ["Other", "A", "B", "C"], "share": [0.7245, 0.0812, 0.0788, 0.1155]})
+    assert unsourced_numbers("The three named areas hold about 27.5%, close to 28%.", shares) == []      # 100% less the first row
+    assert unsourced_numbers("The three named areas hold about 30%.", shares) == ["30%"]
+
+    groups = pd.DataFrame({"group": ["high", "low"], "share": [12.9, 87.1]})
+    assert unsourced_numbers("That is 21 countries, 12.9%.", groups, totals=[163]) == []                 # a share of the rows, as a count
+    assert unsourced_numbers("That is 25 countries.", groups, totals=[163]) == ["25"]
+    assert unsourced_numbers("That is 21 countries.", groups) == ["21"]                                  # only of rows the writer was told of
+
+
+def test_a_title_that_rounds_the_texts_number_does_not_lean_on_it():
+    from arrawi.narrative_words import _leaning
+    assert _leaning("Sales reached 13.24 billion", "Sales came to 13,243,845,628 across 9,311 sales.") == []
+    assert _leaning("About 49% of households are non-Saudi", "About 49.2% of households are non-Saudi.") == []
+    assert _leaning("Fifteen clubs, 15 on average", "The average was 15.4 arrivals.") == []
+    assert _leaning("B sold the most, 20", "That is more than A, which sold 10.") == ["20"]
+    assert _leaning("Sales in 2025", "B sold the most.") == []                                           # a year is not a finding
+
+
+def test_a_true_year_added_to_a_translated_title_does_not_stop_the_translation():
+    story = _story()
+    reply = {"title": "المبيعات حسب المدينة في 2025", "subtitle": "مقارنة بين مدينتين عام 2025", "opening": "", "closing": "", "items": [ARABIC_ITEM]}
+    arrawi.use(model=fixed(narrator=reply))
+    arabic = story.reword(answer_in="ar", file=None)                     # 2025 is the narrative's own year, added to the subtitle
+    assert arabic.subtitle == "مقارنة بين مدينتين عام 2025"
+    arrawi.use(model=fixed(narrator={**reply, "subtitle": "مقارنة بين 7 مدن"}))    # 7 comes from nowhere
+    with pytest.raises(ArrawiProblem, match="Nothing was changed"):
+        story.reword(answer_in="ar", file=None)
+    arrawi.use(model=fixed(narrator={**reply, "title": "المبيعات حسب المدينة"}))      # the title lost its year
+    with pytest.raises(ArrawiProblem, match="Nothing was changed"):
+        story.reword(answer_in="ar", file=None)
+
+
+def test_a_number_not_checked_before_does_not_stop_a_translation_and_stays_marked():
+    small = pd.DataFrame({"city": ["A", "B"], "sales": [10, 20]})
+    table = arrawi.Table(small, name="shops")
+    words = {"title": "B sold the most, 20", "subtitle": "Sales by city", "text": "B sold 20 and A sold 10, out of 77 shops.", "unit": ""}
+    arrawi.use(model=fixed(plan("SELECT city, sales FROM shops ORDER BY sales DESC", "cn.rank"), [dict(words), dict(words)]))
+    card = table.ask("Which city sold the most?")
+    assert any("Numbers not found in the result: 77" in check for check in card.checks)
+    story = arrawi.Narrative(title="Sales by city", cards=[card], file=None)
+    item = {**ARABIC_ITEM, "text": "باعت المدينة B 20 وباعت المدينة A 10، من أصل 77 متجرا."}
+    arrawi.use(model=fixed(narrator={"title": "المبيعات حسب المدينة", "subtitle": "", "opening": "", "closing": "", "items": [item]}))
+    arabic = story.reword(answer_in="ar", file=None)
+    assert arabic.lang == "ar" and "77" in arabic.cards[0].text
+    assert any("Numbers not found in the result: 77" in check for check in arabic.cards[0].checks)       # still shown as not checked
+    arrawi.use(model=fixed(narrator={"title": "", "subtitle": "", "opening": "", "closing": "",
+                                     "items": [{**words, "text": "B sold 20, A sold 10, of 77 shops in all."}]}))
+    smooth = story.reword(file=None)                                      # new words in the same language may not repeat it
+    assert any("kept its own words" in check for check in smooth.changes[-1]["checks"])

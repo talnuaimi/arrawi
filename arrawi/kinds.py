@@ -187,3 +187,9 @@ def for_chart(card):
             entry = documentation.get(name)
             documentation[name] = {**(entry if isinstance(entry, dict) else {}), "dataType": kind}
     return documentation or None
+
+
+def written_like_a_year(written, value=None, percent=False):
+    """A number written like a year in a sentence: four digits from 1900 to 2100, no separator, decimals or % sign."""
+    written = str(written).strip()
+    return not percent and re.fullmatch(r"\d{4}", written) is not None and FIRST_YEAR <= int(written) <= LAST_YEAR

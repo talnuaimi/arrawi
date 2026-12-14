@@ -113,12 +113,23 @@ def _numeric_columns(frame):
 def _compared_pairs(column):
     """The pairs of rows an answer compares: each of the first three rows and the last row with every other row,
     and each row with the next one. Not every pair: that would allow almost any number."""
-    count = len(column)
-    pairs = {(i, j) for i in [0, 1, 2, count - 1] if i < count for j in range(count) if i != j}
+    first, second = zip(*compared_rows(len(column)))
+    return column[list(first)], column[list(second)]
+
+
+def compared_rows(count):
+    """The pairs of row positions an answer compares, in order: the one rule, used by the check and by the marks
+    that show where a number came from."""
+    pairs = {(i, j) for i in [0, 1, 2, count - 1] if 0 <= i < count for j in range(count) if i != j}
     pairs |= {(i, i + 1) for i in range(count - 1)}
     pairs |= {(j, i) for i, j in pairs}
-    first, second = zip(*sorted(pairs))
-    return column[list(first)], column[list(second)]
+    return sorted(pairs)
+
+
+def _first_rows_together(column):
+    """The first two rows added, the first three, and so on, in the order of the result: "the top two together".
+    Never every row (that is the total), and no further than the rows an answer compares."""
+    return np.cumsum(column[:PAIRED_ROWS])[1:len(column) - 1]
 
 
 def _finite(parts):
@@ -205,6 +216,20 @@ def sources(result, extra=(), asked=(), totals=(), percent_columns=None):
                 a, b = _compared_pairs(series.dropna().to_numpy(dtype=float))
                 both = a + b
                 percent += [both, both[np.abs(both) <= 1.5] * 100]
+        for column in _numeric_columns(result):                        # the first rows taken together, and the rest
+            if len(column) > 1:
+                total, top = column.sum(), _first_rows_together(column)
+                plain += [top, total - top, total - column]             # "the top two together hold 3,761,907"; "the others hold ..."
+                if total and math.isfinite(total):
+                    percent += [top / total * 100, (total - top) / total * 100, (total - column) / total * 100]   # "46% of all"
+        for position in sorted(percent_columns):                       # shares: the first rows together, and what is left of the whole
+            series = result.iloc[:, position]
+            if pd.api.types.is_numeric_dtype(series) and not pd.api.types.is_bool_dtype(series) and series.notna().sum() > 0:
+                share = series.dropna().to_numpy(dtype=float)
+                top = _first_rows_together(share)
+                for parts in (share, top):
+                    percent += [100 - parts[np.abs(parts) > 1.5], (1 - parts[np.abs(parts) <= 1.5]) * 100]   # "the other 28%"
+                percent += [top, top[np.abs(top) <= 1.5] * 100]
         if len(columns) > 1:                                           # within a row, between columns
             rows = head[[c for c in head.columns if pd.api.types.is_numeric_dtype(head[c]) and not pd.api.types.is_bool_dtype(head[c])]] \
                 if len(set(head.columns)) == len(head.columns) else None
@@ -219,6 +244,10 @@ def sources(result, extra=(), asked=(), totals=(), percent_columns=None):
     whole = np.array([float(v) for v in totals if v], dtype=float)
     if 0 < len(base) <= 20 and len(whole):                             # "2,583 of the 10,000 books, about 26%": a short result
         percent.append((base[:, None] / whole[None, :] * 100).ravel())   # as a share of the rows the writer was told of
+    if len(shares) and len(whole):                                     # "21 of the 163 countries": a share of the rows, as a count
+        as_fraction = np.where(np.abs(shares) <= 1.5, shares, shares / 100)
+        counts = np.round(as_fraction[:, None] * whole[None, :]).ravel()
+        plain.append(counts[np.abs(counts) >= 1])                      # never 0: a tiny share is not "none"
     if len(whole) > 1:                                                 # "102 books are left out": the rows of the table
         plain.append(np.abs(whole[:, None] - whole[None, :]).ravel())  # that did not pass the query's filters
     return _finite(plain + [given, wanted]), _finite(percent + [wanted])

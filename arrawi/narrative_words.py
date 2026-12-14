@@ -24,7 +24,7 @@ from .dashboard import TextCard
 from .model import ArrawiProblem, call
 from .prompts import LANGUAGE_NAMES
 from .steps import WORD_CHECKS, _is_text, _names_in, _unmarked, _with_separators, _without_about, english_of, missing_numbers, money_problems
-from .kinds import of_result
+from .kinds import of_result, written_like_a_year
 from .terms import glossary, steady, term_problems
 from .table import LONGEST_NOTE, clip, number_for_model
 
@@ -139,12 +139,14 @@ def _english(narrative, items):
     return " ".join(parts)
 
 
-def _checked_card(item, title, subtitle, text, lang):
-    """The problems with a card's new words, checked against that card's result."""
+def _checked_card(item, title, subtitle, text, lang, translating=False):
+    """The problems with a card's new words, checked against that card's result. translating: the words are the
+    card's own in another language, so a number the card already showed as not checked may come with them; it stays
+    marked as not checked on the new card (see _not_found). New words never bring in a number of their own."""
     problems = []
     missing = []
     for part in (title, subtitle, text):
-        missing += missing_numbers(part, item, more=_numbers_of(item))
+        missing += missing_numbers(part, item, more=_numbers_of(item, unchecked=translating))
     if missing:
         problems.append("Numbers not found in the result: " + ", ".join(dict.fromkeys(missing)) + ".")
     problems += money_problems((title, subtitle, text), item)
@@ -170,22 +172,50 @@ def _leaning(title, text):
     """On a page of words only the title is not shown, so the text must say the finding itself:
     "Madinat Al Mataar had the most sales, 3,241" over "That count is higher than any other area's" leaves the reader
     with no count. Returns the title's numbers when the text holds none of them (years apart: a text need not
-    repeat its period); a text that holds one of them has said the finding."""
-    said = set(quantities(text))
-    numbers = [(value, percent) for value, percent in quantities(title or "")
-               if not (not percent and value == int(value) and 1900 <= value <= 2100)]
-    if not numbers or any(number in said for number in numbers):
+    repeat its period); a text that holds one of them has said the finding. A title may round what the text gives
+    in full: "13.24 billion" over 13,243,845,628, or 49% over 49.2%, is the same number said twice."""
+    said = numbers_in(text or "")
+    numbers = [(written, value, tolerance) for written, value, tolerance, percent in numbers_in(title or "")
+               if not written_like_a_year(written, value, percent)]
+    if not numbers or any(abs(value - other) <= max(tolerance, other_tolerance)
+                          for _, value, tolerance in numbers for _, other, other_tolerance, _ in said):
         return []
-    return list(dict.fromkeys(f"{value:,.12g}" + ("%" if percent else "") for value, percent in numbers))
+    return list(dict.fromkeys(written for written, _, _ in numbers))
 
 
-def _numbers_of(card):
+def _numbers_of(card, unchecked=False):
     """Numbers already in a card's own words that its check found: the new words may repeat them. A number the check
-    could not find is never let through this way, so it stays "not checked" after a reword."""
+    could not find is never let through this way, so it stays "not checked" after a reword. unchecked=True lets
+    those through as well, for the same words in another language, where the caller marks them again."""
     from .number_sources import not_checked
-    unchecked = set(not_checked(card))
+    left_out = set() if unchecked else set(not_checked(card))
     return [value for part in (card.title, card.subtitle, card.text) for written, value, _, _ in numbers_in(part or "")
-            if written not in unchecked]
+            if written not in left_out]
+
+
+def _not_found(item, title, subtitle, text):
+    """The check line for numbers in a card's translated words that the result does not account for: the same numbers
+    its own words already showed as not checked. [] when there are none."""
+    missing = [n for part in (title, subtitle, text) for n in missing_numbers(part, item, more=_numbers_of(item))]
+    return ["Numbers not found in the result: " + ", ".join(dict.fromkeys(missing)) + "."] if missing else []
+
+
+def _added_numbers(before, after, cards, own=()):
+    """Numbers a translated title or subtitle says that the original did not, and that no card accounts for.
+    A model may add the true year to a title; a number from nowhere is still refused."""
+    was = list(quantities(before))
+    added = []
+    for written, value, _, percent in numbers_in(after):
+        key = (float(f"{value:.12g}"), percent)
+        if key in was:
+            was.remove(key)
+        else:
+            added.append(written)
+    if not added:
+        return [], not was
+    sentence = " ".join(added)
+    nowhere = [n for n in added if all(n in missing_numbers(sentence, card, more=_numbers_of(card) + list(own)) for card in cards)]
+    return nowhere, not was
 
 
 def _checked_frame(text, cards, most, lang, name, own=()):
@@ -219,10 +249,16 @@ def _checked_frame(text, cards, most, lang, name, own=()):
     return problems
 
 
-def _same_numbers(before, after, name):
-    """Words put into another language must say the same numbers: the same values, the same percentages, as often."""
+def _same_numbers(before, after, name, cards=None, own=()):
+    """Words put into another language must say the same numbers: the same values, the same percentages, as often.
+    cards: for the narrative's title and subtitle, a number added in the new language is let through when a card
+    (or the title's own numbers) accounts for it; a number that was dropped or changed is never let through."""
     if quantities(before) == quantities(after):
         return []
+    if cards is not None:
+        nowhere, none_lost = _added_numbers(before, after, cards, own)
+        if none_lost and not nowhere:
+            return []
     was = ", ".join(n[0] for n in numbers_in(before)) or "none"
     now = ", ".join(n[0] for n in numbers_in(after)) or "none"
     return [f"{name}: the numbers changed when it was put into another language (they were: {was}; they came back: {now}). Keep every number as it was."]
@@ -276,7 +312,7 @@ def reword(narrative, prompt=None, answer_in=None, file=None):
             new = _clean(reply.get(name), cards=cards, lang=lang, english=english, model_words=False)
             old = str(getattr(narrative, name) or "")
             if new:
-                found += _same_numbers(old, new, f"The narrative's {name}")
+                found += _same_numbers(old, new, f"The narrative's {name}", cards, own)
             if markup.plain(old).strip() and (not new or language_of(markup.plain(new), names) not in (None, lang)):
                 found.append(f"The narrative's {name} (the first two fields) must be given in {LANGUAGE_NAMES[lang]}: it is \"{old}\".")
         for number, (item, entry) in enumerate(zip(items, written), start=1):
@@ -318,7 +354,7 @@ def reword(narrative, prompt=None, answer_in=None, file=None):
             problems = []
             for number, (item, entry) in enumerate(zip(items, written), start=1):
                 if isinstance(item, Card):
-                    problems += [f"Item {number}: {p}" for p in _checked_card(item, *card_words(entry, item), lang)
+                    problems += [f"Item {number}: {p}" for p in _checked_card(item, *card_words(entry, item), lang, translating)
                                  + (_too_long(item, *card_words(entry, item)) if attempt == 0 else [])]
             problems += _checked_frame(frame("opening"), cards, OPENING_WORDS, lang, "opening", own)
             problems += _checked_frame(frame("closing"), cards, CLOSING_WORDS, lang, "closing", own)
@@ -342,7 +378,7 @@ def reword(narrative, prompt=None, answer_in=None, file=None):
         title, subtitle, text = card_words(entry, item)
         if not translating:
             subtitle = subtitle or item.subtitle
-        found = _checked_card(item, title, subtitle, text, lang)
+        found = _checked_card(item, title, subtitle, text, lang, translating)
         if not translating:                             # a text still too long after being asked again: the card's own words stay
             found += _too_long(item, title, subtitle, text, parts=("text",))
         long = [] if found else _too_long(item, title, subtitle, text)
@@ -358,6 +394,7 @@ def reword(narrative, prompt=None, answer_in=None, file=None):
         card.title, card.subtitle, card.text = title, subtitle, text
         card.checks = [c for c in card.checks if not c.startswith(WORD_CHECKS)]
         if translating:
+            card.checks += _not_found(item, title, subtitle, text)      # a number not checked before is not checked now
             card.answer_in = lang
             if card.chart is not None:
                 card.chart = card.chart.copy(lang=lang)

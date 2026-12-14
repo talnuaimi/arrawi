@@ -14,7 +14,8 @@ import uuid
 import numpy as np
 import pandas as pd
 
-from .checks import FREE_NUMBERS, PAIRED_ROWS, _is_share, numbers_in
+from .kinds import written_like_a_year
+from .checks import FREE_NUMBERS, PAIRED_ROWS, _is_share, compared_rows, numbers_in
 
 ROWS_SHOWN = 50            # rows of the result shown under the words for the marks: a longer result is cut, the words still say the row
 MOST_PAIRS = 60            # differences and shares are looked for between the first rows only (a long result would be slow)
@@ -138,17 +139,12 @@ def _ties(result, value, tolerance, percent, words):
 
 
 def _is_year(written, value, percent):
-    """A number written like a year: four digits, no separator or decimals, 1900 to 2100."""
-    return not percent and re.fullmatch(r"(19|20)\d\d|2100", written) is not None
+    return written_like_a_year(written, value, percent)
 
 
 def _pairs(rows):
     """The pairs of rows the card's own check compares: the first three rows and the last with every other, and each row with the next."""
-    count = len(rows)
-    pairs = {(i, j) for i in [0, 1, 2, count - 1] if 0 <= i < count for j in range(count) if i != j}
-    pairs |= {(i, i + 1) for i in range(count - 1)}
-    pairs |= {(j, i) for i, j in pairs}
-    return [(rows[i], rows[j]) for i, j in sorted(pairs)]
+    return [(rows[i], rows[j]) for i, j in compared_rows(len(rows))]
 
 
 def sources(card):
