@@ -16,6 +16,8 @@ Added
 - A result of more than 10,000 rows: totals and averages come from every row, and the rows drawn are picked at random,
   the same way each time.
 - Each line of `card.checks` carries a short code (`check.code`).
+- `Dashboard(..., show_sources=False)` leaves out the dotted lines under traced numbers. Making a dashboard or a narrative
+  prints a note when a card on it has numbers not found in its result.
 
 Changed
 - The number check accepts more of what is right (the first rows together, the rest, a share of the rows) and less of what

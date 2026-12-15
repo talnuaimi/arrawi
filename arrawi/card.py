@@ -222,9 +222,10 @@ class Card:
     def _resized(self, size):
         return card_chart.resized(self, size)
 
-    def html(self, size=None, chart=None):
-        """The card for a page: the answer first. size is the place it gets on the grid."""
-        return card_page.card_html(self, size, chart)
+    def html(self, size=None, chart=None, show_sources=True):
+        """The card for a page: the answer first. size is the place it gets on the grid. show_sources=False leaves out
+        the dotted lines under the numbers traced to the result."""
+        return card_page.card_html(self, size, chart, show_sources=show_sources)
 
     def facts_line(self):
         return card_page.facts_line(self)

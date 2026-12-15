@@ -25,13 +25,28 @@ LABELS = {
 }
 
 
-def card_html(card, size=None, chart=None, with_result=False, author=False):
+def not_found_note(named):
+    """One line for the person building a page, when cards on it hold numbers their own check did not find in the
+    result. named: [(what to call the card, card)]. The page itself says nothing of it to its readers, so the builder
+    is told here, every time the page is built. "" when no card has such a number."""
+    found = [(name, number_sources.not_checked(card)) for name, card in named if hasattr(card, "checks")]
+    found = [(name, numbers) for name, numbers in found if numbers]
+    if not found:
+        return ""
+    count = len(found)
+    return (f"Note: {count} card{'s' if count > 1 else ''} on this page {'have' if count > 1 else 'has'} numbers not found in the result: "
+            + "; ".join(f"{name} ({', '.join(numbers)})" for name, numbers in found)
+            + ". Readers of the page are not told. Look at each card in the notebook, or at card.checks, before you share the page.")
+
+
+def card_html(card, size=None, chart=None, with_result=False, author=False, show_sources=True):
     """The card for a page: the answer first. size is the place it gets on the grid.
     with_result: the result under the words, closed, so a number pointed at can mark its cells (a card on its own;
     on a dashboard's grid the words still say the row and column).
     author: the notebook view for the person making the card, which also names any number that could not be traced
     to the result. A published page (saved card, dashboard, narrative, picture) shows only the traced numbers; the
-    untraced ones are listed in its folded workings, and card.checks keeps them all."""
+    untraced ones are listed in its folded workings, and card.checks keeps them all.
+    show_sources: False leaves the words plain, with no dotted line under the traced numbers."""
     size = card_size(size or card.size)
     labels = LABELS[card.lang]
     direction = "rtl" if card.lang == "ar" else "ltr"
@@ -51,7 +66,8 @@ def card_html(card, size=None, chart=None, with_result=False, author=False):
     title = f"<h2 class='ar-title'>{markup.inline(card.title, card.lang)}</h2>" if card.title else ""
     subtitle = f"<p class='ar-subtitle'>{markup.inline(card.subtitle, card.lang)}</p>" if card.subtitle else ""
     key = number_sources.new_key()
-    text = f"<p class='ar-text'>{number_sources.marked(markup.inline(card.text, card.lang), card, key, author)}</p>" if card.text else ""
+    words = markup.inline(card.text, card.lang)
+    text = f"<p class='ar-text'>{number_sources.marked(words, card, key, author) if show_sources else words}</p>" if card.text else ""
     line = number_sources.unchecked_line(card) if author else ""     # for the author only: the same numbers as the card's own check
     if line:
         text += f"<p class='ar-note'>{line}</p>"

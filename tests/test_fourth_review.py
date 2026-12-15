@@ -279,3 +279,65 @@ def test_a_spare_file_is_never_one_that_is_already_there(tmp_path, monkeypatch):
     taken.write_text("someone else's")
     files.write(tmp_path / "page.html", "<p>new</p>")
     assert taken.read_text() == "someone else's" and (tmp_path / "page.html").read_text() == "<p>new</p>"
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Pages: the dotted lines can be left out of a dashboard, and the builder is told of numbers that were not found
+def cards_for_a_page():
+    table = arrawi.Table(pd.DataFrame({"area": ["north", "south"], "sold": [30, 70]}), name="sales")
+    sql = "SELECT area, sold FROM sales ORDER BY area"
+    arrawi.use(model=says("North sold 30 and south sold 70."))
+    right = table.ask("Sales by area?", sql=sql)
+    arrawi.use(model=says("North sold 30 and south sold 99, about 45%."))
+    wrong = table.ask("Sales by area?", sql=sql)
+    assert right.checks == [] and [code_of(c) for c in wrong.checks] == ["numbers"]
+    return right, wrong
+
+
+def marked_numbers(page):
+    return re.findall(r"<span class='ar-n (ar-n-\w+)'", page)
+
+
+def test_a_dashboard_shows_the_dotted_lines_unless_told_not_to(tmp_path):
+    right, wrong = cards_for_a_page()
+    shown = arrawi.Dashboard(title="Sales", layout="A A B", cards={"A": right, "B": wrong}, file=None)
+    assert shown.show_sources is True and marked_numbers(shown.html()) == ["ar-n-checked"] * 3   # 30, 70 and 30: never the 99
+    hidden = arrawi.Dashboard(title="Sales", layout="A A B", cards={"A": right, "B": wrong}, file=str(tmp_path / "d.html"), show_sources=False)
+    page = (tmp_path / "d.html").read_text(encoding="utf-8")
+    assert marked_numbers(hidden.html()) == [] and marked_numbers(page) == [] and "North sold 30 and south sold 70." in page
+    assert "data-cells" not in page
+    with pytest.raises(ArrawiProblem, match="show_sources"):
+        arrawi.Dashboard(title="Sales", layout="A A A", cards={"A": right}, file=None, show_sources="no")
+
+
+def test_making_a_page_names_the_cards_whose_numbers_were_not_found(tmp_path, capsys):
+    right, wrong = cards_for_a_page()
+    capsys.readouterr()
+    arrawi.Dashboard(title="Sales", layout="A A A", cards={"A": right}, file=None)
+    arrawi.Narrative(title="Sales", cards=[right], file=None)
+    assert "not found" not in capsys.readouterr().out                             # nothing to say: nothing said
+    board = arrawi.Dashboard(title="Sales", layout="A B C", cards={"A": right, "B": wrong, "C": wrong}, file=str(tmp_path / "d.html"))
+    said = capsys.readouterr().out
+    assert 'Note: 2 cards on this page have numbers not found in the result: B "T" (99, 45%); C "T" (99, 45%).' in said
+    assert "Readers of the page are not told" in said and board.note in said
+    story = arrawi.Narrative(title="Sales", cards=[right, wrong], file=str(tmp_path / "n.html"))
+    said = capsys.readouterr().out
+    assert 'Note: 1 card on this page has numbers not found in the result: item 2 "T" (99, 45%).' in said and story.note in said
+    for page in ((tmp_path / "d.html").read_text(encoding="utf-8"), (tmp_path / "n.html").read_text(encoding="utf-8")):
+        assert "not found" not in page and "Not checked" not in page              # for the builder, never for the reader
+    arrawi.Dashboard(title="Sales", layout="A A A", cards={"A": wrong}, file=None)   # told even when no file is written
+    assert "Note: 1 card on this page has numbers not found" in capsys.readouterr().out
+
+
+def test_a_reworded_narrative_says_it_again(tmp_path, capsys):
+    right, wrong = cards_for_a_page()
+    story = arrawi.Narrative(title="Sales", cards=[right, wrong], file=None)
+
+    def narrator(system, message, form, step="?"):
+        return {"title": "", "subtitle": "", "opening": "", "closing": "",
+                "items": [{"title": "T", "subtitle": "S", "text": "North sold 30 and south sold 70."},
+                          {"title": "T", "subtitle": "S", "text": "North sold 30 and south sold 99, about 45%."}]}
+    arrawi.use(model=narrator)
+    capsys.readouterr()
+    again = story.reword(file=str(tmp_path / "again.html"))
+    assert 'numbers not found in the result: item 2 "T" (99, 45%)' in capsys.readouterr().out and again.note

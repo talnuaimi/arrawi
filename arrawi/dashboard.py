@@ -144,10 +144,18 @@ class Dashboard:
                       of colours used in order. A card's own colours, set with card.redraw(...), win.
     compact           True writes the numbers on every chart short (19.6K, 1.2M); False writes them in full (19,551).
                       A card's own choice, set with card.redraw(compact=...), wins.
+    show_sources      False leaves out the faint dotted line under each number that was traced to the result (pointing
+                      at one shows the row and column it matches). Left out or True: the lines are shown.
+
+    When a card on the page has numbers its check did not find in the result, a note is printed as the page is made.
+    The page itself does not show it: it is for you, not for your readers.
     """
 
     def __init__(self, title="", subtitle="", source="", layout=None, cards=None, file="dashboard.html", lang=None, style=None,
-                 colour=None, highlight_colour=None, colours=None, compact=None):
+                 colour=None, highlight_colour=None, colours=None, compact=None, show_sources=True):
+        if not isinstance(show_sources, bool):
+            raise ArrawiProblem(f"show_sources={show_sources!r} is not understood. Use show_sources=True or show_sources=False.")
+        self.show_sources = show_sources
         if layout is None or not isinstance(cards, dict) or not cards:
             raise ArrawiProblem("Dashboard needs layout= (the page drawn as letters) and cards= (which card each letter is), "
                                 "for example cards={\"A\": card_a, \"B\": card_b}.")
@@ -182,6 +190,11 @@ class Dashboard:
             if self.unused:
                 message += f" Not on the page, because the layout does not use them: {', '.join(self.unused)}."
             print(message)
+        from .card_page import not_found_note
+        self.note = not_found_note([(f"{letter} \"{plain(item.title)}\"" if getattr(item, "title", "") else letter, item)
+                                    for letter, item in self.cards.items()])
+        if self.note:
+            print(self.note)
 
     def _piece(self, letter):
         left, top, across, down = self.boxes[letter]
@@ -189,7 +202,7 @@ class Dashboard:
         if isinstance(item, Card):
             chart = item._resized((across, down)) if item.chart is not None else None
             chart = chart.copy(on_grid=True) if chart is not None and chart.plan.chart_type == "table" else chart
-            fragment = item.html(size=(across, down), chart=chart)
+            fragment = item.html(size=(across, down), chart=chart, show_sources=self.show_sources)
         elif isinstance(item, TextCard):
             fragment = item.html(size=(across, down))
         else:

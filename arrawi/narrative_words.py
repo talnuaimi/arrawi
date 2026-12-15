@@ -478,6 +478,7 @@ def reword(narrative, prompt=None, answer_in=None, file=None):
     if result.file:
         result.save(result.file)
         print(f"Narrative written to {result.file}.")
+    result._say_what_was_not_found()
     return result
 
 

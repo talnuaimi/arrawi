@@ -136,6 +136,10 @@ Until then nothing about the old numbers is read from the new table, so a card l
 or none is reworded with the same facts. Two things are not in the file and come from where you are now: your own terms
 (`Table(terms=...)`) and the model. A loaded card is reworded by the model in force when you call it (`arrawi.use`, or
 the `use` of the table you gave); the model of its first ask is written in `card.settings` as a record and is not picked again.
+A dashboard shows a faint dotted line under each number that was traced to the result; `Dashboard(..., show_sources=False)`
+leaves the lines out. A narrative is the other way round: plain by default, `show_sources=True` adds them. A number the
+check did not find gets no line, and the page says nothing more about it to its readers. You are told instead: the card
+shows a grey line in the notebook, and making a dashboard or a narrative prints a note that names each such card.
 Each line of `card.checks` is a sentence, and it also carries a short code for its kind (`check.code`: `numbers`,
 `currency`, `length`, `language` and so on), so the kind of a check never depends on how the sentence is worded.
 

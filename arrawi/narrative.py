@@ -25,7 +25,7 @@ from .charts.page import css as chart_css, font_faces
 from .charts.style import read_style
 from .checks import language_of
 from .dashboard import TextCard, page_colours, page_numbers, web_page_name
-from .markup import blocks, inline
+from .markup import blocks, inline, plain
 from .model import ArrawiProblem
 
 SMALL_CHARTS = ("number", "date_range")         # these sit beside the words; every other chart sits under them
@@ -110,6 +110,16 @@ class Narrative:
         if file:
             self.save(file)
             print(f"Narrative written to {file}.")
+        self._say_what_was_not_found()
+
+    def _say_what_was_not_found(self):
+        """Tell the person building the page, in one printed line, which cards hold numbers their check did not find
+        in the result. The page does not show it to readers."""
+        from .card_page import not_found_note
+        self.note = not_found_note([(f"item {number}" + (f" \"{plain(item.title)}\"" if getattr(item, "title", "") else ""), item)
+                                    for number, item in enumerate(self.cards, 1) if self._has_words(item) or self.charts])
+        if self.note:
+            print(self.note)
 
     # ------------------------------------------------------------------------------------------------------------------
     def reword(self, prompt=None, answer_in=None, file=None, model=None):
