@@ -107,7 +107,7 @@ def prepare(plan, table, kinds, canvas):
         plan.notes.append(words["sample_highlight" if whole else "sample"].format(shown=len(frame), total=total))
 
     canvas.fmt = NumberFormat(frame["y"], canvas.lang, plan.unit, plan.decimals, canvas.short, canvas.style.thousands_letter)
-    frame.attrs["x_fmt"] = NumberFormat(frame["x"], canvas.lang, None, None, canvas.short, canvas.style.thousands_letter)
+    frame.attrs["x_fmt"] = NumberFormat(frame["x"], canvas.lang, _x_unit(canvas, plan), None, canvas.short, canvas.style.thousands_letter)
     frame.attrs.update(panel_figures=figures, fits=fits)
     frame = frame.sort_values("marked", kind="stable")             # highlighted points are drawn last, on top
     if plan.point_labels:
@@ -184,6 +184,13 @@ def _names_to_show(plan, frame, canvas, marked):
             break
         chosen.add(index)
     return frame.index.isin(list(chosen))
+
+
+def _x_unit(canvas, plan):
+    """The unit of the column across: its own (a rate across keeps its %), never the one given for the numbers up."""
+    entry = (canvas.documentation or {}).get(plan.x) if isinstance(plan.x, str) else None
+    unit = entry.get("unit") if isinstance(entry, dict) else None
+    return unit if isinstance(unit, str) and unit.count("{}") == 1 and "unit" not in (plan.given or []) else None
 
 
 def domains(plan, frame, canvas):

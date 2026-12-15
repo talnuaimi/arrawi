@@ -49,6 +49,13 @@ def _bdi(text):
     return f"<bdi>{html_text(text)}</bdi>"
 
 
+def _own_unit(canvas, column):
+    """The unit a column's own numbers are written with, when its documentation gives one ("{}%" for a rate)."""
+    entry = (canvas.documentation or {}).get(column)
+    unit = entry.get("unit") if isinstance(entry, dict) else None
+    return unit if isinstance(unit, str) and unit.count("{}") == 1 else None
+
+
 def content(plan, table, canvas):
     """What the card says, as plain parts. The page (html) and the saved picture are both written from this,
     so they always show the same words and numbers."""
@@ -64,7 +71,7 @@ def content(plan, table, canvas):
                 continue
             cell = table[column].iloc[0]
             if canvas.kinds.get(column) == "N":
-                text = NumberFormat([cell], canvas.lang, None, None, canvas.short, canvas.style.thousands_letter).text(cell)
+                text = NumberFormat([cell], canvas.lang, _own_unit(canvas, column), None, canvas.short, canvas.style.thousands_letter).text(cell)
             elif canvas.kinds.get(column) == "T":
                 text = date_text(as_dates(column, table[column]).iloc[0], "day", canvas.lang)
             else:
@@ -162,7 +169,7 @@ def _table(plan, table, canvas):
     if len(shown) > rows:
         plan.notes.append(canvas.words["rows_shown"].format(shown=rows, total=len(shown)))
         shown = shown.head(rows)
-    formats = {c: NumberFormat(numbers(table, c), canvas.lang, plan.unit, plan.decimals, canvas.short, canvas.style.thousands_letter)
+    formats = {c: NumberFormat(numbers(table, c), canvas.lang, plan.unit or _own_unit(canvas, c), plan.decimals, canvas.short, canvas.style.thousands_letter)
                for c in table.columns if kinds.get(c) == "N"}
     grains = {c: grain_of(as_dates(c, table[c])) for c in table.columns if kinds.get(c) == "T"}
     first = table.columns[0]

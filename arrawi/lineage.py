@@ -101,17 +101,19 @@ def _trace(sql, table_name, columns, name, position=None):
 POINTS, FRACTION, PLAIN, UNRESOLVED = "points", "fraction", "plain", "unresolved"
 _PASSED_ON = tuple(kind for kind in (getattr(exp, name, None) for name in (
     "Alias", "Paren", "Neg", "Cast", "TryCast", "Round", "Abs", "Avg", "Min", "Max", "Sum", "Median", "Quantile",
-    "PercentileCont", "PercentileDisc", "AnyValue", "First", "Last", "Window", "Filter", "Distinct", "Nullif", "Floor", "Ceil")) if kind)
+    "PercentileCont", "PercentileDisc", "AnyValue", "First", "Last", "Window", "Filter", "Distinct", "Nullif", "Floor", "Ceil",
+    "Lag", "Lead", "FirstValue", "LastValue", "NthValue")) if kind)
 
 
 class _Amount:
     """What a step of the query holds: points to a power (1 for a percentage column, 0 once two of them are divided),
     the other columns multiplied in or divided out, and the plain number it has been multiplied by."""
 
-    def __init__(self, points=0, others=None, times=1.0, number=False, added=1, totals=None):
+    def __init__(self, points=0, others=None, times=1.0, number=False, added=1, totals=None, difference=False):
         self.points, self.others, self.times, self.number = points, collections.Counter(others or {}), times, number
         self.added = added                                  # how many of its like were added together: (a + b) / 2 is their average
         self.totals = collections.Counter(totals or {})     # the rows it was totalled over (see _rows), each with how many times
+        self.difference = difference                        # one of its like taken away from another: a change, not a level
 
     def same_kind(self, other):
         return self.points == other.points and self._others() == other._others() and math.isclose(self.times, other.times, rel_tol=1e-9)
@@ -191,7 +193,8 @@ def _amount(expression, node, signed):
         rows = _rows(expression)
         if added is None or rows is None:
             return added
-        return _Amount(added.points, added.others, added.times, added.number, added.added, added.totals + collections.Counter({rows: 1}))
+        return _Amount(added.points, added.others, added.times, added.number, added.added, added.totals + collections.Counter({rows: 1}),
+                       added.difference)
     if isinstance(expression, (exp.Mul, exp.Div)):
         a, b = _amount(expression.this, node, signed), _amount(expression.expression, node, signed)
         if a is None or b is None or (isinstance(expression, exp.Div) and b.times == 0):
@@ -204,7 +207,8 @@ def _amount(expression, node, signed):
         for rows, power in b.totals.items():
             totals[rows] += sign * power
         return _Amount(a.points + sign * b.points, others, a.times * b.times if sign == 1 else a.times / b.times, a.number and b.number,
-                       max(a.added, b.added), totals)
+                       max(a.added, b.added), totals,       # a change times or over a plain number is still a change; over
+                       (a.difference and b.number) or (b.difference and a.number and sign == 1))   # its own start it is a ratio
     if isinstance(expression, (exp.Add, exp.Sub)):
         a, b = _amount(expression.this, node, signed), _amount(expression.expression, node, signed)
         if a is None or b is None:
@@ -213,7 +217,11 @@ def _amount(expression, node, signed):
             return _Amount(times=a.times + b.times if isinstance(expression, exp.Add) else a.times - b.times, number=True)
         if a.number or b.number:                            # 100 - rate, rate + 0: still what the column is
             return b if a.number else a
-        return _Amount(a.points, a.others, a.times, added=a.added + b.added, totals=a.totals) if a.same_kind(b) else None
+        if not a.same_kind(b):
+            return None
+        if isinstance(expression, exp.Sub):                 # one taken from the other: what is left is the change between them
+            return _Amount(a.points, a.others, a.times, added=max(a.added, b.added), totals=a.totals, difference=True)
+        return _Amount(a.points, a.others, a.times, added=a.added + b.added, totals=a.totals, difference=a.difference and b.difference)
     if isinstance(expression, (exp.Coalesce, exp.Case)):
         if isinstance(expression, exp.Coalesce):
             parts = [expression.this] + list(expression.expressions)
@@ -257,6 +265,8 @@ def reading(sql, table, name, signed, position=None):
     if amount is None or amount.number:
         return UNRESOLVED
     left = amount._others()
+    if amount.points == 0 and left and all(_a_count(key) for key in left):
+        return PLAIN                                        # counts of rows only (COUNT(rate)): no percentage is in it
     if any(not _a_count(key) or power > 0 for key, power in left.items()) or (left and amount.points != 1):
         return UNRESOLVED                                   # only a percentage divided by a count keeps its unit
     def times(wanted):                                      # as it is, or the average of the ones added together
@@ -270,6 +280,54 @@ def reading(sql, table, name, signed, position=None):
 
 def _a_count(key):
     return isinstance(key, tuple) and key[:1] == ("rows",)
+
+
+class Described:
+    """What the operations of the query leave in one result column, as far as they can be followed:
+
+    reading     how a percentage column that goes into it is left (reading, above)
+    difference  it is one value taken from another of its kind (rate - last year's rate): a change, not a level
+    count       it is a count of rows (COUNT, or counts added up)
+    alone       the one table column it still is, in that column's own unit: the column, its total, average, lowest ...
+    ratio       like over like (a count over a count, a total over a total of the same column): 1.0 when it is the
+                plain ratio, 100.0 when the query multiplied it by 100. None for anything else (km over hours)
+    followed    False when the query could not be followed for this column, so nothing above is known"""
+
+    def __init__(self, reading=PLAIN, difference=False, count=False, alone=None, ratio=None, followed=False):
+        self.reading, self.difference, self.count, self.alone, self.ratio, self.followed = reading, difference, count, alone, ratio, followed
+
+
+def describe(sql, table, name, signed=(), position=None):
+    """See Described. signed: the table's columns that are percentages (lower case)."""
+    signed = {str(c).lower() for c in signed}
+    if table is None:
+        return Described()
+    columns = {str(c).lower(): str(c) for c in table.columns}
+    if not sql:                                             # no query: the result is the table's own columns
+        own = columns.get(str(name).lower())
+        return Described(reading(sql, table, name, signed, position), alone=own if own and own.lower() not in signed else None,
+                         followed=own is not None)
+    top = _top(str(sql).strip().rstrip(";"), str(table.name), tuple(str(c) for c in table.columns), str(name), position)
+    amount = _amount_of(top, signed) if top is not None else None
+    read = reading(sql, table, name, signed, position)
+    if amount is None or amount.number:
+        return Described(read)
+    left = amount._others()
+    one = math.isclose(amount.times, 1) or math.isclose(amount.times * amount.added, 1)
+    found = Described(read, difference=bool(amount.difference), followed=True)
+    if amount.points:
+        return found
+    counts = {key: power for key, power in left.items() if _a_count(key)}
+    if len(counts) == len(left):
+        if len(counts) == 1 and list(counts.values()) == [1] and one:
+            found.count = True
+        elif sum(counts.values()) == 0:                      # nothing left over, or one count over another
+            found.ratio = 1.0 if one else 100.0 if math.isclose(amount.times, 100) or math.isclose(amount.times * amount.added, 100) else None
+    elif len(left) == 1 and not counts and one:
+        (column, power), = left.items()
+        if power == 1 and isinstance(column, str) and column in columns:
+            found.alone = columns[column]
+    return found
 
 
 def averaging(sql, table, name, position=None):

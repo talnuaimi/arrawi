@@ -74,12 +74,16 @@ def test_one_rate_divided_by_another_is_a_fraction(worked):
 def test_the_same_number_stays_what_the_file_says_it_is():
     for worked, right, wrong in (("rate * 1.0", "0.4%", "40%"), ("1.0 * rate", "0.4%", "40%"), ("AVG(rate)", "0.4%", "40%"),
                                  ("SUM(rate * weight) / SUM(weight)", "0.4%", "40%"), ("(north_rate + south_rate) / 2", "60%", "0.6%"),
-                                 ("100 - north_rate", "60%", "0.6%"), ("south_rate - north_rate", "40%", "0.4%"),
+                                 ("100 - north_rate", "60%", "0.6%"),
                                  ("north_rate / south_rate * 100", "50%", "0.5%")):
         sql = f"SELECT {worked} AS value FROM rates"
         assert flagged(rates(), sql, f"It was {right}.") == [], worked
         assert flagged(rates(), sql, f"It was {wrong}.") == ["numbers"], worked
     assert flagged(rates(), "SELECT AVG(rate) FROM rates", "It was 40%.") == ["numbers"]       # a column the query gave no name
+    sql = "SELECT south_rate - north_rate AS value FROM rates"          # one rate taken from another: 40 points, not 40%
+    assert flagged(rates(), sql, "It was 40 percentage points.") == []
+    assert flagged(rates(), sql, "It was 40%.") == ["percentage_points"]
+    assert flagged(rates(), sql, "It was 0.4%.") == ["numbers"]
 
 
 def test_what_the_operations_do_not_settle_is_left_unsettled_and_not_guessed():
@@ -89,9 +93,10 @@ def test_what_the_operations_do_not_settle_is_left_unsettled_and_not_guessed():
 
     def read(worked):
         return lineage.reading(f"SELECT {worked} AS v FROM rates", Shape, "v", signed, 0)
-    for worked in ("rate * sold", "rate * rate", "sqrt(rate)", "rate * 100", "rate / 7", "COUNT(rate)", "rate + sold",
+    for worked in ("rate * sold", "rate * rate", "sqrt(rate)", "rate * 100", "rate / 7", "rate + sold",
                    "CASE WHEN sold > 1 THEN rate ELSE sold END"):
         assert read(worked) == lineage.UNRESOLVED, worked
+    assert read("COUNT(rate)") == lineage.PLAIN                          # how many rows have a rate: a count, no percentage in it
     assert read("sold / weight") == lineage.PLAIN and read("rate") == lineage.POINTS and read("0.01 * rate") == lineage.FRACTION
     # in a card: no % reading is allowed for such a column, in either direction, and the plain number still passes
     sql = "SELECT rate * sold AS expected FROM rates"                    # 0.4 * 7 = 2.8

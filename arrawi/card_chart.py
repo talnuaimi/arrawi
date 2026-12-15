@@ -4,8 +4,8 @@ import re
 
 import pandas as pd
 
-from . import markup
-from .checks import numbers_in
+from . import markup, quantity
+from .checks import currencies_in, numbers_in
 from .words import WORDS
 from .charts import draw
 from .kinds import for_chart
@@ -40,14 +40,31 @@ PERCENT = "{}%"
 
 
 def _known_percentages(card):
-    """{result column: "points" or "fraction"} for the columns Arrawi knows to be percentages."""
-    if card.result is None:
-        return {}
-    from . import steps
-    names = [str(c) for c in card.result.columns]
-    known = {names[p]: "points" for p in steps.percent_points(card)}
-    known.update({names[p]: "fraction" for p in steps.percent_fractions(card)})
-    return {name: kind for name, kind in known.items() if names.count(name) == 1}
+    """{result column: "points" or "fraction"} for the columns Arrawi knows to be percentages, or changes in
+    percentage points, on a scale it is sure of (quantity.py)."""
+    return {name: entry["scale"] for name, entry in quantity.named(card).items()
+            if entry["what"] in quantity.PERCENTAGES and entry["scale"] in ("points", "fraction")}
+
+
+def column_units(card, lang="en"):
+    """{result column: how its numbers are written} for the columns whose unit Arrawi is sure of: the % sign of a
+    percentage, "pp" for a change in percentage points, and the currency a file writes ("AED 1200")."""
+    units = {}
+    for name, entry in quantity.named(card).items():
+        if entry["what"] in quantity.PERCENTAGES and entry["scale"] in ("points", "fraction"):
+            units[name] = PERCENT if entry["what"] == quantity.PERCENTAGE else WORDS["numbers"]["percentage_points"]["ar" if lang == "ar" else "en"]
+        elif entry["what"] == quantity.AMOUNT and entry["unit"] and str(entry["unit"]).count("{}") == 1:
+            units[name] = str(entry["unit"])
+    return units
+
+
+def _with_units(documentation, card):
+    """The chart's documentation with each column's own unit, so a table writes a rate with its % and a count without."""
+    documentation = dict(documentation or {})
+    for name, unit in column_units(card, card.answer_in).items():
+        entry = documentation.get(name)
+        documentation[name] = {**(entry if isinstance(entry, dict) else {"description": entry} if entry else {}), "unit": unit}
+    return documentation or None
 
 
 def shown_frame(card):
@@ -77,27 +94,36 @@ def _measures(chart):
 
 
 def with_percent(card, chart, proposed=False):
-    """The chart with the % sign Arrawi knows it needs: on when every number it writes the unit on is a percentage,
-    off when only some are (a count beside a rate never gets one sign for both). A unit you set yourself with
-    redraw(unit=...) is yours and stays. proposed: the chart's unit came from the model, not from you."""
+    """The chart with the unit Arrawi knows its numbers have. When every number the unit is written on is of one
+    kind Arrawi is sure of (percentages, changes in percentage points, amounts the file writes with their currency),
+    that unit is put on; when they are of different kinds (a count beside a rate) the chart has no one unit, and a
+    table writes each column with its own. A unit the model proposes is used only where Arrawi knows nothing that
+    contradicts it: it cannot put a % on a count or a temperature, nor a currency on a count or a percentage.
+    A unit you set yourself with redraw(unit=...) is yours and stays. proposed: the chart's unit came from the model."""
     if chart is None:
         return chart
     if proposed and "unit" in (chart.plan.given or []):
         chart.plan.given.remove("unit")
     if "unit" in (chart.plan.given or []):
         return chart
-    known = _known_percentages(card)
+    entries, units = quantity.named(card), column_units(card, chart.plan.lang)
     measures = _measures(chart)
-    if proposed and measures and chart.plan.unit and any(str(sign) in str(chart.plan.unit) for sign in WORDS["numbers"]["percent_signs"]):
-        from . import steps                                 # a % the model proposes stays only on numbers that may be
-        names = [str(c) for c in card.result.columns]       # percentages by the number check's own reading
-        allowed = {names[p] for p in steps.percent_columns(card)}
-        if not all(m in allowed for m in measures):
-            chart = chart.copy(unit=None)
-    if not known or not measures or not any(m in known for m in measures):
-        return chart
-    wanted = PERCENT if all(m in known for m in measures) else None
-    return chart if chart.plan.unit == wanted else chart.copy(unit=wanted)
+    unit = chart.plan.unit
+    if proposed and measures and unit:
+        whats = [(entries.get(m) or {}).get("what") for m in measures]
+        if quantity.has_percent(unit):
+            if not all(what in quantity.PERCENTAGES for what in whats):
+                unit = None
+        else:
+            named = currencies_in(unit)
+            codes = set().union(*named.values()) if named else set()
+            if codes and any(what in (quantity.COUNT,) + quantity.PERCENTAGES
+                             or (what == quantity.AMOUNT and entries[m]["currency"] not in codes) for m, what in zip(measures, whats)):
+                unit = None
+    own = [units.get(m) for m in measures]
+    if any(own):
+        unit = own[0] if all(own) and len(set(own)) == 1 else None
+    return chart if chart.plan.unit == unit else chart.copy(unit=unit)
 
 
 def first_chart(card, chart_type=None, plan=None):
@@ -105,7 +131,7 @@ def first_chart(card, chart_type=None, plan=None):
     if card.result is None or card.result.empty:
         card.chart = None
         return
-    documentation = for_chart(card)                         # the table's documentation and what each result column holds
+    documentation = _with_units(for_chart(card), card)      # the table's documentation, what each result column holds, its unit
     sizing = (card.title, f"{card.subtitle} {markup.plain(card.text)}")
     names = set()
     for column in card.result.columns:
@@ -152,7 +178,7 @@ def first_chart(card, chart_type=None, plan=None):
             except ChartProblem as problem:
                 last = str(problem)
     try:
-        card.chart = with_percent(card, draw(shown, chart_type="table", size=card.size, lang=card.answer_in, title=sizing[0], subtitle=sizing[1]))
+        card.chart = with_percent(card, draw(shown, chart_type="table", size=card.size, lang=card.answer_in, documentation=documentation, title=sizing[0], subtitle=sizing[1]))
         card.checks.append(f"No chart fits this result, so it is shown as a table: {last}")
     except ChartProblem as problem:
         card.chart = None

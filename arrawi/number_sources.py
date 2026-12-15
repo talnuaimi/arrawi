@@ -15,7 +15,7 @@ import numpy as np
 import pandas as pd
 
 from .kinds import written_like_a_year
-from .checks import FREE_NUMBERS, PAIRED_ROWS, _named_share, code_of, compared_rows, numbers_in
+from .checks import FREE_NUMBERS, PAIRED_ROWS, TEXT_SAYS, _named_share, code_of, compared_rows, numbers_in
 
 ROWS_SHOWN = 50            # rows of the result shown under the words for the marks: a longer result is cut, the words still say the row
 MOST_PAIRS = 60            # differences and shares are looked for between the first rows only (a long result would be slow)
@@ -37,6 +37,8 @@ WORDS = {
            "numbers": "راجع {numbers}: تعذّرت مطابقة هذه القيمة مع نتيجة الحساب.", "numbers_many": "راجع {numbers}: تعذّرت مطابقة هذه القيم مع نتيجة الحساب.",
            "percent_unread": "راجع تنسيق النسبة المئوية ({numbers}): تعذّر تحديد كيف تمثّل هذه النتيجة نسبة مئوية.",
            "averaging_rule": "راجع طريقة حساب المتوسط في {name}: يقسم الحساب على كل الصفوف، بما فيها {empty} من {rows} لا تتوفر فيها قيمة للعمود {column}.",
+           "text_says": "النص يذكر {said}، والقيمة المحسوبة {calculated} ({column}).",
+           "percentage_points": "راجع {said}: العمود {column} فرق بين نسبتين مئويتين، فهو {value} نقطة مئوية وليس {said}.",
            "result": "النتيجة التي جاءت منها الأرقام",
            "first_rows": "أول {shown} من {total} صفًا."},
 }
@@ -268,7 +270,9 @@ def _find_in_text(text_html, written, start):
     return best
 
 
-REVIEW_CODES = ("numbers", "percent_unread", "averaging_rule")   # the checks said under the words, in the author's view
+REVIEW_CODES = ("numbers", "percent_unread", "percentage_points", "averaging_rule")
+_TEXT_SAYS = re.compile(re.escape(TEXT_SAYS).replace(r"\{said\}", "(?P<said>.+?)").replace(r"\{calculated\}", "(?P<calculated>.+?)")
+                        .replace(r"\{column\}", "(?P<column>.+)") + "$")   # the checks said under the words, in the author's view
 
 
 def review_lines(card):
@@ -285,6 +289,12 @@ def review_lines(card):
         if arabic and code == "averaging_rule" and listed and len(listed) == 4:
             name, column, empty, rows = (f"<bdi dir='ltr'>{html.escape(str(v) if isinstance(v, str) else f'{v:,}')}</bdi>" for v in listed)
             lines.append(arabic["averaging_rule"].format(name=name, column=column, empty=empty, rows=rows))
+        elif arabic and code == "percentage_points" and listed and len(listed) == 3:
+            said, column, value = (f"<bdi dir='ltr'>{html.escape(str(v))}</bdi>" for v in listed)
+            lines.append(arabic["percentage_points"].format(said=said, column=column, value=value))
+        elif arabic and code == "numbers" and _TEXT_SAYS.match(str(check)):      # the one sentence, from its own parts
+            parts = {k: f"<bdi dir='ltr'>{html.escape(v)}</bdi>" for k, v in _TEXT_SAYS.match(str(check)).groupdict().items()}
+            lines.append(arabic["text_says"].format(**parts))
         elif arabic and code in ("numbers", "percent_unread"):
             numbers = listed if listed is not None else [n.strip() for n in check.partition(": ")[2].rstrip(".").split(", ") if n.strip()]
             shown = "، ".join(f"<bdi dir='ltr'>{html.escape(str(n))}</bdi>" for n in numbers)

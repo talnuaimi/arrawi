@@ -5,15 +5,15 @@ import re
 
 import pandas as pd
 
-from . import guard, markup
-from .checks import AVERAGING_RULE, NOT_FOUND, PERCENT_UNREAD, TEXT_SAYS, not_matched, NO_ROWS_CODES, TOO_MANY, WORD_CODES, Check, _named_share, code_of, language_of, numbers_in, unsourced_currencies, unsourced_numbers
+from . import guard, markup, quantity
+from .checks import AVERAGING_RULE, NOT_FOUND, PERCENT_UNREAD, POINT_CHANGE, TEXT_SAYS, not_matched, NO_ROWS_CODES, TOO_MANY, WORD_CODES, Check, _named_share, code_of, language_of, numbers_in, unsourced_currencies, unsourced_numbers
 from .model import call
 from .problem import ArrawiProblem
 from .table import LONGEST_NOTE, clip, number_for_model
 from .prompts import ANALYST, LANGUAGE_NAMES, WRITER, analyst_form, task_list, writer_form
 from . import words
 from .kinds import for_chart, of_result
-from .lineage import FRACTION, POINTS, UNRESOLVED, averaging, reading, trace, worked_out
+from .lineage import averaging
 from .terms import glossary, steady, term_problems
 
 ROWS_TO_WRITER = 60
@@ -182,55 +182,32 @@ def english_of(card):
     return " ".join([str(card.question or ""), str(card.sql or "")] + _names_in(card.result)[:300])
 
 
-def _signed(table):
-    """The table's columns the file writes with a % sign ("0.4%", kept in table.units), in lower case."""
-    units = getattr(table, "units", None) or {}
-    return {str(c).lower() for c, unit in units.items() if any(str(sign) in str(unit) for sign in words.WORDS["numbers"]["percent_signs"])}
-
-
-def _readings(card):
-    """For each column of the result, how the query leaves the numbers of a column written with a % sign
-    (lineage.reading): points, a fraction, plain, or unresolved."""
-    result, table = card.result, card.source
-    if result is None:
-        return []
-    signed = _signed(table)
-    return [reading(card.sql, table, str(result.columns[position]), signed, position) for position in range(result.shape[1])]
-
-
 def percent_points(card):
-    """The positions of the result's columns that are percentages already, as the file writes them: the table read
-    "0.4%" as 0.4 and kept the sign in table.units, so 0.4 is 0.4% and never 40%. A column counts when it is such a
-    column as it is, or the query leaves it in points (its average, the same number times 1.0, a weighted average of
-    it). What each operation does is in lineage.reading.
-
-    A card loaded from a file uses what was saved with its result, with or without a table, until a new query
-    replaces the result: the table given at loading is for the next query, not for the old numbers."""
-    if getattr(card, "percentages", None):
-        return _saved_positions(card, "points")
-    return {position for position, read in enumerate(_readings(card)) if read == POINTS}
+    """The positions of the result's columns that are percentages already: 0.4 there is 0.4%, never 40%. Like the three
+    below, read from the one record of what the result's numbers are (quantity.py), kept with the result."""
+    return quantity.positions(card, quantity.PERCENTAGES, "points")
 
 
 def percent_fractions(card):
-    """The positions of the result's columns that are fractions for certain: a column written with a % sign divided by
-    100, or one such column divided by another. 0.5 there is 50%, and never 0.5%."""
-    if getattr(card, "percentages", None):
-        return _saved_positions(card, "fractions")
-    return {position for position, read in enumerate(_readings(card)) if read == FRACTION}
+    """The positions of the result's columns that are fractions for certain: 0.5 there is 50%, and never 0.5%."""
+    return quantity.positions(card, quantity.PERCENTAGES, "fraction")
 
 
 def percent_unread(card):
-    """The positions of the result's columns worked out from a column written with a % sign in a way Arrawi cannot
-    read (a rate times a count, a total over other rows). Arrawi says nothing about percentages for them."""
-    if getattr(card, "percentages", None):
-        return _saved_positions(card, "unread")
-    return {position for position, read in enumerate(_readings(card)) if read == UNRESOLVED}
+    """The positions of the result's columns worked out from a percentage in a way Arrawi cannot read (a rate times a
+    count, a total over other rows). Arrawi says nothing about percentages for them."""
+    return quantity.positions(card, (quantity.UNREAD,))
 
 
-def _saved_positions(card, name):
-    """The result columns a saved card names under card.percentages[name], as positions in its result."""
-    names = [str(c) for c in card.percentages.get(name) or []]
-    return {position for position, column in enumerate(card.result.columns) if str(column) in names} if card.result is not None else set()
+def percent_columns(card):
+    """The positions of the result's columns whose own numbers may be written with a % sign: every percentage and
+    change in percentage points, on whatever scale. A temperature of 21.0 is not 21%, and neither is its average."""
+    return quantity.positions(card, quantity.PERCENTAGES)
+
+
+def point_changes(card):
+    """The positions of the result's columns that are a change in percentage points (one rate taken from another)."""
+    return quantity.positions(card, (quantity.POINTS_CHANGE,))
 
 
 def currencies_to_save(card, sent_only=False):
@@ -240,75 +217,14 @@ def currencies_to_save(card, sent_only=False):
 
 
 def percentages_to_save(card):
-    """Which result columns are percentages, by name, to save with the card: {"columns": [...], "points": [...]}."""
+    """Which result columns are percentages, by name. The record itself is saved in card.told; this shorter form is
+    what files had before it, and is still written so those files and these read the same."""
     if card.result is None:
         return None
     columns = [str(c) for c in card.result.columns]
     return {"columns": [columns[p] for p in sorted(percent_columns(card))], "points": [columns[p] for p in sorted(percent_points(card))],
             "fractions": [columns[p] for p in sorted(percent_fractions(card))],
             "unread": [columns[p] for p in sorted(percent_unread(card))]}
-
-
-def percent_columns(card):
-    """The positions of the result's columns whose own numbers may be written with a % sign.
-
-    A column counts when the data or the query says it is a percentage, never because its numbers happen to be small:
-    - a column of the table itself: the table read it as a percentage ("45%" in the file, kept in table.units), its
-      name says so (share, percent, rate ...), or its documentation says percent;
-    - a column the query worked out: its name says so, or the query works it out from such a column
-      (AVG(unemployment_rate) AS value) or multiplies by 100; or the query divides and every number in the column
-      is a fraction (0.45 may be written 45%).
-    A temperature of 21.0 is not 21%, and neither is its average."""
-    result, table = card.result, card.source
-    if result is None:
-        return set()
-    if getattr(card, "percentages", None):                  # a loaded card: what was saved with its result
-        return _saved_positions(card, "columns")
-    readings = _readings(card)
-    sql = str(card.sql or "")
-    columns = {str(c).lower(): c for c in table.columns} if table is not None else {}
-    recorded = getattr(table, "kinds", {}) or {}            # the table's one record of what each column holds
-
-    def own_percent(column):
-        return recorded.get(column, ("",))[0] == "percentage"
-
-    def from_percent(expression, followed):
-        """The expression multiplies by 100; or, for a query that could not be followed back to the table's columns,
-        it uses the name of a percentage column or a name that says share or rate."""
-        if re.search(r"\*\s*100(?:\.0+)?(?![\w.])|(?<![\w.])100(?:\.0+)?\s*\*", expression):   # times 100, not plus 100
-            return True
-        if followed:                                        # the columns it really comes from were looked at above: a name
-            return False                                    # borrowed inside the query (sold AS rate) says nothing
-        words = re.findall(r"[^\W\d]\w*", expression)
-        return any(own_percent(columns[w.lower()]) if w.lower() in columns else (table is None and _named_share(w)) for w in words)
-
-    found = set()
-    for position in range(result.shape[1]):
-        series, name = result.iloc[:, position], str(result.columns[position])
-        if not pd.api.types.is_numeric_dtype(series) or pd.api.types.is_bool_dtype(series):
-            continue
-        if readings[position] in (POINTS, FRACTION):               # worked out from a column written with a % sign, and
-            found.add(position)                                    # the operations say what it is now
-            continue
-        if readings[position] == UNRESOLVED:                       # ... and they do not: nothing is said about percentages
-            continue                                               # for it. A name given in the query (AS rate) settles nothing
-        came = trace(sql, table, name, position)
-        expressions = came.expressions if came is not None else worked_out(sql, table, name)
-        source = came.columns[0] if came is not None and came.as_is and came.columns else columns.get(name.lower()) if not expressions else None
-        if source is not None:                                     # a column of the table, as it is, under any name
-            if own_percent(source):
-                found.add(position)
-            continue
-        if came is not None and any(own_percent(c) for c in came.columns):   # worked out from a percentage column
-            found.add(position)
-            continue
-        if _named_share(name) or any(from_percent(e, came is not None and bool(came.columns)) for e in expressions):
-            found.add(position)
-            continue
-        values = series.dropna().astype(float).to_numpy()
-        if any("/" in e for e in expressions) and len(values) and bool((abs(values) <= 1.5).all()):
-            found.add(position)
-    return found
 
 
 def data_says(card, sent_only=False):
@@ -412,7 +328,7 @@ def sent_to(step, card, described=False):
 # file with another table (given for the next query) never has old numbers explained with the new table's words. A
 # file saved before this was kept has nothing to go by, and says nothing, in place of borrowing.
 def nothing_told():
-    return {"documentation": {}, "date_spans": {}, "shape_line": "", "rows_with_data": None, "kinds": {}, "chart": {}}
+    return {"documentation": {}, "date_spans": {}, "shape_line": "", "rows_with_data": None, "kinds": {}, "chart": {}, "numbers": None}
 
 
 def told(card):
@@ -424,6 +340,7 @@ def told(card):
     if card.result is None:
         return found
     found["kinds"] = dict(of_result(card))
+    found["numbers"] = quantity.of_result(card)             # what each number of the result is (quantity.py)
     names = {str(column) for column in card.result.columns}
     found["chart"] = {str(name): entry for name, entry in (for_chart(card) or {}).items() if str(name) in names}
     if table is not None:
@@ -452,6 +369,7 @@ def told_by_an_older_file(card, documentation=None):
     card.source = None
     try:
         found["kinds"] = dict(of_result(card)) if card.result is not None else {}
+        found["numbers"] = quantity.from_percentages(card) if getattr(card, "percentages", None) else quantity.of_result(card)
         for name, entry in (for_chart(card) or {}).items():
             before = found["chart"].get(str(name))
             found["chart"][str(name)] = {**(before if isinstance(before, dict) else {}), **entry} if isinstance(entry, dict) else entry
@@ -509,7 +427,7 @@ def facts_for_writer(card):
     elif facts.get("result_cut"):
         line += (f" The result had {facts['rows_before_cut']:,} rows or more; the rows you see are {facts.get('rows_kept', len(card.result)):,} of them, picked at random."
                  " Give no total and no count of rows from it.")
-    return line + "\n"
+    return line + quantity.for_writer(card) + "\n"
 
 
 def extra_numbers(card):
@@ -593,6 +511,41 @@ def number_problems(card, missing):
     return problems
 
 
+_POINT_WORDS = "|".join(sorted((re.escape(str(w)) for w in words.WORDS["numbers"]["point_words"]), key=len, reverse=True))
+
+
+def point_problems(card):
+    """A change in percentage points written as a percent: the result column is one rate taken from another
+    (5.2% - 4.9%), and the text gives its value with a % sign and no word for points. 0.3 points is not 0.3%."""
+    changes, result = point_changes(card), card.result
+    if not changes or result is None:
+        return []
+    levels = (percent_points(card) | percent_fractions(card)) - changes
+    fractions = percent_fractions(card)
+
+    def cell_of(columns, value, tolerance):
+        for position in sorted(columns):
+            for cell in pd.to_numeric(result.iloc[:, position], errors="coerce").dropna().head(guard.MOST_ROWS):
+                shown = float(cell) * (100 if position in fractions else 1)
+                if abs(abs(value) - abs(shown)) <= tolerance:
+                    return str(result.columns[position]), shown
+        return None
+
+    found = {}
+    for part in (card.title, card.subtitle, card.text):
+        text = markup.plain(part or "")
+        for written, value, tolerance, percent in numbers_in(text):
+            if not percent or written in found:
+                continue
+            if re.search(re.escape(written) + r"[\s\-]*(?:" + _POINT_WORDS + r")(?![^\W\d_])", text, re.I):
+                continue                                    # "0.3% points": said as points
+            bound = cell_of(changes, value, tolerance)
+            if bound and not cell_of(levels, value, tolerance):
+                found[written] = Check("percentage_points", POINT_CHANGE.format(said=written, column=bound[0], value=_as_written(abs(bound[1]))),
+                                       [written, bound[0], _as_written(abs(bound[1]))])
+    return list(found.values())
+
+
 def result_notes(card):
     """Notes about the result itself, made once when the result is made: they are not about the words, so a new
     wording neither removes nor repeats them. Today one: an average spelled out that also counts the rows with no value."""
@@ -621,6 +574,7 @@ def word_problems(card):
             missing += missing_numbers(part, card)
         if missing:
             problems += number_problems(card, missing)
+        problems += point_problems(card)
         problems += money_problems((card.title, card.subtitle, card.text, card.unit or ""), card)   # the chart's unit too
     if any(part and language_of(markup.plain(part), _names_in(card.result)) not in (None, card.answer_in)
            for part in (card.title, card.text)):                # the title too: never an English headline over Arabic words

@@ -17,7 +17,7 @@ import time
 
 import pandas as pd
 
-from . import __version__, card_chart, card_page, files, guard, markup, steps
+from . import __version__, card_chart, card_page, files, guard, markup, quantity, steps
 from .card_page import LABELS, card_css  # noqa: F401  (Dashboard and Narrative use them from here)
 from .charts.chart import Chart
 from .charts.layout import card_size
@@ -350,8 +350,8 @@ class Card:
         if own:
             for name, value in own.items():
                 setattr(card, name, str(value))
-            card.checks = [c for c in card.checks if code_of(c) not in ("numbers", "percent_unread", "length")]
-            card.checks += [p for p in card._word_problems() if code_of(p) in ("numbers", "percent_unread")]
+            card.checks = [c for c in card.checks if code_of(c) not in ("numbers", "percent_unread", "percentage_points", "length")]
+            card.checks += [p for p in card._word_problems() if code_of(p) in ("numbers", "percent_unread", "percentage_points")]
             if card.chart is not None:                      # the picture leaves room for the words above it
                 card.chart = card.chart.copy(title=card.title, subtitle=f"{card.subtitle} {markup.plain(card.text)}")
             return card
@@ -367,7 +367,8 @@ class Card:
                 card._draw()
                 return card
         if card.chart is not None:
-            card.chart = card.chart.copy(lang=card.answer_in, title=card.title, subtitle=f"{card.subtitle} {markup.plain(card.text)}")
+            card.chart = card_chart.with_percent(card, card.chart.copy(lang=card.answer_in, title=card.title,
+                                                                       subtitle=f"{card.subtitle} {markup.plain(card.text)}"))
         return card
 
     # ------------------------------------------------------------------------------------------------------------------
@@ -425,6 +426,17 @@ class Card:
         written = files.write(path, page)
         self.review(say=True, workings=True)
         return written
+
+    @property
+    def kinds(self):
+        """What each column of the result holds, as Arrawi reads it: {"n": "count", "average_rate": "percentage",
+        "change": "percentage points", "total": "amount", "year": "year", ...}. Worked out once when the result is made
+        and kept with the card; the check on the words and the picture both go by it."""
+        if self.result is None:
+            return {}
+        found = {entry["column"]: entry["what"] for entry in quantity.record(self) if entry["what"] and entry["what"] != quantity.UNREAD}
+        other = {name: kind for name, kind in steps.told(self)["kinds"].items() if kind != "percentage"}   # a year, a place, a code
+        return {**found, **other}
 
     def review(self, say=False, workings=True):
         """What to look at before this card is shared: its own review lines about its numbers, as one note ("" when

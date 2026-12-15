@@ -96,7 +96,6 @@ OVER_OTHER_ROWS = [
 NOT_READ = [
     "SELECT SUM(rate) / (SELECT COUNT(rate) FROM rates WHERE sold > 2) AS value FROM rates",
     "SELECT SUM(rate) * COUNT(rate) AS value FROM rates",
-    "SELECT COUNT(rate) AS value FROM rates",
 ]
 
 
@@ -108,6 +107,10 @@ def test_a_total_over_other_rows_keeps_its_unit(sql):
 @pytest.mark.parametrize("sql", NOT_READ)
 def test_what_is_not_a_percentage_over_a_count_is_left_unread(sql):
     assert lineage.reading(sql, rates(), "value", {"rate"}, 0) == lineage.UNRESOLVED
+
+
+def test_a_count_of_the_rows_that_have_a_rate_is_a_count():
+    assert lineage.reading("SELECT COUNT(rate) AS value FROM rates", rates(), "value", {"rate"}, 0) == lineage.PLAIN
 
 
 # ---------------------------------------------------------------------------------------------------------------------

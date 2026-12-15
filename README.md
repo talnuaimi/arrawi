@@ -145,6 +145,12 @@ each such card as the page stands at that moment. `card.review()`, `dashboard.re
 that note whenever you want it.
 A percentage is drawn with its % sign on the scale your file writes: a column written as 0.4% shows 0.40% on a number
 card, an axis and a label, whether the result holds 0.4 or 0.004.
+`card.kinds` shows what Arrawi takes each column of the result to be: a count, an amount (in the currency your file or
+its documentation names), a percentage, a change in percentage points, or a plain number. It is worked out once, from
+what the query does to your columns, and kept with the card; the check on the words and the picture both go by it. So
+a share the query works out (0.75) is drawn as 75%, a count never gets a % sign or a currency, one rate taken from
+another is drawn in points ("0.3 pp") and a text that calls it "0.3%" gets a review line, and a table writes each
+column with its own unit.
 Each line of `card.checks` is a sentence, and it also carries a short code for its kind (`check.code`: `numbers`,
 `currency`, `length`, `language` and so on), so the kind of a check never depends on how the sentence is worded.
 

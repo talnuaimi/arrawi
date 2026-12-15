@@ -59,7 +59,9 @@ def review_note(named, workings=False):
         said = []
         for line in lines:
             listed = getattr(line, "items", None) or []
-            said += [str(n) for n in listed] if code_of(line) in ("numbers", "percent_unread") else ["averaging rule"]
+            code = code_of(line)
+            said += ([str(n) for n in listed] if code in ("numbers", "percent_unread") else [str(listed[0])] if code == "percentage_points" and listed
+                     else ["averaging rule"])
         return ", ".join(dict.fromkeys(said))
     count = len(found)
     return (f"Review before sharing: {count} card{'s' if count > 1 else ''} on this page {'have' if count > 1 else 'has'} numbers to look at: "

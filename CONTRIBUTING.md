@@ -81,8 +81,9 @@ the model (a function that returns a filled-in form), so they need no key.
 - **An empty part is a missing part.** A part that is not what it should be is refused with the part named.
 - **The form number** (`arrawi_card`, `arrawi_chart`) goes up only when an older Arrawi could misread a newer file.
   An Arrawi that meets a higher number than it knows asks to be updated instead of guessing.
-- **What a saved result means is saved with it** (which columns are percentages, which currencies the data names, and
-  what the table said about the result: `card.told`), and holds until a new query replaces the result. No step that
+- **What a saved result means is saved with it** (what each of its numbers is: a count, an amount, a percentage, a
+  change in percentage points, kept in `card.told["numbers"]` and worked out in one place, `arrawi/quantity.py`; which
+  currencies the data names; and what the table said about the result: `card.told`), and holds until a new query replaces the result. No step that
   runs after the result is made reads the table again; it reads the card. A test gives a loaded card a table that
   refuses every read.
 

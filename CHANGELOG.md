@@ -21,6 +21,13 @@ Added
   card on it has numbers to look at. `card.review()`, `dashboard.review()` and `narrative.review()` give the same note.
 - A number card, an axis and a label of a percentage show the % sign, on the scale the file writes (0.4% is drawn as
   0.40%, whether the result holds 0.4 or 0.004).
+- Each number of a result carries what it is (`card.kinds`): a count, an amount in a currency, a percentage, a change in
+  percentage points, or a plain number. It is worked out once from what the query does, kept with the card, and read by
+  the check on the words, the number card, the axes, the labels, the result table and the writer alike.
+- A change in percentage points (one rate taken from another) is drawn as "0.3 pp", and a text that gives it as "0.3%"
+  gets a review line (`percentage_points`).
+- A table writes each column with its own unit: a rate with its %, an amount with the currency its file writes, a
+  count with neither.
 
 Changed
 - The number check accepts more of what is right (the first rows together, the rest, a share of the rows) and less of what
@@ -34,6 +41,9 @@ Changed
   asks you to review its format (`percent_unread`), whatever the column is called.
 - The lines about numbers start with "Review" and say what to look at: a number that could not be matched, or what
   the text says beside the calculated value. The grey line under a card in the notebook says the same sentences.
+- A share the query works out (a count over a count, a total over a total of the same column) is drawn as the
+  percentage the words give: 0.75 as 75%. A speed (km over hours) or a temperature over 100 is not a percentage, in the
+  words or in the picture, whatever the column is called. A count never gets a % sign or a currency.
 - With `stats=False`, a query that fails is described to the model without any value from the table.
 - Word limits are a target for the writer; a long title never blocks an answer or a translation.
 - Every file is written all or nothing.

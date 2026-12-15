@@ -22,6 +22,8 @@ PERCENT_UNREAD = "Review percentage format for '{column}': Arrawi could not dete
 TEXT_SAYS = "Text says {said}; the calculated value is {calculated} ({column})."
 AVERAGING_RULE = ("Review averaging rule for '{name}': the calculation divides by every row, including rows with no {column} "
                   "({empty} of the table's {rows} rows). AVG({column}) would take only the rows that have one.")
+POINT_CHANGE = ("Review {said}: '{column}' is one percentage taken from another, so it is {value} percentage points, "
+                "not {said}.")
 NOT_MATCHED = ("Review {numbers}: this value could not be matched to the result.", "Review {numbers}: these values could not be matched to the result.")
 NOT_FOUND = "Numbers not found in the result: "           # how the check on a card's numbers begins, wherever it is read again
 TOO_MANY = "Too many words"
@@ -47,7 +49,7 @@ class Check(str):
 CODES = {"numbers": "Numbers not found", "length": TOO_MANY, "language": "The text is not in", "ending": "Last sentence",
          "currency": "Currency not in the data", "wording": "Arabic wording", "percent_unread": ("A percentage could not be confirmed", "Review percentage format"),
          "averaging_rule": "Review averaging rule", "no_rows": "the query returned no rows"}
-WORD_CODES = ("numbers", "percent_unread", "length", "language", "ending", "currency", "wording")     # the checks on a card's words
+WORD_CODES = ("numbers", "percent_unread", "percentage_points", "length", "language", "ending", "currency", "wording")     # the checks on a card's words
 NO_ROWS_CODES = ("no_match", "no_rows")                                               # a query that found nothing
 
 

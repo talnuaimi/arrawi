@@ -49,6 +49,12 @@ described_as_percentage: ["%", "٪", percent, per cent, proportion, نسبة, ب
 # Numbers in a sentence.
 numbers:
   percent_signs: ["%", "٪", percent, per cent, بالمئة, بالمائة, في المئة, في المائة]
+  # How a change in percentage points is written on a picture (one rate taken from another: 5.2% - 4.9% = 0.3 pp),
+  # and the words that say "points" after a number in a text.
+  percentage_points:
+    en: "{} pp"
+    ar: "{} نقطة مئوية"
+  point_words: [percentage point, percentage points, point, points, pp, pt, pts, نقطة, نقاط, نقطتين, نقطتان]
   scales:
     1000: [k, thousand, ألف, آلاف]
     1000000: [m, mn, million, millions, مليون, ملايين]
