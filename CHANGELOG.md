@@ -42,6 +42,10 @@ Added
   count with neither.
 
 Changed
+- The middle value in `table.summary()` and in what the model is told about the table is the exact median, the same as
+  `MEDIAN(column)` in a query and the same on every load. It was an estimate that could differ from one load to the next.
+  A large number keeps its fraction there (337,108.5, not 337,108), and a column with no values has no lowest, middle
+  or highest instead of the word "none".
 - A share is read as a share however the query counts its part: `SUM(CASE WHEN ... THEN 1 ELSE 0 END)`, `SUM(IF(...))`,
   `COUNT(CASE WHEN ... THEN 1 END)` and `AVG(CASE WHEN ... THEN 1 ELSE 0 END)` over the rows, as `COUNT(*) FILTER` already was.
   A right "75.2%" is no longer asked to be reviewed, and the number card shows its % sign.

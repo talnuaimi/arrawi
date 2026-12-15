@@ -5,6 +5,7 @@
     card = table.ask("Which areas sold the most flats?")
 """
 import csv
+import decimal
 import hashlib
 import os
 import re
@@ -25,6 +26,7 @@ _FROM_WORDS = {"documentation": "from your documentation", "data": "as written i
                "guess": "a guess from the name and values"}
 _TYPE_WORDS = {"VARCHAR": "text", "BOOLEAN": "yes/no", "DATE": "date", "TIMESTAMP": "date and time", "TIME": "time"}
 MOST_TOP_VALUES = 10           # the most common values shown for each text column
+MEDIANS_AT_ONCE = 50           # the number columns whose medians are worked out in one query: a wide table takes several
 FEW_VALUES = 40                # a text column with this many different values or fewer lists them in the summary
 LONGEST_VALUE = 80            # a longer value is cut when the model is told about it, so one long cell cannot make every ask cost more
 LONGEST_NOTE = 400            # the same for each column's documentation
@@ -320,17 +322,19 @@ class Table:
 
     # ------------------------------------------------------------------------------------------------------------------
     def _stats(self):
-        """One SUMMARIZE pass, kept. Facts only: counts, ranges, middles and the most common values. Never rows."""
+        """One SUMMARIZE pass and one pass for the medians, kept. Facts only: counts, ranges, middles and the most
+        common values. Never rows."""
         if self._summary is not None:
             return self._summary
         found = self._summarize()
+        medians = self._medians()
         stats = {}
         for _, row in found.iterrows():
             column = row["column_name"]
             kind = self.kind(column)
             facts = {"distinct": int(row["approx_unique"]), "empty_share": float(str(row["null_percentage"]).rstrip("%") or 0) / 100}
             if kind == "number":
-                facts.update(min=_as_number(row["min"]), median=_as_number(row["q50"]), max=_as_number(row["max"]))
+                facts.update(min=_as_number(row["min"]), median=_as_number(medians.get(column)), max=_as_number(row["max"]))
             elif kind.startswith("date") or kind == "time":
                 facts.update(min=row["min"], max=row["max"])
             elif kind == "text":
@@ -342,6 +346,26 @@ class Table:
             stats[column] = facts
         self._summary = stats
         return stats
+
+    def _medians(self):
+        """{number column: its median}, as MEDIAN gives it in a query: the middle value, or halfway between the two
+        middle ones. SUMMARIZE's own middle (q50) is an estimate that can differ from that and from one load to the
+        next, so it is never used. One query for all the columns; if it fails, each column on its own, and a column
+        that still fails has no median (None), never a guess."""
+        columns = [c for c in self.columns if self.kind(c) == "number"]
+        found = {}
+        for start in range(0, len(columns), MEDIANS_AT_ONCE):
+            some = columns[start:start + MEDIANS_AT_ONCE]
+            try:
+                row = self.connection.execute(f"SELECT {', '.join(f'MEDIAN({quote(c)})' for c in some)} FROM {self.quoted_name}").fetchone()
+                found.update(zip(some, row))
+            except duckdb.Error:
+                for column in some:
+                    try:
+                        found[column] = self.connection.execute(f"SELECT MEDIAN({quote(column)}) FROM {self.quoted_name}").fetchone()[0]
+                    except duckdb.Error:
+                        found[column] = None
+        return found
 
     def _summarize(self):
         """DuckDB's SUMMARIZE. If it fails on one column (it does on very old dates, such as Hijri dates read as years 1446),
@@ -392,8 +416,10 @@ class Table:
                 parts = []
                 if facts["empty_share"] >= 0.005:
                     parts.append(f"empty on {facts['empty_share']:.0%} of rows")
-                if kind == "number":
-                    parts.append(f"min {_number(facts['min'])}, median {_number(facts['median'])}, max {_number(facts['max'])}")
+                if kind == "number":                # only what is known: a column with no values has no lowest, middle or highest
+                    known = [f"{word} {_number(facts[word])}" for word in ("min", "median", "max") if facts.get(word) is not None]
+                    if known:
+                        parts.append(", ".join(known))
                 elif "min" in facts:
                     parts.append(f"from {str(facts['min'])[:19]} to {str(facts['max'])[:19]}")
                 elif kind == "text":
@@ -407,7 +433,8 @@ class Table:
                     note = spelling_note(self, column)
                     if note:
                         parts.append(note)
-                line += "\n    " + "; ".join(parts)
+                if parts:
+                    line += "\n    " + "; ".join(parts)
             lines.append(line)
         return "\n".join(lines)
 
@@ -679,6 +706,8 @@ def number_for_model(value):
 
 
 def _number(value):
+    """A number of the table's summary as the model reads it: 1,200; 337,108.5 (a large number keeps its fraction,
+    to 2 places); 94.49; 0.00042."""
     try:
         number = float(value)
     except (TypeError, ValueError):
@@ -686,15 +715,23 @@ def _number(value):
     if number.is_integer():
         return f"{number:,.0f}"
     if abs(number) >= 1000:
-        return f"{number:,.0f}"
+        return f"{number:,.2f}".rstrip("0").rstrip(".")
     if abs(number) >= 1:
         return f"{number:,.2f}"
     return numpy.format_float_positional(number, precision=4, unique=True, fractional=False, trim="-")     # 0.00042, not 0.00
 
 
 def _as_number(value):
+    """A value of the summary as a number: whole when it is whole, a Decimal left as the database gave it, and None
+    when there is none (an empty column)."""
+    if value is None:
+        return None
+    if isinstance(value, decimal.Decimal):
+        return None if not value.is_finite() else int(value) if value == value.to_integral_value() else value
     try:
         number = float(value)
     except (TypeError, ValueError):
-        return value
+        return None if str(value).strip().lower() in ("none", "nan", "null", "") else value
+    if number != number:
+        return None
     return int(number) if number.is_integer() else number
