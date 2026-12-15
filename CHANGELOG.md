@@ -42,6 +42,13 @@ Added
   count with neither.
 
 Changed
+- A share is read as a share however the query counts its part: `SUM(CASE WHEN ... THEN 1 ELSE 0 END)`, `SUM(IF(...))`,
+  `COUNT(CASE WHEN ... THEN 1 END)` and `AVG(CASE WHEN ... THEN 1 ELSE 0 END)` over the rows, as `COUNT(*) FILTER` already was.
+  A right "75.2%" is no longer asked to be reviewed, and the number card shows its % sign.
+- A card always answers in its text: a reply with a title and no text is asked for again, and after three tries the
+  card says why it has no answer instead of being given out empty.
+- The model is told more plainly that a country column alone is enough for a map, to keep the columns that name or
+  group the places, and never to name a place from its longitude and latitude.
 - The number check accepts more of what is right (the first rows together, the rest, a share of the rows) and less of what
   is wrong: a percentage is read from what the query does to it, a currency the data does not name is refused, long whole
   numbers are compared digit for digit.

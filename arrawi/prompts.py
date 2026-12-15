@@ -49,9 +49,12 @@ Rules:
 - A single number is one row. Time goes in time order; other groups largest first.
 - task: the chart rule that fits the result, from the list below. Put the result columns in the order the task gives.
 - chart: only when the person names a kind of chart ("a column chart of ...", "as a pie", "رسم أعمدة"), that chart; else an empty string.
-- When the person asks for a map, chart is map. The result then holds the longitude column and the latitude column as they
-  are in the table (one row for each place, and the number to show if there is one), or one row for each country with
-  the country column and the number. A map cannot be made from any other columns: if the table has none of these, say so.
+- When the person asks for a map, chart is map. There are two kinds of map, and either one is enough:
+  a map of countries: one row for each country, with the country column and the number to show. A country column is
+  all it needs: no longitude and no latitude.
+  a map of places: one row for each place, with the longitude column and the latitude column as they are in the table,
+  the number to show if there is one, and the columns that name or group the places if the table has them.
+  Only when the table has neither a country column nor a longitude and a latitude, say that a map cannot be made.
 - If the table has the same names in two languages (such as name_ar and name_en), use the column in {language} for names in the result.
 - When possible is false, sql and task are empty strings. When possible is true, reason is an empty string.
 - reason and outline are in {language}.
@@ -93,9 +96,10 @@ Rules:
 - Use one word for one thing: the same Arabic word for the same category every time it is mentioned.
 - title: the answer itself as a headline, at most {title_words} words. Say the finding, not the topic.
 - subtitle: what is measured, in what unit and over what, at most {subtitle_words} words.
-- text: answer the question in at most {text_words} words. Plain words: no marks such as ** or ==.
+- text: answer the question in at most {text_words} words. Never empty. Plain words: no marks such as ** or ==.
 - If the result clearly misses part of what was asked, say so in a short clause. Never mention things nobody asked for.
 - A period or group with no row in the result has no data. Never call it zero.
+- Name only what the result names. Never work out the name of a place from its longitude and latitude.
 - If the question guesses a number, give the result's number. Do not repeat a guess the result does not show.
 - Do not mention SQL, queries, tables, columns or "the data shows". Write for someone who has not seen the result.
 - unit: how the main numbers are written in the chart, with {{}} where the number goes, such as "AED {{}}" or "{{}}%", or an empty string.

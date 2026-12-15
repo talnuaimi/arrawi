@@ -6,7 +6,7 @@ import re
 import pandas as pd
 
 from . import guard, markup, quantity
-from .checks import AVERAGING_MAYBE, AVERAGING_RULE, NOT_FOUND, PERCENT_UNREAD, POINT_CHANGE, POINT_SCALE, TEXT_SAYS, not_matched, NO_ROWS_CODES, TOO_MANY, WORD_CODES, Check, _named_share, code_of, language_of, numbers_in, unsourced_currencies, unsourced_numbers
+from .checks import AVERAGING_MAYBE, AVERAGING_RULE, NO_TEXT, NOT_FOUND, PERCENT_UNREAD, POINT_CHANGE, POINT_SCALE, TEXT_SAYS, not_matched, NO_ROWS_CODES, TOO_MANY, WORD_CODES, Check, _named_share, code_of, language_of, numbers_in, unsourced_currencies, unsourced_numbers
 from .model import call
 from .problem import ArrawiProblem
 from .table import LONGEST_NOTE, clip, number_for_model
@@ -133,6 +133,17 @@ def write(card):
         if wrong_language(problems):
             raise ArrawiProblem(f"the model wrote in another language, not {LANGUAGE_NAMES[card.answer_in]}, three times. "
                                 "Try again; if it keeps happening, try another model with arrawi.use(model=...).")
+    for attempt in range(2):                                # a card with no text is never given out: asked again, then refused
+        if not any(code_of(p) == "empty" for p in problems):
+            break
+        if attempt:
+            raise ArrawiProblem("the model gave a title but no text, three times. "
+                                "Try again; if it keeps happening, try another model with arrawi.use(model=...).")
+        reply, record = call("writer", system, message + "\nThe text is empty. Answer the question in the text.\n", writer_form())
+        card.log.append(record)
+        card.title, card.subtitle, card.text = (tidy(str(reply.get(k) or "").strip(), card) for k in ("title", "subtitle", "text"))
+        card.unit = _text_or_none(reply.get("unit"))
+        problems = word_problems(card)
     if card.unit and money_problems((card.unit,), card):   # a currency the data does not name never goes on the chart's numbers
         card.unit = None
     problems = _within_words(card, problems)
@@ -582,6 +593,8 @@ def result_notes(card):
 
 def word_problems(card):
     problems = []
+    if not markup.plain(card.text or "").strip():           # a card answers in its text: a title alone is not an answer
+        problems.append(Check("empty", NO_TEXT))
     if card.result is not None:
         missing = []
         for part in (card.title, card.subtitle, card.text):

@@ -148,21 +148,70 @@ def _never_empty(condition):
     return found
 
 
-def _rows(total):
+def _counted(inside, any_value=False):
+    """A count written with a condition inside it: SUM(CASE WHEN c THEN 1 ELSE 0 END), SUM(IF(c, 1, 0)),
+    COUNT(CASE WHEN c THEN 1 END) all count the rows where c holds, as COUNT(*) FILTER (WHERE c) does.
+    Gives (c, what each such row adds, whether every other row adds 0 and not nothing), or None when the expression
+    is not that: branches that add different things, a column, CASE x WHEN ..."""
+    while isinstance(inside, exp.Paren):
+        inside = inside.this
+    if isinstance(inside, exp.Case) and inside.this is None:
+        pairs = [(branch.this, branch.args.get("true")) for branch in inside.args.get("ifs") or []]
+        other = inside.args.get("default")
+    elif isinstance(inside, exp.If):
+        pairs, other = [(inside.this, inside.args.get("true"))], inside.args.get("false")
+    else:
+        return None
+
+    def number(value):
+        while isinstance(value, exp.Paren):
+            value = value.this
+        if not isinstance(value, exp.Literal) or value.is_string:
+            return None
+        try:
+            return float(value.name)
+        except ValueError:
+            return None
+
+    if not pairs or any(when is None or then is None for when, then in pairs):
+        return None
+    nothing = other is None or isinstance(other, exp.Null)
+    if not nothing and number(other) != 0:
+        return None
+    if any_value:                                           # COUNT takes any value that is there
+        if any(not isinstance(then, exp.Literal) for _, then in pairs):
+            return None
+        adds = 1.0
+    else:
+        values = {number(then) for _, then in pairs}
+        if len(values) != 1 or None in values or 0.0 in values:
+            return None
+        adds = values.pop()
+    if len(pairs) == 1:
+        return pairs[0][0], adds, not nothing
+    return exp.paren(functools.reduce(lambda a, b: exp.Or(this=exp.paren(a.copy()), expression=exp.paren(b.copy())), [when for when, _ in pairs])), adds, not nothing
+
+
+def _rows(total, when=None, every=False):
     """Which rows a SUM or a COUNT goes over, as something two of them can be compared by: the query they stand in,
     their own FILTER and OVER, and the columns that must not be empty for a row to be taken. None when that cannot
-    be said (DISTINCT, or an expression that can fill an empty value in)."""
+    be said (DISTINCT, or an expression that can fill an empty value in). when: a condition written inside it that
+    narrows the rows as a FILTER would (see _counted); every: every row is taken, whatever is inside."""
     inside = total.this
-    if inside is None or any(not isinstance(part, _PLAIN_SUMS) for part in inside.walk()):
+    plain = when is None and not every
+    if inside is None or (plain and any(not isinstance(part, _PLAIN_SUMS) for part in inside.walk())):
         return None
     query = total.find_ancestor(exp.Select)
     if query is None:
         return None
-    needed = {column.name.lower() for column in inside.find_all(exp.Column)}
+    needed = {column.name.lower() for column in inside.find_all(exp.Column)} if plain else set()
     where = query.args.get("where")
     if where is not None:
         needed -= _never_empty(where.this)
     around, kept = [], total.parent
+    if when is not None:
+        needed -= _never_empty(when)
+        around.append("WHERE " + when.sql(dialect="duckdb"))
     while isinstance(kept, (exp.Filter, exp.Window)):
         if isinstance(kept, exp.Filter):
             needed -= _never_empty(kept.expression.this)
@@ -187,7 +236,21 @@ def _amount(expression, node, signed):
         inner = [n for n in node.downstream if str(n.name).replace('"', "").lower() == wanted]
         return _amount_of(inner[0], signed) if len(inner) == 1 else None
     if isinstance(expression, exp.Count):
+        counted = _counted(expression.this, any_value=True)
+        if counted is not None and not counted[2]:          # COUNT(CASE WHEN c THEN 1 END): the rows where c holds
+            narrowed = _rows(expression, when=counted[0])
+            if narrowed is not None:
+                return _Amount(others={narrowed: 1})
         return _Amount(others={_rows(expression) or ("rows", expression.sql(dialect="duckdb")): 1})
+    if isinstance(expression, (exp.Sum, exp.Avg)) and _counted(expression.this) is not None:
+        when, adds, zero = _counted(expression.this)        # 1 for each row where the condition holds: a count of those rows
+        narrowed = _rows(expression, when=when)
+        if narrowed is None:
+            return None
+        if isinstance(expression, exp.Sum):
+            return _Amount(others={narrowed: 1}, times=adds)
+        whole = _rows(expression, every=True)               # its average over every row is that count over all of them
+        return _Amount(others={narrowed: 1, whole: -1}, times=adds) if zero and whole is not None else None
     if isinstance(expression, exp.Sum):
         added = _amount(expression.this, node, signed) if expression.this is not None else None
         rows = _rows(expression)

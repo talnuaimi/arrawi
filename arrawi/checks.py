@@ -30,6 +30,7 @@ POINT_CHANGE = ("Review {said}: '{column}' is one percentage taken from another,
 NOT_MATCHED = ("Review {numbers}: this value could not be matched to the result.", "Review {numbers}: these values could not be matched to the result.")
 NOT_FOUND = "Numbers not found in the result: "           # how the check on a card's numbers begins, wherever it is read again
 TOO_MANY = "Too many words"
+NO_TEXT = "The text is empty: the answer has to be said in the text, not only in the title."
 
 
 class Check(str):
@@ -51,8 +52,8 @@ class Check(str):
 # saved before lines carried codes.
 CODES = {"numbers": "Numbers not found", "length": TOO_MANY, "language": "The text is not in", "ending": "Last sentence",
          "currency": "Currency not in the data", "wording": "Arabic wording", "percent_unread": ("A percentage could not be confirmed", "Review percentage format"),
-         "averaging_rule": "Review averaging rule", "no_rows": "the query returned no rows"}
-WORD_CODES = ("numbers", "percent_unread", "percentage_points", "length", "language", "ending", "currency", "wording")     # the checks on a card's words
+         "averaging_rule": "Review averaging rule", "empty": "The text is empty", "no_rows": "the query returned no rows"}
+WORD_CODES = ("numbers", "percent_unread", "percentage_points", "length", "language", "ending", "currency", "wording", "empty")     # the checks on a card's words
 NO_ROWS_CODES = ("no_match", "no_rows")                                               # a query that found nothing
 
 
