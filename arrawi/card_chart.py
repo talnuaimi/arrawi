@@ -6,7 +6,7 @@ import re
 import pandas as pd
 
 from . import markup, quantity
-from .checks import currencies_in, numbers_in
+from .checks import Check, currencies_in, numbers_in
 from .words import WORDS
 from .charts import draw
 from .kinds import for_chart
@@ -116,8 +116,8 @@ def with_percent(card, chart, proposed=False):
         unit = None                                         # showed a rate, now a count): worked out afresh, never carried over
     if measures and unit:                                   # a unit from the model, now or at the first draw
         whats = [(entries.get(m) or {}).get("what") for m in measures]
-        if quantity.has_percent(unit):                      # a % only on percentages, or on numbers nothing is known about
-            if not all(what in quantity.PERCENTAGES or (entries.get(m) or {}).get("by") is None and what in (quantity.NUMBER, None)
+        if quantity.has_percent(unit):                      # a % only on percentages (a change in points is not one), or on numbers nothing is known about
+            if not all(what == quantity.PERCENTAGE or (entries.get(m) or {}).get("by") is None and what in (quantity.NUMBER, None)
                        for m, what in zip(measures, whats)):
                 unit = None
         else:
@@ -170,7 +170,7 @@ def first_chart(card, chart_type=None, plan=None):
         tries.append({"chart_type": chart_type, **({"task": card.task} if card.task else {})})
     if card.task and averaged and str(card.task).endswith(".shares"):
         if not chart_type:
-            card.checks.append(f"Not drawn as parts of a whole ({card.task}): the query takes averages, and averages are not parts of a whole.")
+            card.checks.append(Check("chart", f"Not drawn as parts of a whole ({card.task}): the query takes averages, and averages are not parts of a whole."))
     elif card.task:
         tries.append({"task": card.task})
     tries.append({})
@@ -188,22 +188,22 @@ def first_chart(card, chart_type=None, plan=None):
                 card.chart = with_percent(card, draw(shown, size=card.size, lang=card.answer_in, documentation=documentation,
                                                      title=sizing[0], subtitle=sizing[1], **base, **options), proposed=True)
                 if base.get("chart_type") is None and chart_type:
-                    card.checks.append(f"The chart {chart_type} did not fit this result, so Arrawi chose one: {last}")
+                    card.checks.append(Check("chart", f"The chart {chart_type} did not fit this result, so Arrawi chose one: {last}"))
                     card.chart.plan.notes.insert(0, f"A {chart_type.replace('_', ' ')} chart does not fit this result, so this is a "
                                                     f"{card.chart.plan.chart_type.replace('_', ' ')} chart instead: {last}"
                                                  if card.answer_in != "ar" else
                                                  f"الرسم المطلوب ({chart_type}) لا يناسب هذه النتيجة، فهذا رسم آخر يناسبها.")
                 elif "task" not in base and card.task and not chart_type and last:   # the chart rule the analyst named did not fit: said, not hidden
-                    card.checks.append(f"The chart rule {card.task} did not fit this result, so Arrawi chose from the result's shape: {last}")
+                    card.checks.append(Check("chart", f"The chart rule {card.task} did not fit this result, so Arrawi chose from the result's shape: {last}"))
                 return
             except ChartProblem as problem:
                 last = str(problem)
     try:
         card.chart = with_percent(card, draw(shown, chart_type="table", size=card.size, lang=card.answer_in, documentation=documentation, title=sizing[0], subtitle=sizing[1]))
-        card.checks.append(f"No chart fits this result, so it is shown as a table: {last}")
+        card.checks.append(Check("chart", f"No chart fits this result, so it is shown as a table: {last}"))
     except ChartProblem as problem:
         card.chart = None
-        card.checks.append(f"No chart: {problem}")
+        card.checks.append(Check("chart", f"No chart: {problem}"))
 
 
 def resized(card, size):

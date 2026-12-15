@@ -131,9 +131,14 @@ def of_result(card):
         said = describe(sql, table, name, set(percentages), position)
         if said.reading in (POINTS, FRACTION):                  # worked out from percentage columns, and the operations
             came = trace(sql, table, name, position) if sql else None   # say what it is now
-            used = [percentages[str(c).lower()] for c in (came.columns if came is not None else [name]) if str(c).lower() in percentages]
+            from_columns = [str(c).lower() for c in (came.columns if came is not None else [name]) if str(c).lower() in percentages]
+            used = [percentages[c] for c in from_columns]
             scales = {scale for scale, _ in used}
             sure = scales == {"points"}
+            if said.ratio and len(set(from_columns)) == 1 and not said.difference:   # one rate over itself (this group's over that
+                found.append(_entry(name, PERCENTAGE, "fraction" if said.ratio == 1.0 else "points",   # one's): the column's own scale
+                                    by="guess" if used[0][1] == "guess" else "data"))                   # cancels, so 6.1 is 610%
+                continue
             if scales == {"fraction"} and said.reading == POINTS:      # the column as it is kept: a fraction, by its documentation
                 found.append(_entry(name, POINTS_CHANGE if said.difference else PERCENTAGE, "fraction", by="documentation"))
                 continue

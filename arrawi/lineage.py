@@ -395,11 +395,14 @@ def describe(sql, table, name, signed=(), position=None):
     if amount.points:
         return found
     counts = {key: power for key, power in left.items() if _a_count(key)}
+    def once(wanted):                                       # counted once: the same count added to itself is counted twice
+        return math.isclose(amount.times * amount.added, wanted) if counts else (
+            math.isclose(amount.times, wanted) or math.isclose(amount.times * amount.added, wanted))
     if len(counts) == len(left):
-        if len(counts) == 1 and list(counts.values()) == [1] and one:
+        if len(counts) == 1 and list(counts.values()) == [1] and once(1):
             found.count = True
         elif not counts or _part_of_whole(counts):           # the same thing over its own total, or a part of the rows
-            found.ratio = 1.0 if one else 100.0 if math.isclose(amount.times, 100) or math.isclose(amount.times * amount.added, 100) else None
+            found.ratio = 1.0 if once(1) else 100.0 if once(100) else None
     elif len(left) == 1 and not counts and one:
         (column, power), = left.items()
         if power == 1 and isinstance(column, str) and column in columns:

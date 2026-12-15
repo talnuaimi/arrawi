@@ -1,7 +1,7 @@
-"""Offline regression examples for the Arrawi table summary.
+"""The table summary's middle value is the exact median: the same as MEDIAN(column) in a query, the same on every
+load, with its fraction kept, and left out when a column has no values.
 
-Copy into tests/ and run python -m pytest -q tests/test_profile_medians.py.
-The optional ARRAWI_PILOT_TABLES directory contains the four prepared Parquet files.
+The last three tests run only when ARRAWI_PILOT_TABLES names a folder of prepared Parquet files; no data is kept here.
 """
 from decimal import Decimal
 import os

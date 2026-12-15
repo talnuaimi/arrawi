@@ -122,28 +122,22 @@ def write(card):
         if not problems:
             break
         message += "\nYour last answer could not be used: " + " ".join(for_model(problems, card)) + "\nWrite it again.\n"
-    def wrong_language(found):
-        return any(code_of(p) == "language" for p in found)
-    if wrong_language(problems):                      # one more try, then a plain refusal: never a card in the wrong language
-        reply, record = call("writer", system, message + f"\nWrite every word in {LANGUAGE_NAMES[card.answer_in]}.\n", writer_form())
+    def has(found, code):
+        return any(code_of(p) == code for p in found)
+    if has(problems, "language") or has(problems, "empty"):      # one more try, then a plain refusal: never a card in the
+        asked = ((f"\nWrite every word in {LANGUAGE_NAMES[card.answer_in]}.\n" if has(problems, "language") else "")   # wrong language, or with no text
+                 + ("\nThe text is empty. Answer the question in the text.\n" if has(problems, "empty") else ""))
+        reply, record = call("writer", system, message + asked, writer_form())
         card.log.append(record)
         card.title, card.subtitle, card.text = (tidy(str(reply.get(k) or "").strip(), card) for k in ("title", "subtitle", "text"))
         card.unit = _text_or_none(reply.get("unit"))
         problems = word_problems(card)
-        if wrong_language(problems):
+        if has(problems, "empty"):
+            raise ArrawiProblem("the model gave no text to answer with, in three tries. "
+                                "Try again; if it keeps happening, try another model with arrawi.use(model=...).")
+        if has(problems, "language"):
             raise ArrawiProblem(f"the model wrote in another language, not {LANGUAGE_NAMES[card.answer_in]}, three times. "
                                 "Try again; if it keeps happening, try another model with arrawi.use(model=...).")
-    for attempt in range(2):                                # a card with no text is never given out: asked again, then refused
-        if not any(code_of(p) == "empty" for p in problems):
-            break
-        if attempt:
-            raise ArrawiProblem("the model gave a title but no text, three times. "
-                                "Try again; if it keeps happening, try another model with arrawi.use(model=...).")
-        reply, record = call("writer", system, message + "\nThe text is empty. Answer the question in the text.\n", writer_form())
-        card.log.append(record)
-        card.title, card.subtitle, card.text = (tidy(str(reply.get(k) or "").strip(), card) for k in ("title", "subtitle", "text"))
-        card.unit = _text_or_none(reply.get("unit"))
-        problems = word_problems(card)
     if card.unit and money_problems((card.unit,), card):   # a currency the data does not name never goes on the chart's numbers
         card.unit = None
     problems = _within_words(card, problems)

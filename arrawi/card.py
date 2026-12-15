@@ -23,7 +23,7 @@ from .charts.chart import Chart
 from .charts.layout import card_size
 from .charts.saved import documentation_of, table_from_saved, table_to_saved
 from .charts.page import css as chart_css, font_faces
-from .checks import code_of, coded, language_of
+from .checks import Check, code_of, coded, language_of, with_codes
 from .model import ArrawiProblem, chosen, settings, using
 
 WORDS = {"title": 12, "subtitle": 15, "text": 40}
@@ -263,8 +263,8 @@ class Card:
                      "fingerprint": table.fingerprint, "documentation": table.documentation_status}
         if before.get("fingerprint") and before["fingerprint"] != table.fingerprint:
             self.changes[-1] = {**self.changes[-1], "data_before": {k: before.get(k) for k in ("source", "named_source", "as_of", "fingerprint")}}
-            self.checks.append("The data is not the data the earlier card was made from"
-                               + (f" ({before.get('named_source') or before.get('source')}, as of {before.get('as_of')})." if before.get("source") else "."))
+            self.checks.append(Check("data", "The data is not the data the earlier card was made from"
+                               + (f" ({before.get('named_source') or before.get('source')}, as of {before.get('as_of')})." if before.get("source") else ".")))
 
     def _run_own_query(self, sql):
         """Your own query in place of the model's: no plan, no chart rule; the chart is picked from the result."""
@@ -352,6 +352,10 @@ class Card:
                 setattr(card, name, str(value))
             card.checks = [c for c in card.checks if code_of(c) not in ("numbers", "percent_unread", "percentage_points", "length")]
             card.checks += [p for p in card._word_problems() if code_of(p) in ("numbers", "percent_unread", "percentage_points")]
+            if card.status == "failed" and card.failed_step == "words" and "text" in own and markup.plain(card.text).strip():
+                card.status, card.failed_step, card.reason = "answered", None, ""     # the model's words failed; your text completes the card
+                if card.chart is None:
+                    card._draw(chart_type=card.asked_chart or None)
             if card.chart is not None:                      # the picture leaves room for the words above it
                 card.chart = card.chart.copy(title=card.title, subtitle=f"{card.subtitle} {markup.plain(card.text)}")
             return card
@@ -447,6 +451,8 @@ class Card:
         return note
 
     def __setattr__(self, name, value):
+        if name == "checks" and value is not None:
+            value = with_codes([value] if isinstance(value, str) else value)                       # every line carries its code, wherever it came from
         if name == "chart" and value is not None:           # a card's chart carries the card's words: it knows whose they are,
             value.words_of = self                           # so the chart saved or put on a page alone is reviewed with them
         object.__setattr__(self, name, value)

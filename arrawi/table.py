@@ -706,8 +706,8 @@ def number_for_model(value):
 
 
 def _number(value):
-    """A number of the table's summary as the model reads it: 1,200; 337,108.5 (a large number keeps its fraction,
-    to 2 places); 94.49; 0.00042."""
+    """A number of the table's summary as the model reads it: 1,200; 48,250.5 (a large number keeps its fraction,
+    to 2 places); 12.75; 0.00042."""
     try:
         number = float(value)
     except (TypeError, ValueError):

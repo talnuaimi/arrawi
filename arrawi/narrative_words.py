@@ -17,13 +17,13 @@ import copy
 
 import pandas as pd
 
-from . import markup
+from . import card_chart, markup
 from .card import Card
 from .checks import WORD_CODES, Check, code_of, currencies_in, language_of, numbers_in, quantities, sentences, unsourced_currencies
 from .dashboard import TextCard
 from .model import ArrawiProblem, call
 from .prompts import LANGUAGE_NAMES
-from .steps import NOT_FOUND, TOO_MANY, number_problems, _is_text, _names_in, _unmarked, _with_separators, _without_about, data_says, english_of, missing_numbers, money_problems
+from .steps import NOT_FOUND, TOO_MANY, number_problems, _is_text, _names_in, _unmarked, _with_separators, _without_about, data_says, english_of, missing_numbers, money_problems, point_problems
 from .kinds import of_result, written_like_a_year
 from .terms import glossary, steady, term_problems
 from .table import LONGEST_NOTE, clip, number_for_model
@@ -160,8 +160,14 @@ def _checked_card(item, title, subtitle, text, lang, translating=False):
     missing = []
     for part in (title, subtitle, text):
         missing += _missing(part, item, unchecked=translating)
+    trial = copy.copy(item)                             # the card as it would read: a change in percentage points is
+    trial.title, trial.subtitle, trial.text = title, subtitle, text      # checked as on the card itself ("0.1%" is not 0.1 points)
+    points = point_problems(trial)
+    missing = [written for written in missing if written not in points]
     if missing:
         problems += number_problems(item, missing)
+    if not (translating and any(code_of(c) == "percentage_points" for c in item.checks)):   # said on the card already: it goes with it
+        problems += [str(line) for line in points.values() if line is not None]
     problems += money_problems((title, subtitle, text), item)
     names = _names_in(item.result)                      # place and column names in either language, as the card's own check
     if any(markup.plain(part).strip() and language_of(markup.plain(part), names) not in (None, lang) for part in (title, text)):
@@ -438,8 +444,9 @@ def reword(narrative, prompt=None, answer_in=None, file=None):
         if translating:
             card.checks += _not_found(item, title, subtitle, text)      # a number not checked before is not checked now
             card.answer_in = lang
-            if card.chart is not None:
-                card.chart = card.chart.copy(lang=lang)
+            card.checks += [line for line in point_problems(card).values() if line is not None]
+            if card.chart is not None:                      # the unit in the new language too ("pp" is not Arabic)
+                card.chart = card_chart.with_percent(card, card_chart.refreshed(card, card.chart).copy(lang=lang))
         new_cards.append(card)
     if translating and any(item is old for item, old in zip(new_cards, items) if isinstance(old, Card)):
         raise ArrawiProblem(f"some cards could not be put into {LANGUAGE_NAMES[lang]}, so nothing was changed. The reasons: "

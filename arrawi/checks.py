@@ -52,7 +52,8 @@ class Check(str):
 # saved before lines carried codes.
 CODES = {"numbers": "Numbers not found", "length": TOO_MANY, "language": "The text is not in", "ending": "Last sentence",
          "currency": "Currency not in the data", "wording": "Arabic wording", "percent_unread": ("A percentage could not be confirmed", "Review percentage format"),
-         "averaging_rule": "Review averaging rule", "empty": "The text is empty", "no_rows": "the query returned no rows"}
+         "averaging_rule": "Review averaging rule", "empty": "The text is empty",
+         "chart": ("The chart ", "No chart", "Not drawn as parts of a whole"), "data": "The data is not the data", "no_rows": "the query returned no rows"}
 WORD_CODES = ("numbers", "percent_unread", "percentage_points", "length", "language", "ending", "currency", "wording", "empty")     # the checks on a card's words
 NO_ROWS_CODES = ("no_match", "no_rows")                                               # a query that found nothing
 
@@ -68,7 +69,16 @@ def code_of(line):
     code = getattr(line, "code", None)
     if code is None:
         code = next((code for code, begins in CODES.items() if str(line).startswith(begins)), None)
-    return code
+    return None if code == NOTE else code
+
+
+NOTE = "note"                                              # the code of a line that is only a note: said, and nothing looks for it
+
+
+def with_codes(lines):
+    """Every line of a card's checks as a Check, so line.code is always there: a line that came as plain text gets the
+    code its beginning gives it, or "note"."""
+    return [line if isinstance(line, Check) else Check(code_of(line) or NOTE, str(line)) for line in lines]
 
 
 def coded(lines, codes=None, items=None):

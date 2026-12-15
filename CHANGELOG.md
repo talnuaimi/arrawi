@@ -42,9 +42,16 @@ Added
   count with neither.
 
 Changed
+- A count added to itself is neither a count nor a share, however it is written.
+- The writer is asked at most three times. A card is never given out in the wrong language or with no text, whichever
+  came first, and `card.reword(text=...)` completes a card whose model words failed.
+- `narrative.reword()` checks a change in percentage points as the card does, and writes its unit in the narrative's language.
+- A % the model proposes never goes on a change in percentage points. One rate over itself (one group's over another's)
+  is read on one scale whatever the column's own scale.
+- Every line of `card.checks` carries a code, the notes about a chart (`chart`) and about changed data (`data`) included.
 - The middle value in `table.summary()` and in what the model is told about the table is the exact median, the same as
   `MEDIAN(column)` in a query and the same on every load. It was an estimate that could differ from one load to the next.
-  A large number keeps its fraction there (337,108.5, not 337,108), and a column with no values has no lowest, middle
+  A large number keeps its fraction there (48,250.5, not 48,250), and a column with no values has no lowest, middle
   or highest instead of the word "none".
 - A share is read as a share however the query counts its part: `SUM(CASE WHEN ... THEN 1 ELSE 0 END)`, `SUM(IF(...))`,
   `COUNT(CASE WHEN ... THEN 1 END)` and `AVG(CASE WHEN ... THEN 1 ELSE 0 END)` over the rows, as `COUNT(*) FILTER` already was.
