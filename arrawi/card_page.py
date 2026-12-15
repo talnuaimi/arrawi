@@ -64,6 +64,9 @@ def review_note(named, workings=False):
                      else ["averaging rule"])
         return ", ".join(dict.fromkeys(said))
     count = len(found)
+    reviewed = {name for name, _ in found}                  # a chart put on a page alone brings no workings with it, so the
+    if any(name in reviewed and not hasattr(item, "checks") for name, item in named):   # page cannot be said to include them
+        workings = False
     return (f"Review before sharing: {count} card{'s' if count > 1 else ''} on this page {'have' if count > 1 else 'has'} numbers to look at: "
             + "; ".join(f"{name} ({short(lines)})" for name, lines in found) + ". " + (INCLUDED if workings else OMITTED))
 

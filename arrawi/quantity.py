@@ -23,14 +23,15 @@ import re
 import pandas as pd
 
 from . import words
-from .checks import _named_share, currencies_in
+from .checks import currencies_in
 from .lineage import FRACTION, POINTS, UNRESOLVED, describe, trace, worked_out
 
 COUNT, AMOUNT, PERCENTAGE, POINTS_CHANGE, NUMBER, UNREAD = "count", "amount", "percentage", "percentage points", "number", "unread"
 PERCENTAGES = (PERCENTAGE, POINTS_CHANGE)
 SURE = (COUNT, AMOUNT, PERCENTAGE, POINTS_CHANGE)        # what a unit proposed by the model is never allowed to contradict
-RATIO_MOST = 1.5                                         # like over like is a share when every value is within this (150%)
+RATIO_MOST = 1.5                                         # a division is only a hint of a share when every value is within this
 _PERCENT_SIGNS = tuple(str(sign) for sign in words.WORDS["numbers"]["percent_signs"])
+_AS_FRACTION = re.compile("|".join(re.escape(str(w)) for w in words.WORDS["described_as_fraction"]), re.I)
 _TIMES_100 = re.compile(r"\*\s*100(?:\.0+)?(?![\w.])|(?<![\w.])100(?:\.0+)?\s*\*")
 
 
@@ -60,6 +61,11 @@ def _table_percentages(table):
         if kind != "percentage" or str(column).lower() in found:
             continue
         scale = "either"
+        entry = (getattr(table, "documentation", None) or {}).get(column)
+        described = " ".join(str(entry.get(k) or "") for k in ("description", "notes")) if isinstance(entry, dict) else str(entry or "")
+        if _AS_FRACTION.search(described):                   # "stored as a fraction", "0 to 1": said, so no value overrules it
+            found[str(column).lower()] = ("fraction", "documentation")
+            continue
         if by == "documentation":
             stats = table._stats() if stats is None else stats
             facts = stats.get(column, {})
@@ -91,21 +97,19 @@ def _table_currency(table, column):
 
 
 def _maybe_percent(card, name, series):
-    """For a column whose query could not be followed: may its numbers be written with a % sign? Its name says so
-    (share, percent, rate ...), the query multiplies by 100, or it divides and every value is a fraction. The scale is
-    not known then, so the words may give it either way and the picture gets no % sign from Arrawi."""
+    """For a column whose query could not be followed: does the query itself hint at a percentage? It multiplies by
+    100, it uses a percentage column, or it divides and every value is a fraction. A hint is not knowledge: such a
+    column is left "unread", so no percentage is confirmed for it on either scale, and none is drawn. The name the
+    query gives a column (AS rate, AS share) is no hint at all: the same query reads the same under any name."""
     table = card.source
     expressions = worked_out(str(card.sql or ""), table, name)
-    if _named_share(name) or any(_TIMES_100.search(e) for e in expressions):
+    if any(_TIMES_100.search(e) for e in expressions):
         return True
     columns = {str(c).lower(): c for c in table.columns} if table is not None else {}
     recorded = getattr(table, "kinds", {}) or {}
     for expression in expressions:
         for word in re.findall(r"[^\W\d]\w*", expression):
-            if word.lower() in columns:
-                if recorded.get(columns[word.lower()], ("",))[0] == "percentage":
-                    return True
-            elif table is None and _named_share(word):
+            if word.lower() in columns and recorded.get(columns[word.lower()], ("",))[0] == "percentage":
                 return True
     values = series.dropna().astype(float).to_numpy()
     return any("/" in e for e in expressions) and len(values) > 0 and bool((abs(values) <= RATIO_MOST).all())
@@ -128,27 +132,30 @@ def of_result(card):
         if said.reading in (POINTS, FRACTION):                  # worked out from percentage columns, and the operations
             came = trace(sql, table, name, position) if sql else None   # say what it is now
             used = [percentages[str(c).lower()] for c in (came.columns if came is not None else [name]) if str(c).lower() in percentages]
-            sure = bool(used) and all(scale == "points" for scale, _ in used)
+            scales = {scale for scale, _ in used}
+            sure = scales == {"points"}
+            if scales == {"fraction"} and said.reading == POINTS:      # the column as it is kept: a fraction, by its documentation
+                found.append(_entry(name, POINTS_CHANGE if said.difference else PERCENTAGE, "fraction", by="documentation"))
+                continue
             by = "guess" if any(b == "guess" for _, b in used) else "documentation" if any(b == "documentation" for _, b in used) else "data"
             found.append(_entry(name, POINTS_CHANGE if said.difference else PERCENTAGE, said.reading if sure else "either", by=by))
             continue
         if said.reading == UNRESOLVED:
             found.append(_entry(name, UNREAD))
             continue
-        values = series.dropna().astype(float).abs()
         if said.count:
             found.append(_entry(name, COUNT, by="data"))
-        elif said.ratio and (len(values) == 0 or float(values.max()) <= RATIO_MOST * said.ratio):
-            found.append(_entry(name, PERCENTAGE, "fraction" if said.ratio == 1.0 else "points", by="data"))   # like over like
+        elif said.ratio:                                    # a part over its whole, as the query shows it: never by its size
+            found.append(_entry(name, PERCENTAGE, "fraction" if said.ratio == 1.0 else "points", by="data"))
         elif said.alone is not None and _table_currency(table, said.alone):
             code, unit, by = _table_currency(table, said.alone)
             found.append(_entry(name, AMOUNT, currency=code, unit=unit, by=by))
         elif said.followed:
             found.append(_entry(name, NUMBER, by="data"))
         elif _maybe_percent(card, name, series):
-            found.append(_entry(name, PERCENTAGE, "either", by="guess"))
+            found.append(_entry(name, UNREAD, by="guess"))
         else:
-            found.append(_entry(name, NUMBER))
+            found.append(_entry(name, NUMBER, by="query" if table is not None else None))   # not followed, and no hint in it
     return found
 
 

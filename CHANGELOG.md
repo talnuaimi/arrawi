@@ -26,6 +26,18 @@ Added
   the check on the words, the number card, the axes, the labels, the result table and the writer alike.
 - A change in percentage points (one rate taken from another) is drawn as "0.3 pp", and a text that gives it as "0.3%"
   gets a review line (`percentage_points`).
+- A chart changed to show another number (`redraw(y=...)`) takes that number's unit; none is carried over. A unit you
+  set yourself with `redraw(unit=...)` stays.
+- One count over another is a share only when the query shows it counts some of the same rows (a `FILTER`, or leaving
+  out empty values). Orders per store stays a plain number, whatever its size.
+- A query Arrawi cannot follow reads the same under any name: a name such as `rate` confirms no percentage, and a hint
+  in the query (times 100, a small division) leaves the column "unread", confirmed on neither scale.
+- A change in percentage points is checked on the scale the picture draws, and stays a change through its average and
+  its weighted mean.
+- The averaging note counts the rows the calculation takes (its `WHERE`, its `FILTER`), not the whole table.
+- A chart saved to its own `.json` keeps the review lines of the words it shows.
+- A card saved by an earlier copy gets its % sign when loaded; a 0.1.3 file gets it when loaded with the data it was made from.
+- Documentation that says a percentage is "stored as a fraction" is believed.
 - A table writes each column with its own unit: a rate with its %, an amount with the currency its file writes, a
   count with neither.
 

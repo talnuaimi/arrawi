@@ -44,6 +44,8 @@ data_types:
 
 # Words in a column's description that say its numbers are percentages.
 described_as_percentage: ["%", "٪", percent, per cent, proportion, نسبة, بالمئة, بالمائة, حصة]
+# Words in a percentage column's description that say it is kept as a fraction: 0.45 there is 45%, and 2.5 is 250%.
+described_as_fraction: [as a fraction, as fractions, as a decimal, fraction of 1, 0 to 1, 0-1, between 0 and 1, out of 1, ككسر, كسر عشري, من 0 إلى 1, بين 0 و1]
 
 # ----------------------------------------------------------------------------------------------------------------------
 # Numbers in a sentence.

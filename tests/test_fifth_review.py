@@ -138,8 +138,8 @@ def test_a_total_over_all_rows_is_still_a_percentage_and_its_averaging_rule_is_n
     card = rates().ask("q?", sql=sql)
     assert codes(card) == ["averaging_rule"] and seen == ["writer"]               # a note about the result: the writer is not asked again
     note = card.checks[0]
-    assert note == ("Review averaging rule for 'value': the calculation divides by every row, including rows with no rate "
-                    "(1 of the table's 4 rows). AVG(rate) would take only the rows that have one.") and note.items == ["value", "rate", 1, 4]
+    assert note == ("Review averaging rule for 'value': the calculation divides by every row it takes, including rows with no rate "
+                    "(1 of the 4 rows it takes). AVG(rate) would take only the rows that have one.") and note.items == ["value", "rate", 1, 4]
     assert drawn(card) == ["0.30%"]
     assert codes(ask(sql, text="The rate per row was 30%.")) == ["averaging_rule", "numbers"]
     assert codes(card.reword(text="It was 0.3%.")) == ["averaging_rule"]          # new words neither remove nor repeat it
@@ -155,7 +155,7 @@ def test_the_averaging_note_is_about_any_column_not_only_percentages():
     table = arrawi.Table(pd.DataFrame({"k": list("abcd"), "price": [10.0, 20.0, None, 30.0]}), name="goods")
     arrawi.use(model=says("The figure was 15."))
     card = table.ask("q?", sql="SELECT SUM(price) / COUNT(*) AS per_row FROM goods")
-    assert codes(card) == ["averaging_rule"] and "1 of the table's 4 rows" in card.checks[0]
+    assert codes(card) == ["averaging_rule"] and "1 of the 4 rows it takes" in card.checks[0]
 
 
 # ---------------------------------------------------------------------------------------------------------------------

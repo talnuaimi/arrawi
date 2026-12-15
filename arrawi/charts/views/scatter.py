@@ -190,7 +190,7 @@ def _x_unit(canvas, plan):
     """The unit of the column across: its own (a rate across keeps its %), never the one given for the numbers up."""
     entry = (canvas.documentation or {}).get(plan.x) if isinstance(plan.x, str) else None
     unit = entry.get("unit") if isinstance(entry, dict) else None
-    return unit if isinstance(unit, str) and unit.count("{}") == 1 and "unit" not in (plan.given or []) else None
+    return unit if isinstance(unit, str) and unit.count("{}") == 1 else None
 
 
 def domains(plan, frame, canvas):

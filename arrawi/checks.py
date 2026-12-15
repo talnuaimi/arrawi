@@ -20,8 +20,11 @@ FREE_NUMBERS = 10          # whole numbers up to this may count rows ("the top 3
 # The lines about a card's numbers. Each says what to look at and why, in one sentence, and no more than is known.
 PERCENT_UNREAD = "Review percentage format for '{column}': Arrawi could not determine how this result represents a percentage ({numbers})."
 TEXT_SAYS = "Text says {said}; the calculated value is {calculated} ({column})."
-AVERAGING_RULE = ("Review averaging rule for '{name}': the calculation divides by every row, including rows with no {column} "
-                  "({empty} of the table's {rows} rows). AVG({column}) would take only the rows that have one.")
+AVERAGING_RULE = ("Review averaging rule for '{name}': the calculation divides by every row it takes, including rows with no {column} "
+                  "({empty} of the {rows} rows it takes). AVG({column}) would take only the rows that have one.")
+AVERAGING_MAYBE = ("Review averaging rule for '{name}': the calculation divides by every row it takes, with or without a {column}. "
+                   "If any of those rows has none, AVG({column}) would give a different answer.")
+POINT_SCALE = "Text says {said} percentage points; the calculated value is {calculated} percentage points ({column})."
 POINT_CHANGE = ("Review {said}: '{column}' is one percentage taken from another, so it is {value} percentage points, "
                 "not {said}.")
 NOT_MATCHED = ("Review {numbers}: this value could not be matched to the result.", "Review {numbers}: these values could not be matched to the result.")

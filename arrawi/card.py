@@ -367,7 +367,7 @@ class Card:
                 card._draw()
                 return card
         if card.chart is not None:
-            card.chart = card_chart.with_percent(card, card.chart.copy(lang=card.answer_in, title=card.title,
+            card.chart = card_chart.with_percent(card, card_chart.refreshed(card, card.chart).copy(lang=card.answer_in, title=card.title,
                                                                        subtitle=f"{card.subtitle} {markup.plain(card.text)}"))
         return card
 
@@ -494,6 +494,10 @@ class Card:
         if card.result is not None:                          # what the result's own table said about it, never this one
             if isinstance(saved.get("told"), dict):
                 card.told = {**steps.nothing_told(), **saved["told"]}
+            elif (table is not None and not saved.get("percentages") and (card.data or {}).get("fingerprint")
+                  and card.data["fingerprint"] == getattr(table, "fingerprint", None) and not getattr(table, "closed", False)):
+                card.told = None                             # a file from before any of this was kept, given the very data it was
+                steps.told(card)                             # made from: what that data says about the result is worked out now
             else:
                 steps.told_by_an_older_file(card, saved.get("chart_documentation"))
         made_from = (card.data or {}).get("fingerprint")
@@ -519,4 +523,8 @@ class Card:
                                documentation=documentation, title=card.title,
                                subtitle=f"{card.subtitle} {markup.plain(card.text)}", style=read_style(**(saved.get("chart_style") or {})),
                                colours=saved.get("chart_colours") or None)
+            # The unit is resolved again from what the result's numbers are, so a file drawn before Arrawi put the %
+            # on itself shows it now. A unit you set with redraw(unit=...) is in the card's changes, and stays.
+            yours = any(isinstance(change, dict) and "unit" in (change.get("redraw") or {}) for change in card.changes or [])
+            card.chart = card_chart.with_percent(card, card.chart, proposed=not yours)
         return card

@@ -1,5 +1,6 @@
 """The card's chart: the first one, picked by code from the analyst's chart rule or the shape of the result,
 and the same chart at another size for a page."""
+import copy
 import re
 
 import pandas as pd
@@ -102,17 +103,22 @@ def with_percent(card, chart, proposed=False):
     A unit you set yourself with redraw(unit=...) is yours and stays. proposed: the chart's unit came from the model."""
     if chart is None:
         return chart
+    again = False
     if proposed and "unit" in (chart.plan.given or []):
         chart.plan.given.remove("unit")
+        again = True                                        # drawn while the unit still counted as yours: draw it again
     if "unit" in (chart.plan.given or []):
         return chart
     entries, units = quantity.named(card), column_units(card, chart.plan.lang)
     measures = _measures(chart)
     unit = chart.plan.unit
-    if proposed and measures and unit:
+    if unit in _own_units(card) and unit != getattr(card, "unit", None):   # a unit Arrawi put on for other numbers (the chart
+        unit = None                                         # showed a rate, now a count): worked out afresh, never carried over
+    if measures and unit:                                   # a unit from the model, now or at the first draw
         whats = [(entries.get(m) or {}).get("what") for m in measures]
-        if quantity.has_percent(unit):
-            if not all(what in quantity.PERCENTAGES for what in whats):
+        if quantity.has_percent(unit):                      # a % only on percentages, or on numbers nothing is known about
+            if not all(what in quantity.PERCENTAGES or (entries.get(m) or {}).get("by") is None and what in (quantity.NUMBER, None)
+                       for m, what in zip(measures, whats)):
                 unit = None
         else:
             named = currencies_in(unit)
@@ -123,7 +129,22 @@ def with_percent(card, chart, proposed=False):
     own = [units.get(m) for m in measures]
     if any(own):
         unit = own[0] if all(own) and len(set(own)) == 1 else None
-    return chart if chart.plan.unit == unit else chart.copy(unit=unit)
+    return chart.copy(unit=unit) if again or chart.plan.unit != unit else chart
+
+
+def _own_units(card):
+    """Every unit Arrawi itself may have put on one of this card's charts, in either language."""
+    return {PERCENT, *WORDS["numbers"]["percentage_points"].values(), *column_units(card, "en").values()}
+
+
+def refreshed(card, chart):
+    """The chart with its columns' own units written for the card's language now (a table's "pp" after a translation)."""
+    if chart is None:
+        return chart
+    chart = copy.copy(chart)                                # the card this one was made from keeps its own
+    chart.documentation = _with_units({name: ({k: v for k, v in entry.items() if k != "unit"} if isinstance(entry, dict) else entry)
+                                       for name, entry in (chart.documentation or {}).items()}, card)
+    return chart
 
 
 def first_chart(card, chart_type=None, plan=None):

@@ -103,9 +103,16 @@ def test_a_table_column_taken_as_it_is_keeps_what_the_file_says():
     assert card.kinds == {"r": "percentage", "p": "amount", "fee": "number", "temp": "number"}
 
 
-def test_a_ratio_over_150_percent_is_a_plain_number():
-    card = ask("SELECT COUNT(*) * 1.0 / COUNT(DISTINCT area > 'b') AS per_group FROM t")      # 4 rows over 2 groups: 2.0
-    assert kinds(card) == [("number", None)]
+def test_one_count_over_another_is_a_share_only_when_it_counts_some_of_the_same_rows():
+    """Rows per group is a rate, whatever its size: 4 rows over 2 groups is 2.0 and 4 over 4 areas is 1.0, never 100%."""
+    for worked in ("COUNT(*) * 1.0 / COUNT(DISTINCT area > 'b')", "COUNT(*) * 1.0 / COUNT(DISTINCT area)",
+                   "COUNT(DISTINCT area) * 1.0 / COUNT(*)", "COUNT(*) * 1.0 / COUNT(*) FILTER (WHERE km > 1)"):
+        card = ask(f"SELECT {worked} AS per_group FROM t", "It is 37%.", "{}%")
+        assert kinds(card) == [("number", None)] and codes(card) == ["numbers"], worked
+        assert card.chart.plan.unit is None and "%" not in "".join(drawn(card)), worked
+    for worked in ("COUNT(*) FILTER (WHERE km > 1) * 1.0 / COUNT(*)", "COUNT(rate) * 1.0 / COUNT(*)",
+                   "COUNT(rate) FILTER (WHERE km > 1) * 1.0 / COUNT(*) FILTER (WHERE km > 1)"):
+        assert kinds(ask(f"SELECT {worked} AS part FROM t")) == [("percentage", "fraction")], worked
 
 
 def test_documentation_can_say_a_column_is_a_percentage_and_its_values_say_the_scale():
@@ -270,3 +277,187 @@ def test_a_file_saved_before_the_record_existed_reads_as_it_did():
         assert kinds(again) == [(None, None), ("percentage", "points"), ("percentage", "fraction"), ("unread", None), ("number", None)], file
         assert again.reword(text="Area a is at 0.2%.").checks == [] and codes(again.reword(text="Area a is at 37%.")) == ["numbers"]
         assert again.chart is not None and again.html()
+
+
+# ---- from the sixth outside review (of commit 60dc75b) ----
+
+GROUPED = "SELECT area, COUNT(*) AS n, AVG(rate) AS r, SUM(price) AS total, AVG(rate) - AVG(last) AS change FROM t GROUP BY area ORDER BY area"
+
+
+@pytest.mark.parametrize("first", ["r", "total", "change"])
+@pytest.mark.parametrize("unit", ["", "{}%", "AED {}"])
+def test_a_chart_changed_to_another_number_takes_that_numbers_unit(first, unit):
+    """The unit is worked out from the numbers the chart shows now, every time: none is carried over from the last ones."""
+    card = ask(GROUPED, "Nothing.", unit).redraw(chart_type="bar", x="area", y=first)
+    assert card.chart.plan.unit == {"r": "{}%", "total": "AED {}", "change": "{} pp"}[first]
+    count = card.redraw(y="n")
+    assert count.chart.plan.unit is None and all(re.fullmatch(r"[\d.,]+", text) for text in drawn(count))
+    again = arrawi.Card.load(_saved(count))
+    assert again.chart.plan.unit is None and drawn(again) == drawn(count)
+    assert count.redraw(y=first).chart.plan.unit == card.chart.plan.unit            # and back
+    assert count.redraw(unit="{} rows").redraw(y=first).chart.plan.unit == "{} rows"   # yours stays, whatever is shown
+
+
+@pytest.mark.parametrize("worked", ["SQRT(temp)", "LN(temp + 1)", "POWER(temp, 2)", "GREATEST(temp, 0)"])
+def test_a_query_arrawi_cannot_follow_reads_the_same_under_any_name(worked):
+    found = set()
+    for name in ("value", "rate", "share", "percent", "anything"):
+        outcomes = []
+        for text in ("It is {:.3g}%.", "It is {:.3g}%"):
+            card = ask(f"SELECT {worked} AS {name} FROM t LIMIT 1", "Nothing.", "{}%")
+            cell = float(card.result.iloc[0, 0])
+            for said in (cell, cell * 100):
+                tried = card.reword(text=f"It is {said:.6g}%.")
+                outcomes.append((tuple(codes(tried)), number_sources.not_checked(tried) != []))
+        assert card.chart.plan.unit is None                                      # and no % is drawn on a guess
+        found.add((tuple(outcomes), tuple(kinds(card))))
+    assert len(found) == 1 and all(code == ("numbers",) and unmatched for code, unmatched in list(found)[0][0])
+
+
+def test_a_hint_of_a_percentage_confirms_neither_scale():
+    card = ask("SELECT ROUND(100.0 * SQRT(fee) / 4, 1) AS part FROM t LIMIT 1", "It is 25%.", "{}%")       # 100 * 1 / 4
+    assert kinds(card) == [("unread", None)] and codes(card) == ["percent_unread"]
+    assert codes(card.reword(text="It is 2500%.")) == ["percent_unread"]         # the other scale is not confirmed either
+    assert codes(card.reword(text="It is 0.25%.")) == ["numbers"]
+    assert number_sources.not_checked(card) == ["25%"] and card.chart.plan.unit is None
+
+
+POINTS = [("(AVG(rate) - AVG(last)) / 100", "fraction"), ("AVG(rate - last)", "points"), ("SUM(rate - last) / COUNT(*)", "points"),
+          ("SUM(rate - last) / COUNT(rate)", "points"), ("SUM((rate - last) * km) / SUM(km)", "points"), ("AVG(rate - last) / 100", "fraction")]
+
+
+@pytest.mark.parametrize("worked, scale", POINTS)
+def test_a_change_in_points_is_checked_on_the_scale_the_picture_draws(worked, scale):
+    sql = f"SELECT {worked} AS change FROM t"
+    card = ask(sql)
+    assert kinds(card) == [("percentage points", scale)]
+    shown = float(card.result.iloc[0, 0]) * (100 if scale == "fraction" else 1)
+    assert drawn(card)[0].endswith("pp") and abs(float(drawn(card)[0].split()[0]) - shown) < 0.006
+    assert codes(card.reword(text=f"The rate rose by {shown:.6g} percentage points.")) == []
+    wrong = card.reword(text=f"The rate rose by {shown / 100:.6g} percentage points.")
+    assert codes(wrong) in (["percentage_points"], ["numbers"])
+    if scale == "fraction":
+        assert codes(wrong) == ["percentage_points"] and str(wrong.checks[0]).startswith(f"Text says {shown / 100:.6g} percentage points; the calculated value is")
+    said = card.reword(text=f"The rate rose by {shown:.6g}%.")
+    assert codes(said) == ["percentage_points"]
+
+
+def test_a_change_over_its_start_is_a_percent_again():
+    assert kinds(ask("SELECT SUM(rate - last) / SUM(last) * 100 AS growth FROM t")) == [("percentage", "points")]
+
+
+def test_the_averaging_note_counts_the_rows_the_calculation_takes():
+    def note(sql):
+        return [str(check) for check in ask(sql).checks]
+    assert note("SELECT SUM(rate) / COUNT(*) AS v FROM t WHERE area <> 'c'") == []            # every row taken has a rate
+    assert note("SELECT SUM(rate) FILTER (WHERE area <> 'c') / COUNT(*) FILTER (WHERE area <> 'c') AS v FROM t") == []
+    assert note("WITH kept AS (SELECT * FROM t WHERE area <> 'c') SELECT SUM(rate) / COUNT(*) AS v FROM kept") == []
+    assert note("SELECT SUM(rate) / COUNT(*) AS v FROM t WHERE rate IS NOT NULL") == []
+    for sql, rows in (("SELECT SUM(rate) / COUNT(*) AS v FROM t", 4), ("SELECT SUM(rate) / COUNT(*) AS v FROM t WHERE area > 'a'", 3),
+                      ("SELECT SUM(rate) FILTER (WHERE km > 2) / COUNT(*) FILTER (WHERE km > 2) AS v FROM t", 2)):
+        assert note(sql) == [f"Review averaging rule for 'v': the calculation divides by every row it takes, including rows with no rate "
+                             f"(1 of the {rows} rows it takes). AVG(rate) would take only the rows that have one."], sql
+
+
+def test_a_charts_own_file_keeps_the_review_of_the_words_it_shows(tmp_path, capsys):
+    from arrawi.charts.chart import Chart
+    wrong, right = ask("SELECT AVG(rate) AS r FROM t", "It was 77%."), ask("SELECT AVG(rate) AS r FROM t", "It was 0.4%.")
+    for card, expected in ((wrong, True), (right, False)):
+        card.chart.save(str(tmp_path / "chart.json"))
+        loaded = Chart.load(str(tmp_path / "chart.json"))
+        capsys.readouterr()
+        loaded.save(str(tmp_path / "chart.html"))
+        assert ("Review before sharing" in capsys.readouterr().out) is expected
+        page = arrawi.Dashboard(title="x", layout="A A A", cards={"A": loaded}, file=None)
+        assert ("77%" in page.review()) is expected
+        loaded.copy(size=(1, 1)).save(str(tmp_path / "again.json"))                # and through a copy and a second file
+        assert ("77%" in arrawi.Dashboard(title="x", layout="A A A", cards={"A": Chart.load(str(tmp_path / "again.json"))}, file=None).review()) is expected
+    assert "checks" not in json.load(open(tmp_path / "chart.json", encoding="utf-8")) and "review" not in json.load(open(tmp_path / "chart.json", encoding="utf-8"))
+
+
+def test_a_page_says_workings_are_included_only_when_every_reviewed_item_brings_them(tmp_path):
+    wrong = ask("SELECT AVG(rate) AS r FROM t", "It was 77%.")
+    def note(cards):
+        return arrawi.Narrative(title="x", cards=cards, charts=True, workings=True, file=None).review()
+    assert "included in the workings" in note([wrong])
+    for cards in ([wrong.chart], [wrong, wrong.chart]):
+        said = note(cards)
+        assert "77%" in said and "are omitted" in said and "included in the workings" not in said
+
+
+def test_a_scatter_keeps_each_axis_its_own_unit_on_the_first_draw_as_after_a_load():
+    for unit in ("", "{}%", "AED {}", "{} km"):
+        for sql in ("SELECT rate, last FROM t", "SELECT rate, km FROM t", "SELECT km, rate FROM t"):
+            card = ask(sql, "Nothing.", unit)
+            assert card.chart.plan.chart_type == "scatter"
+            again = arrawi.Card.load(_saved(card))
+            assert drawn(card) == drawn(again) and card.chart.plan.unit == again.chart.plan.unit, (sql, unit)
+            assert any(text.endswith("%") for text in drawn(card)), (sql, unit)
+
+
+def test_a_table_translated_writes_its_points_in_the_new_language():
+    card = ask(GROUPED, "Area a has 1 row.").redraw(chart_type="table")
+    arrawi.use(model=says("في المنطقة a صف واحد."))
+    arabic = card.reword(answer_in="ar")
+    cells = " ".join(drawn(arabic))
+    assert "نقطة مئوية" in cells and " pp" not in cells and " pp" in " ".join(drawn(card))
+
+
+def test_documentation_that_says_fraction_is_believed_over_the_size_of_the_values():
+    growth = arrawi.Table(pd.DataFrame({"a": list("xyz"), "growth": [0.45, 2.5, 0.8]}), name="g",
+                          documentation={"growth": {"description": "Percent growth, stored as a fraction (0 to 1 and above)"}})
+    arrawi.use(model=says("Growth in y was 250%."))
+    card = growth.ask("q?", sql="SELECT a, growth FROM g ORDER BY a")
+    assert kinds(card)[1] == ("percentage", "fraction") and codes(card) == []
+    assert codes(card.reword(text="Growth in y was 2.5%.")) == ["numbers"]
+
+
+# ---- real files saved by earlier copies of Arrawi (tests/fixtures/older_cards, made-up table of four rows) ----
+
+OLDER = os.path.join(HERE, "fixtures", "older_cards")
+
+
+def rates_table():
+    return arrawi.Table(pd.DataFrame({"area": list("abcd"), "rate": ["0.2%", "0.6%", None, "0.4%"], "sold": [1, 2, 3, 4]}), name="rates")
+
+
+@pytest.mark.parametrize("made_by", ["55897dc", "7364c0f"])
+@pytest.mark.parametrize("name", ["points", "fraction", "points_model_unit"])
+def test_a_card_saved_before_arrawi_put_the_percent_sign_on_shows_it_when_loaded(made_by, name):
+    for given in (None, rates_table()):
+        card = arrawi.Card.load(os.path.join(OLDER, f"{made_by}_{name}.json"), **({"table": given} if given is not None else {}))
+        assert drawn(card)[0] == "0.40%" and card.chart.plan.unit == "{}%"
+        assert card.reword(text="The average rate was 0.4%.").checks == [] and codes(card.reword(text="The average rate was 40%.")) == ["numbers"]
+
+
+@pytest.mark.parametrize("made_by", ["55897dc", "7364c0f", "v013"])
+def test_an_older_cards_own_unit_and_its_plain_count_stay_as_they_were(made_by):
+    for given in (None, rates_table()):
+        more = {"table": given} if given is not None else {}
+        assert arrawi.Card.load(os.path.join(OLDER, f"{made_by}_own_unit.json"), **more).chart.plan.unit == "{} of 100"
+        assert drawn(arrawi.Card.load(os.path.join(OLDER, f"{made_by}_count_model_unit.json"), **more))[0] == "4 rows"
+
+
+@pytest.mark.parametrize("name", ["points", "fraction", "points_model_unit"])
+def test_a_card_from_before_anything_was_kept_is_repaired_only_with_its_own_data(name):
+    """A 0.1.3 file holds nothing about percentages. Given the very data it was made from, Arrawi works it out; with
+    no table or with other data it invents no scale and no % sign."""
+    path = os.path.join(OLDER, f"v013_{name}.json")
+    was = "0.40%" if name == "points_model_unit" else "0.0040" if name == "fraction" else "0.40"    # the picture as that file drew it
+    same = arrawi.Card.load(path, table=rates_table())
+    if same.data["fingerprint"] == rates_table().fingerprint:                    # the same data, as this set of libraries reads it
+        assert drawn(same)[0] == "0.40%" and codes(same.reword(text="The average rate was 40%.")) == ["numbers"]
+    else:
+        assert drawn(same)[0] == was
+    other = arrawi.Table(pd.DataFrame({"area": ["z"], "rate": ["9%"], "sold": [9]}), name="rates")
+    for card in (arrawi.Card.load(path), arrawi.Card.load(path, table=other)):
+        assert drawn(card)[0] == was
+        assert all(entry["scale"] is None for entry in quantity.record(card))
+
+
+def test_a_fraction_under_words_that_give_a_percentage_is_explained():
+    card = ask("SELECT MAX(rate) / 100 AS top FROM t", "The top rate was 0.6%.")
+    assert codes(card) == []
+    fold = number_sources.result_table(card, "k")
+    assert "0.006" in fold and "top" in fold and "kept as a fraction" in fold and "× 100 = 0.6%" in fold
+    assert "kept as a fraction" not in number_sources.result_table(ask("SELECT MAX(rate) AS top FROM t", "The top rate was 0.6%."), "k")

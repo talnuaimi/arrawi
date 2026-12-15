@@ -146,6 +146,24 @@ def draw(table, chart_type=None, *, task=None, size=(2, 1), lang="en", documenta
     return chart
 
 
+class Reviewed:
+    """The review lines a chart's file kept for the words it shows (see Chart._review_to_save): enough to say them
+    again when the loaded chart is saved or put on a page."""
+
+    def __init__(self, lines, name):
+        from ..checks import Check
+        self.checks = [Check(str(line.get("code")), str(line.get("text") or ""), line.get("items")) for line in lines
+                       if isinstance(line, dict) and line.get("code")]
+        self.name = name
+
+    def review(self, say=False, workings=False):
+        from .. import card_page
+        note = card_page.review_note([(self.name, self)], workings=False)
+        if say and note:
+            print(note)
+        return note
+
+
 class Chart:
     """One chart: the table, the plan and the picture. Change it with redraw(); nothing is drawn by a model."""
 
@@ -460,7 +478,8 @@ class Chart:
         elif extension == ".json":
             content = json.dumps({"arrawi_chart": 3, "plan": self.plan.to_dict(), "table": table_to_saved(self.table), "kinds": self.kinds,
                                   "documentation": documentation_of(self.documentation, self.table.columns),
-                                  "title": self.title, "subtitle": self.subtitle, "style": self.style_changes(), "colours": self.colours},
+                                  "title": self.title, "subtitle": self.subtitle, "style": self.style_changes(), "colours": self.colours,
+                                  **self._review_to_save()},
                                  ensure_ascii=False, indent=1, default=str)
         else:
             content = self.html(page=True)
@@ -468,6 +487,17 @@ class Chart:
         if extension != ".json":
             self._say_review()
         return written
+
+    def _review_to_save(self):
+        """The review lines of the card whose words this chart shows, to keep with those words in the chart's file:
+        only the lines, never the card. Nothing for a chart that shows no card's words."""
+        card = getattr(self, "words_of", None)
+        if not hasattr(card, "checks") or not (self.title or self.subtitle):
+            return {}
+        from ..checks import code_of
+        from ..number_sources import REVIEW_CODES
+        lines = [check for check in card.checks or [] if code_of(check) in REVIEW_CODES]
+        return {"review": [{"code": code_of(line), "text": str(line), "items": getattr(line, "items", None)} for line in lines]} if lines else {}
 
     def _say_review(self):
         """A chart made for a card shows that card's title and words. Saved on its own, it is reviewed with them: the
@@ -502,9 +532,12 @@ class Chart:
         for name in ("title", "subtitle"):
             if saved.get(name) is not None and not isinstance(saved[name], str):
                 raise ChartProblem(f"{path} is not a saved chart: its {name} should be text.")
-        return cls(table, Plan.from_dict(saved["plan"]), kinds=saved_kinds(saved.get("kinds"), table),
+        chart = cls(table, Plan.from_dict(saved["plan"]), kinds=saved_kinds(saved.get("kinds"), table),
                    documentation=saved.get("documentation") or None, style=style,
                    title=saved.get("title") or "", subtitle=saved.get("subtitle") or "", colours=saved.get("colours"))
+        if isinstance(saved.get("review"), list) and saved["review"]:      # the words it shows came with review lines
+            chart.words_of = Reviewed(saved["review"], f'"{chart.title}"' if chart.title else "this chart")
+        return chart
 
     def debug_dump(self, folder):
         """Save the table, plan, specification and picture in one folder, to send when a chart looks wrong."""

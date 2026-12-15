@@ -6,7 +6,7 @@ import re
 import pandas as pd
 
 from . import guard, markup, quantity
-from .checks import AVERAGING_RULE, NOT_FOUND, PERCENT_UNREAD, POINT_CHANGE, TEXT_SAYS, not_matched, NO_ROWS_CODES, TOO_MANY, WORD_CODES, Check, _named_share, code_of, language_of, numbers_in, unsourced_currencies, unsourced_numbers
+from .checks import AVERAGING_MAYBE, AVERAGING_RULE, NOT_FOUND, PERCENT_UNREAD, POINT_CHANGE, POINT_SCALE, TEXT_SAYS, not_matched, NO_ROWS_CODES, TOO_MANY, WORD_CODES, Check, _named_share, code_of, language_of, numbers_in, unsourced_currencies, unsourced_numbers
 from .model import call
 from .problem import ArrawiProblem
 from .table import LONGEST_NOTE, clip, number_for_model
@@ -519,7 +519,7 @@ def point_problems(card):
     (5.2% - 4.9%), and the text gives its value with a % sign and no word for points. 0.3 points is not 0.3%."""
     changes, result = point_changes(card), card.result
     if not changes or result is None:
-        return []
+        return {}
     levels = (percent_points(card) | percent_fractions(card)) - changes
     fractions = percent_fractions(card)
 
@@ -535,15 +535,27 @@ def point_problems(card):
     for part in (card.title, card.subtitle, card.text):
         text = markup.plain(part or "")
         for written, value, tolerance, percent in numbers_in(text):
-            if not percent or written in found:
+            if written in found:
                 continue
-            if re.search(re.escape(written) + r"[\s\-]*(?:" + _POINT_WORDS + r")(?![^\W\d_])", text, re.I):
-                continue                                    # "0.3% points": said as points
+            in_points = re.search(re.escape(written) + r"[\s\-]*(?:" + _POINT_WORDS + r")(?![^\W\d_])", text, re.I)
+            if in_points and not percent:                   # "0.4 percentage points": read on the scale the picture draws,
+                if cell_of(changes, value, tolerance):      # so 0.004 kept as a fraction is 0.4 points and never 0.004
+                    found[written] = None
+                    continue
+                for position in sorted(changes & fractions):
+                    for cell in pd.to_numeric(result.iloc[:, position], errors="coerce").dropna().head(guard.MOST_ROWS):
+                        if abs(abs(value) - abs(float(cell))) <= tolerance and written not in found:
+                            found[written] = Check("percentage_points", POINT_SCALE.format(
+                                said=written, calculated=_as_written(abs(float(cell)) * 100), column=str(result.columns[position])),
+                                [written, str(result.columns[position]), _as_written(abs(float(cell)) * 100)])
+                continue
+            if not percent or in_points:                    # "0.3% points": said as points
+                continue
             bound = cell_of(changes, value, tolerance)
             if bound and not cell_of(levels, value, tolerance):
                 found[written] = Check("percentage_points", POINT_CHANGE.format(said=written, column=bound[0], value=_as_written(abs(bound[1]))),
                                        [written, bound[0], _as_written(abs(bound[1]))])
-    return list(found.values())
+    return found
 
 
 def result_notes(card):
@@ -555,12 +567,14 @@ def result_notes(card):
     notes = []
     for position in range(result.shape[1]):
         name = str(result.columns[position])
-        for column in averaging(card.sql, table, name, position):
-            try:
-                rows, empty = table.connection.execute(f'SELECT COUNT(*), COUNT(*) - COUNT("{column.replace(chr(34), chr(34) * 2)}") FROM {table.quoted_name}').fetchone()
+        for column, counting in averaging(card.sql, table, name, position, scoped=True):
+            try:                                            # the rows this very calculation takes: its WHERE, its FILTER
+                rows, empty = table.connection.execute(counting).fetchone() if counting else (None, None)
             except Exception:
-                continue
-            if empty:
+                rows, empty = None, None
+            if rows is None:                                # they cannot be counted for certain: say what to check, and
+                notes.append(Check("averaging_rule", AVERAGING_MAYBE.format(name=name, column=column), [name, column]))   # claim nothing
+            elif empty:
                 notes.append(Check("averaging_rule", AVERAGING_RULE.format(name=name, column=column, empty=f"{empty:,}", rows=f"{rows:,}"),
                                    [name, column, int(empty), int(rows)]))
     return notes
@@ -572,9 +586,11 @@ def word_problems(card):
         missing = []
         for part in (card.title, card.subtitle, card.text):
             missing += missing_numbers(part, card)
+        points = point_problems(card)                      # numbers said in percentage points: {as written: a line, or None when right}
+        missing = [written for written in missing if written not in points]
         if missing:
             problems += number_problems(card, missing)
-        problems += point_problems(card)
+        problems += [line for line in points.values() if line is not None]
         problems += money_problems((card.title, card.subtitle, card.text, card.unit or ""), card)   # the chart's unit too
     if any(part and language_of(markup.plain(part), _names_in(card.result)) not in (None, card.answer_in)
            for part in (card.title, card.text)):                # the title too: never an English headline over Arabic words

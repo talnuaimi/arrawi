@@ -27,6 +27,7 @@ WORDS = {
            "several": "Could come from more than one place: {options}", "or": " or ",
            "checked": "Checked: it follows from the result or from facts about the data.",
            "not_checked": "Review {n}: this value could not be matched to the result.", "result": "The result the words come from",
+           "as_fraction": "{column} is kept as a fraction in this result: {raw} × 100 = {shown}%.",
            "first_rows": "The first {shown} of {total} rows."},
     "ar": {"cell": "يطابق الصف {row}، {column}.", "total": "محسوب: مجموع {column}، كل الصفوف ({rows}).",
            "share": "محسوب: \u2066{a} ÷ {total}\u2069، و{total} مجموع {column}.", "change": "محسوب: \u2066({hi} − {lo}) ÷ {b}\u2069، {column}.",
@@ -36,10 +37,13 @@ WORDS = {
            "not_checked": "راجع {n}: تعذّرت مطابقة هذه القيمة مع نتيجة الحساب.",
            "numbers": "راجع {numbers}: تعذّرت مطابقة هذه القيمة مع نتيجة الحساب.", "numbers_many": "راجع {numbers}: تعذّرت مطابقة هذه القيم مع نتيجة الحساب.",
            "percent_unread": "راجع تنسيق النسبة المئوية ({numbers}): تعذّر تحديد كيف تمثّل هذه النتيجة نسبة مئوية.",
-           "averaging_rule": "راجع طريقة حساب المتوسط في {name}: يقسم الحساب على كل الصفوف، بما فيها {empty} من {rows} لا تتوفر فيها قيمة للعمود {column}.",
+           "averaging_rule": "راجع طريقة حساب المتوسط في {name}: يقسم الحساب على كل الصفوف التي يأخذها، ومنها {empty} من {rows} لا تتوفر فيها قيمة للعمود {column}.",
+           "averaging_maybe": "راجع طريقة حساب المتوسط في {name}: يقسم الحساب على كل الصفوف التي يأخذها، سواء توفرت فيها قيمة للعمود {column} أم لا.",
+           "point_scale": "النص يذكر {said} نقطة مئوية، والقيمة المحسوبة {value} نقطة مئوية ({column}).",
            "text_says": "النص يذكر {said}، والقيمة المحسوبة {calculated} ({column}).",
            "percentage_points": "راجع {said}: العمود {column} فرق بين نسبتين مئويتين، فهو {value} نقطة مئوية وليس {said}.",
            "result": "النتيجة التي جاءت منها الأرقام",
+           "as_fraction": "العمود {column} محفوظ ككسر في هذه النتيجة: \u2066{raw} × 100 = {shown}%\u2069.",
            "first_rows": "أول {shown} من {total} صفًا."},
 }
 
@@ -286,7 +290,13 @@ def review_lines(card):
         if code not in REVIEW_CODES:
             continue
         listed = getattr(check, "items", None)
-        if arabic and code == "averaging_rule" and listed and len(listed) == 4:
+        if arabic and code == "averaging_rule" and listed and len(listed) == 2:
+            name, column = (f"<bdi dir='ltr'>{html.escape(str(v))}</bdi>" for v in listed)
+            lines.append(arabic["averaging_maybe"].format(name=name, column=column))
+        elif arabic and code == "percentage_points" and listed and len(listed) == 3 and str(check).startswith("Text says"):
+            said, column, value = (f"<bdi dir='ltr'>{html.escape(str(v))}</bdi>" for v in listed)
+            lines.append(arabic["point_scale"].format(said=said, column=column, value=value))
+        elif arabic and code == "averaging_rule" and listed and len(listed) == 4:
             name, column, empty, rows = (f"<bdi dir='ltr'>{html.escape(str(v) if isinstance(v, str) else f'{v:,}')}</bdi>" for v in listed)
             lines.append(arabic["averaging_rule"].format(name=name, column=column, empty=empty, rows=rows))
         elif arabic and code == "percentage_points" and listed and len(listed) == 3:
@@ -343,6 +353,14 @@ def result_table(card, key):
         f"<td data-cell='{key}|{r}|{c}'>{html.escape(cell(v, c))}</td>" for c, v in enumerate(row.tolist())) + "</tr>"
         for r, row in shown.iterrows())
     more = f"<p class='ar-note'>{words['first_rows'].format(shown=ROWS_SHOWN, total=f'{len(result):,}')}</p>" if len(result) > ROWS_SHOWN else ""
+    from .steps import percent_fractions                    # a fraction under words that give a percentage: say how one is the other
+    for position in sorted(percent_fractions(card)) if hasattr(card, "source") else ():
+        present = pd.to_numeric(shown.iloc[:, position], errors="coerce").dropna()
+        if len(present):
+            raw = float(present.iloc[0])
+            more += "<p class='ar-note'>" + words["as_fraction"].format(
+                column=f"<bdi dir='ltr'>{html.escape(str(shown.columns[position]))}</bdi>", raw=html.escape(cell(raw, position)),
+                shown=html.escape(_plain_numbers(float(f"{raw * 100:.12g}"))[0])) + "</p>"
     return (f"<details class='ar-sources' data-card='{key}'><summary>{html.escape(words['result'])}</summary>"
             f"<table dir='ltr'><tr><th></th>{head}</tr>{rows}</table>{more}</details>")
 

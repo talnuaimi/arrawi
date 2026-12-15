@@ -207,8 +207,9 @@ def _amount(expression, node, signed):
         for rows, power in b.totals.items():
             totals[rows] += sign * power
         return _Amount(a.points + sign * b.points, others, a.times * b.times if sign == 1 else a.times / b.times, a.number and b.number,
-                       max(a.added, b.added), totals,       # a change times or over a plain number is still a change; over
-                       (a.difference and b.number) or (b.difference and a.number and sign == 1))   # its own start it is a ratio
+                       max(a.added, b.added), totals,       # a change times a weight, or over a count or a plain number, is
+                       (a.difference and b.points == 0)     # still a change (its average, its weighted mean); over a
+                       or (b.difference and a.points == 0 and sign == 1))   # percentage, its own start, it is a relative change
     if isinstance(expression, (exp.Add, exp.Sub)):
         a, b = _amount(expression.this, node, signed), _amount(expression.expression, node, signed)
         if a is None or b is None:
@@ -282,6 +283,19 @@ def _a_count(key):
     return isinstance(key, tuple) and key[:1] == ("rows",)
 
 
+def _part_of_whole(counts):
+    """One count over another is a share only when the query shows the first counts some of the very rows the second
+    counts: the same query, and the same rows narrowed by a FILTER or by leaving out empty values. Orders over
+    stores (COUNT(*) / COUNT(DISTINCT store)) is a rate, however small the number comes out."""
+    if sorted(counts.values()) != [-1, 1]:
+        return False
+    part = next(key for key, power in counts.items() if power == 1)
+    whole = next(key for key, power in counts.items() if power == -1)
+    if len(part) != 4 or len(whole) != 4:                   # DISTINCT, or an expression that cannot be compared
+        return False
+    return part[1] == whole[1] and set(whole[2]) <= set(part[2]) and whole[3] <= part[3]
+
+
 class Described:
     """What the operations of the query leave in one result column, as far as they can be followed:
 
@@ -321,7 +335,7 @@ def describe(sql, table, name, signed=(), position=None):
     if len(counts) == len(left):
         if len(counts) == 1 and list(counts.values()) == [1] and one:
             found.count = True
-        elif sum(counts.values()) == 0:                      # nothing left over, or one count over another
+        elif not counts or _part_of_whole(counts):           # the same thing over its own total, or a part of the rows
             found.ratio = 1.0 if one else 100.0 if math.isclose(amount.times, 100) or math.isclose(amount.times * amount.added, 100) else None
     elif len(left) == 1 and not counts and one:
         (column, power), = left.items()
@@ -330,27 +344,55 @@ def describe(sql, table, name, signed=(), position=None):
     return found
 
 
-def averaging(sql, table, name, position=None):
+def averaging(sql, table, name, position=None, scoped=False):
     """The columns whose empty values a spelled-out average counts as rows: for SUM(rate) / COUNT(*) that is ["rate"],
     because the total adds only the rows that have a rate and the count takes every row. [] for a real average
     (AVG(rate), SUM(rate) / COUNT(rate)), for a count of other rows chosen on purpose (another query, another
     filter), and for a query that cannot be followed. Whether the column has any empty value is for the caller to
-    look up in the data."""
+    look up in the data: scoped=True gives [(column, a query that counts the rows the calculation takes and how many
+    of them have no value, or None)]."""
     if not sql or table is None:
         return []
     top = _top(str(sql).strip().rstrip(";"), str(table.name), tuple(str(c) for c in table.columns), str(name), position)
     amount = _amount_of(top, set()) if top is not None else None
     if amount is None:
         return []
-    skipped = set()
+    skipped = {}
     for count, power in amount._others().items():
         if not _a_count(count) or power >= 0 or len(count) != 4:
             continue
         for total in amount.totals:                         # the same query and the same FILTER: only the empty values differ
             if len(total) == 4 and total[1:3] == count[1:3] and count[3] < total[3]:
-                skipped |= total[3] - count[3]
+                for column in total[3] - count[3]:
+                    skipped[column] = count
     known = {str(c).lower(): str(c) for c in table.columns}
-    return sorted(known[c] for c in skipped if c in known)
+    found = sorted(known[c] for c in skipped if c in known)
+    return [(column, _rows_query(sql, skipped[column.lower()], column)) for column in found] if scoped else found
+
+
+def _rows_query(sql, count, column):
+    """A query that counts the rows one COUNT of the card's query goes over, and how many of them have no value in
+    the column: the query's own FROM and WHERE (and the WITH parts it needs) and the count's own FILTER, without its
+    grouping. None when that cannot be written down for certain (a count inside OVER, a HAVING)."""
+    try:
+        rows = sqlglot.parse_one(count[1], read="duckdb")
+        if not isinstance(rows, exp.Select) or rows.args.get("having") is not None or any(" OVER " in f" {part} " or not part.upper().startswith("WHERE ")
+                                                                                              for part in count[2]):
+            return None
+        for part in ("group", "order", "limit", "offset", "qualify", "distinct"):
+            rows.set(part, None)
+        for part in count[2]:
+            rows = rows.where(part[len("WHERE "):], dialect="duckdb")
+        name = exp.to_identifier(column, quoted=True).sql(dialect="duckdb")
+        rows.set("expressions", [sqlglot.parse_one(f"COUNT(*) AS arrawi_rows", read="duckdb"),
+                                 sqlglot.parse_one(f"COUNT(*) - COUNT({name}) AS arrawi_empty", read="duckdb")])
+        whole = sqlglot.parse_one(str(sql).strip().rstrip(";"), read="duckdb")
+        with_ = whole.args.get("with") or whole.args.get("with_")
+        if with_ is not None and rows.args.get("with") is None and rows.args.get("with_") is None:
+            rows.set("with_" if "with_" in whole.args else "with", with_.copy())
+        return rows.sql(dialect="duckdb")
+    except Exception:
+        return None
 
 
 def worked_out(sql, table, name):
