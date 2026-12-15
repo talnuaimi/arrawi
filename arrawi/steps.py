@@ -6,14 +6,14 @@ import re
 import pandas as pd
 
 from . import guard, markup
-from .checks import NOT_FOUND, PERCENT_UNREAD, NO_ROWS_CODES, TOO_MANY, WORD_CODES, Check, _named_share, code_of, language_of, numbers_in, unsourced_currencies, unsourced_numbers
+from .checks import AVERAGING_RULE, NOT_FOUND, PERCENT_UNREAD, TEXT_SAYS, not_matched, NO_ROWS_CODES, TOO_MANY, WORD_CODES, Check, _named_share, code_of, language_of, numbers_in, unsourced_currencies, unsourced_numbers
 from .model import call
 from .problem import ArrawiProblem
 from .table import LONGEST_NOTE, clip, number_for_model
 from .prompts import ANALYST, LANGUAGE_NAMES, WRITER, analyst_form, task_list, writer_form
 from . import words
 from .kinds import for_chart, of_result
-from .lineage import FRACTION, POINTS, UNRESOLVED, reading, trace, worked_out
+from .lineage import FRACTION, POINTS, UNRESOLVED, averaging, reading, trace, worked_out
 from .terms import glossary, steady, term_problems
 
 ROWS_TO_WRITER = 60
@@ -69,7 +69,7 @@ def analyse(card, correction=None):
                 message += f"\nYour query ran, but: {problem}\nCheck the text values and write it again.\n"
             continue
         card.result, card.facts, card.status = result, facts, "answered"
-        card.checks += warnings
+        card.checks += warnings + result_notes(card)
         return
     card.status, card.reason = "failed", f"The query did not work after two tries: {problem}"
 
@@ -290,10 +290,8 @@ def percent_columns(card):
         if readings[position] in (POINTS, FRACTION):               # worked out from a column written with a % sign, and
             found.add(position)                                    # the operations say what it is now
             continue
-        if readings[position] == UNRESOLVED:                       # ... and they do not: only its own name can say
-            if _named_share(name):
-                found.add(position)
-            continue
+        if readings[position] == UNRESOLVED:                       # ... and they do not: nothing is said about percentages
+            continue                                               # for it. A name given in the query (AS rate) settles nothing
         came = trace(sql, table, name, position)
         expressions = came.expressions if came is not None else worked_out(sql, table, name)
         source = came.columns[0] if came is not None and came.as_is and came.columns else columns.get(name.lower()) if not expressions else None
@@ -539,6 +537,82 @@ def _rows_with_data(card):
     return told(card)["rows_with_data"] if card.context.get("stats", True) else None
 
 
+def _as_written(value):
+    """A number of the result written plainly, for a message: 0.4, 1,250, 0.004."""
+    value = float(value)
+    return f"{value:,.0f}" if value == int(value) and abs(value) < 1e15 else f"{value:,.6f}".rstrip("0").rstrip(".")
+
+
+def _said(written):
+    """(value, tolerance) of a percentage as written in the text ("0.3%"), or None for anything else."""
+    read = [n for n in numbers_in(written) if n[3]]
+    return (read[0][1], read[0][2]) if len(read) == 1 else None
+
+
+def number_problems(card, missing):
+    """The check lines for the numbers of a text that the result does not account for (missing, as written). Each
+    number gets the one line the evidence supports, and no more:
+
+    - the text gives a percentage on the wrong scale of a column Arrawi can read: "Text says 40%; the calculated
+      value is 0.4%". Only said when the number is that very cell, 100 times too big or too small;
+    - the number is a cell of a column whose percentages Arrawi cannot read, on one scale or the other: the format
+      of that column is what needs a look, and the line names the column;
+    - anything else could not be matched, and that is all that is said: nothing in the result explains it."""
+    missing = list(dict.fromkeys(missing))
+    result = card.result
+    points, fractions, unread = percent_points(card), percent_fractions(card), percent_unread(card)
+    problems, unmatched, formats = [], [], {}
+    for written in missing:
+        said = _said(written)
+        bound = None
+        if said is not None:
+            value, tolerance = said
+            for position in sorted(points | fractions | unread):
+                column = str(result.columns[position])
+                for cell in pd.to_numeric(result.iloc[:, position], errors="coerce").dropna().head(guard.MOST_ROWS):
+                    shown = float(cell) * (100 if position in fractions else 1)        # what the cell is, as a percentage
+                    if position in unread:
+                        if abs(value - shown) <= tolerance or abs(value - shown * 100) <= tolerance:
+                            bound = ("format", column)
+                    elif shown and (abs(value - shown * 100) <= tolerance or abs(value - shown / 100) <= tolerance):
+                        bound = ("scale", column, shown)
+                    if bound:
+                        break
+                if bound:
+                    break
+        if bound and bound[0] == "scale":
+            problems.append(Check("numbers", TEXT_SAYS.format(said=written, calculated=_as_written(bound[2]) + "%", column=bound[1]), [written]))
+        elif bound:
+            formats.setdefault(bound[1], []).append(written)
+        else:
+            unmatched.append(written)
+    if unmatched:
+        problems.insert(0, not_matched(unmatched))
+    for column, numbers in formats.items():
+        problems.append(Check("percent_unread", PERCENT_UNREAD.format(column=column, numbers=", ".join(numbers)), numbers))
+    return problems
+
+
+def result_notes(card):
+    """Notes about the result itself, made once when the result is made: they are not about the words, so a new
+    wording neither removes nor repeats them. Today one: an average spelled out that also counts the rows with no value."""
+    table, result = card.source, card.result
+    if table is None or result is None or not card.sql:
+        return []
+    notes = []
+    for position in range(result.shape[1]):
+        name = str(result.columns[position])
+        for column in averaging(card.sql, table, name, position):
+            try:
+                rows, empty = table.connection.execute(f'SELECT COUNT(*), COUNT(*) - COUNT("{column.replace(chr(34), chr(34) * 2)}") FROM {table.quoted_name}').fetchone()
+            except Exception:
+                continue
+            if empty:
+                notes.append(Check("averaging_rule", AVERAGING_RULE.format(name=name, column=column, empty=f"{empty:,}", rows=f"{rows:,}"),
+                                   [name, column, int(empty), int(rows)]))
+    return notes
+
+
 def word_problems(card):
     problems = []
     if card.result is not None:
@@ -546,10 +620,7 @@ def word_problems(card):
         for part in (card.title, card.subtitle, card.text):
             missing += missing_numbers(part, card)
         if missing:
-            problems.append(Check("numbers", NOT_FOUND + ", ".join(dict.fromkeys(missing)) + ".", dict.fromkeys(missing)))
-            unread = [str(card.result.columns[p]) for p in sorted(percent_unread(card))]
-            if unread and any(sign in number for number in missing for sign in words.WORDS["numbers"]["percent_signs"]):
-                problems.append(Check("percent_unread", PERCENT_UNREAD + ", ".join(unread) + ".", unread))
+            problems += number_problems(card, missing)
         problems += money_problems((card.title, card.subtitle, card.text, card.unit or ""), card)   # the chart's unit too
     if any(part and language_of(markup.plain(part), _names_in(card.result)) not in (None, card.answer_in)
            for part in (card.title, card.text)):                # the title too: never an English headline over Arabic words

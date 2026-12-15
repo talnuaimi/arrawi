@@ -147,8 +147,9 @@ class Dashboard:
     show_sources      False leaves out the faint dotted line under each number that was traced to the result (pointing
                       at one shows the row and column it matches). Left out or True: the lines are shown.
 
-    When a card on the page has numbers its check did not find in the result, a note is printed as the page is made.
-    The page itself does not show it: it is for you, not for your readers.
+    When a card on the page has numbers to review (a number not matched to its result, a percentage format, an
+    averaging rule), a note is printed each time the page is saved, from the cards on it at that moment;
+    dashboard.review() gives the same note at any time. A dashboard leaves these author notes off the page.
     """
 
     def __init__(self, title="", subtitle="", source="", layout=None, cards=None, file="dashboard.html", lang=None, style=None,
@@ -190,11 +191,19 @@ class Dashboard:
             if self.unused:
                 message += f" Not on the page, because the layout does not use them: {', '.join(self.unused)}."
             print(message)
-        from .card_page import not_found_note
-        self.note = not_found_note([(f"{letter} \"{plain(item.title)}\"" if getattr(item, "title", "") else letter, item)
-                                    for letter, item in self.cards.items()])
-        if self.note:
+        else:
+            self.review(say=True)                           # no file yet: said now, and again whenever the page is saved
+
+    def review(self, say=False):
+        """What to look at before the page is shared: the cards on it, as they are now, whose numbers have a review
+        line. Worked out afresh each time (the cards of a page can be changed after it is made) and kept in
+        dashboard.note; say=True prints it. Hiding the dotted lines (show_sources=False) changes nothing here."""
+        from .card_page import review_note
+        self.note = review_note([(f"{letter} \"{plain(item.title)}\"" if getattr(item, "title", "") else letter, item)
+                                 for letter, item in self.cards.items() if letter in self.boxes], workings=False)
+        if say and self.note:
             print(self.note)
+        return self.note
 
     def _piece(self, letter):
         left, top, across, down = self.boxes[letter]
@@ -236,6 +245,7 @@ class Dashboard:
                 f"<style>{font_faces()}\nbody {{ margin: 0 16px; background: #F7F8F7; }}{self._css()}</style></head>"
                 f"<body>{self.html()}</body></html>")
         files.write(file, page)                              # all of the page or none of it: see arrawi/files.py
+        self.review(say=True)                                # said at every save, from the cards on the page now
         return file
 
     def _repr_html_(self):

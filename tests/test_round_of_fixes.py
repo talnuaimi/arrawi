@@ -39,7 +39,7 @@ def writer(title, text, subtitle="What is measured", unit=""):
 
 
 def missing(card):
-    return [c for c in card.checks if c.startswith(("Numbers not found", "Currency not in", "Arabic wording"))]
+    return [c for c in card.checks if getattr(c, "code", None) in ("numbers", "currency", "wording")]
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -51,7 +51,7 @@ def test_a_temperature_is_not_a_percentage():
     arrawi.use(model=writer("Dubai was at 21%", "The temperature in Dubai was 21%."))
     table = arrawi.Table(WEATHER, name="weather", documentation={"temperature": "Temperature at noon, in degrees Celsius."})
     card = table.ask("How warm was each city?", sql="SELECT city, temperature FROM weather")
-    assert missing(card) == ["Numbers not found in the result: 21%."]
+    assert missing(card) == ["Review 21%: this value could not be matched to the result."]
     arrawi.use(model=writer("Dubai was at 21 degrees", "The temperature in Dubai was 21 degrees."))
     assert missing(table.ask("How warm was each city?", sql="SELECT city, temperature FROM weather")) == []
     arrawi.use(model=writer("Sharjah was the coolest", "The average was 23.6%."))          # an average of it is no percentage either

@@ -16,8 +16,11 @@ Added
 - A result of more than 10,000 rows: totals and averages come from every row, and the rows drawn are picked at random,
   the same way each time.
 - Each line of `card.checks` carries a short code (`check.code`).
-- `Dashboard(..., show_sources=False)` leaves out the dotted lines under traced numbers. Making a dashboard or a narrative
-  prints a note when a card on it has numbers not found in its result.
+- `Dashboard(..., show_sources=False)` leaves out the dotted lines under traced numbers.
+- A note "Review before sharing" is printed every time a card, a chart, a dashboard or a narrative is saved while a
+  card on it has numbers to look at. `card.review()`, `dashboard.review()` and `narrative.review()` give the same note.
+- A number card, an axis and a label of a percentage show the % sign, on the scale the file writes (0.4% is drawn as
+  0.40%, whether the result holds 0.4 or 0.004).
 
 Changed
 - The number check accepts more of what is right (the first rows together, the rest, a share of the rows) and less of what
@@ -25,8 +28,12 @@ Changed
   numbers are compared digit for digit.
 - A saved card keeps what its result means (percentages, currencies, and what the table said about the result) and is
   reworded and checked the same with its table, another table, a closed table or none.
-- An average spelled out as a total over its own count (`SUM(rate) / COUNT(rate)`) is read like `AVG(rate)`. When Arrawi
-  cannot tell how to read a percentage column, the card says the percentage could not be confirmed (`percent_unread`).
+- An average spelled out as a total over its own count (`SUM(rate) / COUNT(rate)`) is read like `AVG(rate)`. A total of
+  percentages over every row (`SUM(rate) / COUNT(*)`) stays a percentage; when the column has empty values the card says
+  how the average was taken (`averaging_rule`). When Arrawi cannot tell how a result column holds a percentage, the card
+  asks you to review its format (`percent_unread`), whatever the column is called.
+- The lines about numbers start with "Review" and say what to look at: a number that could not be matched, or what
+  the text says beside the calculated value. The grey line under a card in the notebook says the same sentences.
 - With `stats=False`, a query that fails is described to the model without any value from the table.
 - Word limits are a target for the writer; a long title never blocks an answer or a translation.
 - Every file is written all or nothing.

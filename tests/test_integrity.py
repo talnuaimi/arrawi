@@ -86,7 +86,7 @@ def bar_order(chart):
 def test_a_number_guessed_in_the_question_is_not_a_fact():
     _, card, _ = ask(pd.DataFrame({"revenue": [100, 20]}), "SELECT SUM(revenue) AS revenue FROM data",
                      question="Is total revenue 999?", text="Yes, revenue is 999.")
-    assert card.checks == ["Numbers not found in the result: 999."]
+    assert card.checks == ["Review 999: this value could not be matched to the result."]
 
 
 def test_a_number_the_question_and_the_query_both_use_may_be_repeated():
@@ -129,7 +129,7 @@ def test_numbers_written_with_an_exponent_are_read():
 def test_zero_does_not_stand_for_a_small_number():
     _, card, model = ask(pd.DataFrame({"rate": [0.00042, 0.00084]}), "SELECT MIN(rate) AS rate FROM data", text="The rate is 0.")
     assert "rate\n0.00042\n" in model.writer_message()                              # the writer is sent the number in full
-    assert card.checks == ["Numbers not found in the result: 0."]
+    assert card.checks == ["Review 0: this value could not be matched to the result."]
     assert unsourced_numbers("The rate is 0.0004.", card.result) == []
 
 
@@ -602,12 +602,12 @@ def test_the_number_of_rows_is_not_a_percentage():
     _, card, _ = ask(frame, "SELECT seller, COUNT(*) AS sales FROM data GROUP BY seller ORDER BY sales DESC", text="A has a 120% share.")
     assert any("120%" in c for c in card.checks)
     _, card, _ = ask(frame, "SELECT seller, COUNT(*) AS sales FROM data GROUP BY seller ORDER BY sales DESC", text="A made 91 of the 120 sales, 76%.")
-    assert not [c for c in card.checks if "Numbers not found" in c]
+    assert not [c for c in card.checks if getattr(c, "code", None) == "numbers"]
 
 
 def test_a_tiny_number_is_not_zero_through_a_whole_card():
     _, card, _ = ask(pd.DataFrame({"name": ["a"], "rate": [1.234e-11]}), "SELECT name, rate FROM data", text="The rate is 0.")
-    assert any("Numbers not found" in c for c in card.checks)
+    assert any(c.code == "numbers" for c in card.checks if hasattr(c, "code"))
 
 
 def test_the_minus_sign_and_a_decimal_without_a_zero_are_read():

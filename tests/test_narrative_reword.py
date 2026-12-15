@@ -79,7 +79,7 @@ def test_a_card_whose_new_words_use_a_number_not_in_its_result_keeps_its_own(nar
     after = narrative.reword(file=None)
     villas = after.cards[4]
     assert villas is narrative.cards[3] and villas.title == narrative.cards[3].title
-    assert after.changes[-1]["checks"] == ["Item 4 kept its own words: Numbers not found in the result: 8."]
+    assert after.changes[-1]["checks"] == ["Item 4 kept its own words: Review 8: this value could not be matched to the result."]
     assert "Checks on the last reword" in repr(after)
 
 

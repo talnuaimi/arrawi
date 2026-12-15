@@ -95,8 +95,9 @@ def test_what_the_operations_do_not_settle_is_left_unsettled_and_not_guessed():
     assert read("sold / weight") == lineage.PLAIN and read("rate") == lineage.POINTS and read("0.01 * rate") == lineage.FRACTION
     # in a card: no % reading is allowed for such a column, in either direction, and the plain number still passes
     sql = "SELECT rate * sold AS expected FROM rates"                    # 0.4 * 7 = 2.8
-    unread = ["numbers", "percent_unread"]                                 # not found, and said to be unconfirmed, not wrong
+    unread = ["percent_unread"]                                            # the format of that column is what needs a look
     assert flagged(rates(), sql, "It came to 2.8%.") == unread and flagged(rates(), sql, "It came to 280%.") == unread
+    assert flagged(rates(), sql, "It came to 99%.") == ["numbers"]          # a number that is not that cell is simply not matched
     assert flagged(rates(), sql, "It came to 2.8.") == []
 
 

@@ -93,6 +93,9 @@ def _trace(sql, table_name, columns, name, position=None):
 #   a fraction times 100                                                              points again
 #   points times another column and divided by that column again (a weighted average)  still points
 #   a total divided by the count of the very rows it added up (an average spelled out)  what the average would be
+#   any of these divided by a count of rows (a count has no unit of its own)           still what it was
+# The last line is about the unit only. Which rows the count takes is a different question, about the averaging rule,
+# and has its own answer (averaging, below): 0.3 is 0.3% whether the total was divided by 3 rows or by 4.
 # Anything else (points times a count, points squared, a function Arrawi does not know) is left unresolved: Arrawi
 # then says nothing about percentages for that column, in place of guessing.
 POINTS, FRACTION, PLAIN, UNRESOLVED = "points", "fraction", "plain", "unresolved"
@@ -182,7 +185,7 @@ def _amount(expression, node, signed):
         inner = [n for n in node.downstream if str(n.name).replace('"', "").lower() == wanted]
         return _amount_of(inner[0], signed) if len(inner) == 1 else None
     if isinstance(expression, exp.Count):
-        return _Amount(others={_rows(expression) or expression.sql(): 1})
+        return _Amount(others={_rows(expression) or ("rows", expression.sql(dialect="duckdb")): 1})
     if isinstance(expression, exp.Sum):
         added = _amount(expression.this, node, signed) if expression.this is not None else None
         rows = _rows(expression)
@@ -251,8 +254,11 @@ def reading(sql, table, name, signed, position=None):
     if top is None:                                         # the query could not be followed: only a column passed on as it is
         return POINTS if found.as_is else UNRESOLVED
     amount = _amount_of(top, signed)
-    if amount is None or amount.number or amount._others():
+    if amount is None or amount.number:
         return UNRESOLVED
+    left = amount._others()
+    if any(not _a_count(key) or power > 0 for key, power in left.items()) or (left and amount.points != 1):
+        return UNRESOLVED                                   # only a percentage divided by a count keeps its unit
     def times(wanted):                                      # as it is, or the average of the ones added together
         return math.isclose(amount.times, wanted) or math.isclose(amount.times * amount.added, wanted)
     if amount.points == 1:
@@ -260,6 +266,33 @@ def reading(sql, table, name, signed, position=None):
     if amount.points == 0:
         return FRACTION if times(1) else POINTS if times(100) else UNRESOLVED
     return UNRESOLVED
+
+
+def _a_count(key):
+    return isinstance(key, tuple) and key[:1] == ("rows",)
+
+
+def averaging(sql, table, name, position=None):
+    """The columns whose empty values a spelled-out average counts as rows: for SUM(rate) / COUNT(*) that is ["rate"],
+    because the total adds only the rows that have a rate and the count takes every row. [] for a real average
+    (AVG(rate), SUM(rate) / COUNT(rate)), for a count of other rows chosen on purpose (another query, another
+    filter), and for a query that cannot be followed. Whether the column has any empty value is for the caller to
+    look up in the data."""
+    if not sql or table is None:
+        return []
+    top = _top(str(sql).strip().rstrip(";"), str(table.name), tuple(str(c) for c in table.columns), str(name), position)
+    amount = _amount_of(top, set()) if top is not None else None
+    if amount is None:
+        return []
+    skipped = set()
+    for count, power in amount._others().items():
+        if not _a_count(count) or power >= 0 or len(count) != 4:
+            continue
+        for total in amount.totals:                         # the same query and the same FILTER: only the empty values differ
+            if len(total) == 4 and total[1:3] == count[1:3] and count[3] < total[3]:
+                skipped |= total[3] - count[3]
+    known = {str(c).lower(): str(c) for c in table.columns}
+    return sorted(known[c] for c in skipped if c in known)
 
 
 def worked_out(sql, table, name):

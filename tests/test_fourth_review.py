@@ -84,37 +84,30 @@ def test_the_same_holds_for_a_fraction_and_inside_groups():
     assert flagged(table, grouped, "In a it was 0.2% and in b 0.6%.") == [] and flagged(table, grouped, "In a it was 20%.") == ["numbers"]
 
 
-NOT_AN_AVERAGE = [
+# A total over other rows is not the average. It is still a percentage (a count has no unit of its own), so 0.3 is
+# 0.3% and never 30%; what differs is the averaging rule, and that has its own note (tests/test_fifth_review.py).
+OVER_OTHER_ROWS = [
     "SELECT SUM(rate) / COUNT(*) AS value FROM rates",                            # counts the row with no rate too: 0.3
     "SELECT SUM(rate) / COUNT(sold) AS value FROM rates",                         # another column's count
     "SELECT SUM(rate) / COUNT(DISTINCT rate) AS value FROM rates",
     "SELECT SUM(rate) FILTER (WHERE sold > 1) / COUNT(rate) AS value FROM rates",  # a total of some rows over a count of all
-    "SELECT SUM(rate) / (SELECT COUNT(rate) FROM rates WHERE sold > 2) AS value FROM rates",
     "SELECT SUM(rate) / COUNT(rate) / COUNT(rate) AS value FROM rates",
+]
+NOT_READ = [
+    "SELECT SUM(rate) / (SELECT COUNT(rate) FROM rates WHERE sold > 2) AS value FROM rates",
     "SELECT SUM(rate) * COUNT(rate) AS value FROM rates",
     "SELECT COUNT(rate) AS value FROM rates",
 ]
 
 
-@pytest.mark.parametrize("sql", NOT_AN_AVERAGE)
-def test_a_total_over_other_rows_is_not_taken_for_an_average(sql):
+@pytest.mark.parametrize("sql", OVER_OTHER_ROWS)
+def test_a_total_over_other_rows_keeps_its_unit(sql):
+    assert lineage.reading(sql, rates(), "value", {"rate"}, 0) == lineage.POINTS
+
+
+@pytest.mark.parametrize("sql", NOT_READ)
+def test_what_is_not_a_percentage_over_a_count_is_left_unread(sql):
     assert lineage.reading(sql, rates(), "value", {"rate"}, 0) == lineage.UNRESOLVED
-
-
-def test_a_percentage_arrawi_cannot_read_is_said_to_be_unconfirmed_not_wrong(tmp_path):
-    table, sql = rates(), "SELECT SUM(rate) / COUNT(*) AS value FROM rates"       # 0.3 over all 4 rows
-    arrawi.use(model=says("The rate per row was 0.3%."))
-    card = table.ask("q?", sql=sql)
-    assert [code_of(c) for c in card.checks] == ["numbers", "percent_unread"]
-    note = [c for c in card.checks if code_of(c) == "percent_unread"][0]
-    assert "could not be confirmed" in note and "value" in note and note.items == ["value"]
-    assert flagged(table, sql, "The figure was 0.3.") == []                       # the plain number is in the result
-    assert flagged(table, sql, "It rose to 9.") == ["numbers"]                    # a number that is nowhere: no such note
-    card.save(str(tmp_path / "card.json"))                                        # and the saved card says the same, with no table
-    loaded = arrawi.Card.load(str(tmp_path / "card.json"))
-    assert [code_of(c) for c in loaded.checks] == ["numbers", "percent_unread"]
-    arrawi.use(model=says("The rate per row was 0.3%."))
-    assert [code_of(c) for c in loaded.reword(max_words=30).checks] == ["numbers", "percent_unread"]
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -310,23 +303,23 @@ def test_a_dashboard_shows_the_dotted_lines_unless_told_not_to(tmp_path):
         arrawi.Dashboard(title="Sales", layout="A A A", cards={"A": right}, file=None, show_sources="no")
 
 
-def test_making_a_page_names_the_cards_whose_numbers_were_not_found(tmp_path, capsys):
+def test_making_a_page_names_the_cards_with_numbers_to_review(tmp_path, capsys):
     right, wrong = cards_for_a_page()
     capsys.readouterr()
     arrawi.Dashboard(title="Sales", layout="A A A", cards={"A": right}, file=None)
     arrawi.Narrative(title="Sales", cards=[right], file=None)
-    assert "not found" not in capsys.readouterr().out                             # nothing to say: nothing said
+    assert "Review" not in capsys.readouterr().out                                # nothing to say: nothing said
     board = arrawi.Dashboard(title="Sales", layout="A B C", cards={"A": right, "B": wrong, "C": wrong}, file=str(tmp_path / "d.html"))
     said = capsys.readouterr().out
-    assert 'Note: 2 cards on this page have numbers not found in the result: B "T" (99, 45%); C "T" (99, 45%).' in said
-    assert "Readers of the page are not told" in said and board.note in said
+    assert 'Review before sharing: 2 cards on this page have numbers to look at: B "T" (99, 45%); C "T" (99, 45%).' in said
+    assert "Author review notes are omitted from this reader layout" in said and board.note in said and said.count("Review before") == 1
     story = arrawi.Narrative(title="Sales", cards=[right, wrong], file=str(tmp_path / "n.html"))
     said = capsys.readouterr().out
-    assert 'Note: 1 card on this page has numbers not found in the result: item 2 "T" (99, 45%).' in said and story.note in said
+    assert 'Review before sharing: 1 card on this page has numbers to look at: item 2 "T" (99, 45%).' in said and story.note in said
     for page in ((tmp_path / "d.html").read_text(encoding="utf-8"), (tmp_path / "n.html").read_text(encoding="utf-8")):
-        assert "not found" not in page and "Not checked" not in page              # for the builder, never for the reader
+        assert "could not be matched" not in page and "ar-review" not in page     # these two layouts leave the notes out, as the note says
     arrawi.Dashboard(title="Sales", layout="A A A", cards={"A": wrong}, file=None)   # told even when no file is written
-    assert "Note: 1 card on this page has numbers not found" in capsys.readouterr().out
+    assert "Review before sharing: 1 card" in capsys.readouterr().out
 
 
 def test_a_reworded_narrative_says_it_again(tmp_path, capsys):
@@ -340,4 +333,4 @@ def test_a_reworded_narrative_says_it_again(tmp_path, capsys):
     arrawi.use(model=narrator)
     capsys.readouterr()
     again = story.reword(file=str(tmp_path / "again.html"))
-    assert 'numbers not found in the result: item 2 "T" (99, 45%)' in capsys.readouterr().out and again.note
+    assert 'numbers to look at: item 2 "T" (99, 45%)' in capsys.readouterr().out and again.note

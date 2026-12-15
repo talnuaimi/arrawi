@@ -198,7 +198,7 @@ def test_row_counts_in_sentences_get_commas():
 def test_numbers_inside_text_values_count_as_found():
     frame = pd.DataFrame({"season": ["2024/25", "summer 2025"], "goals": [10, 12]})
     card, _ = _card_with("SELECT season, goals FROM t", "", frame, text="In summer 2025 there were 12 goals, 10 in 2024/25.")
-    assert not any(c.startswith("Numbers not found") for c in card.checks)
+    assert not any(getattr(c, "code", None) == "numbers" for c in card.checks)
 
 
 def test_words_that_stay_in_the_wrong_language_are_refused_plainly():
@@ -245,7 +245,7 @@ def test_a_year_in_the_table_name_counts_as_found():
         return {"title": "Summer 2025 fees total 3,590,400", "subtitle": "Fees", "text": "Fees in summer 2025 add up to 3,590,400.", "unit": ""}
     arrawi.use(model=model)
     card = arrawi.Table(frame, name="arrivals_summer2025").ask("Total fees?")
-    assert not any(c.startswith("Numbers not found") for c in card.checks)
+    assert not any(getattr(c, "code", None) == "numbers" for c in card.checks)
 
 
 def _named_chart_card(chart, sql, frame):
@@ -310,11 +310,11 @@ def test_a_share_of_the_rows_in_the_table_is_found():
              "text": "There are 2,583 Arabic books out of 10,000, about 26% of all books.", "unit": ""}
     card = _asked_card(frame, "SELECT COUNT(*) AS value FROM t WHERE language = 'ara'", "How many books are in Arabic?", "n.total",
                        words=words)
-    assert not any(check.startswith("Numbers not found") for check in card.checks)
+    assert not any(getattr(check, "code", None) == "numbers" for check in card.checks)
     words["text"] = "There are 2,583 Arabic books out of 10,000, about 41% of all books."
     card = _asked_card(frame, "SELECT COUNT(*) AS value FROM t WHERE language = 'ara'", "How many books are in Arabic?", "n.total",
                        words=words)
-    assert "Numbers not found in the result: 41%." in card.checks
+    assert "Review 41%: this value could not be matched to the result." in card.checks
 
 
 def test_a_top_10_asked_for_shows_all_10_even_on_a_full_card():

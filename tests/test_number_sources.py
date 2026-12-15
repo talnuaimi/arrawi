@@ -55,7 +55,7 @@ def test_arabic_labels_and_a_change(cards):
 
 def test_not_checked_is_exactly_the_cards_own_check(cards):
     odd = cards["odd"]
-    assert odd.checks == ["Numbers not found in the result: 15%."]
+    assert odd.checks == ["Review 15%: this value could not be matched to the result."]
     assert number_sources.not_checked(odd) == ["15%"]
     assert kinds(odd)["15%"] == "not_checked"
     assert number_sources.not_checked(cards["month"]) == []
@@ -74,14 +74,14 @@ def test_marks_have_words_for_people_without_a_mouse_or_script(cards):
 
 def test_no_unchecked_line_when_every_number_is_checked(cards):
     assert "Not checked" not in card_page.card_html(cards["top"], with_result=True)
-    assert number_sources.unchecked_line(cards["top"]) == ""
+    assert number_sources.review_lines(cards["top"]) == []
 
 
 def test_arabic_unchecked_line():
     class Fake:
         lang = "ar"
-        checks = ["Numbers not found in the result: 58%."]
-    assert number_sources.unchecked_line(Fake()).startswith("لم يُتحقّق منه مقابل النتيجة")
+        checks = [arrawi.checks.Check("numbers", "Review 58%: this value could not be matched to the result.", ["58%"])]
+    assert number_sources.review_lines(Fake())[0].startswith("راجع <bdi dir='ltr'>")
 
 
 def test_nothing_sent_or_checked_changes(cards):
@@ -108,7 +108,8 @@ def test_small_whole_numbers_are_free_and_unmarked():
 # ---- Tufool, 12 Dec: the reader sees only the traced numbers; the author sees the list ---------------------------------
 def test_the_author_sees_the_unchecked_number_in_grey_not_red(cards):
     html = cards["odd"]._repr_html_()
-    assert "Not checked against the result: <bdi dir='ltr'>15%</bdi>. Only you see this line" in html
+    assert "<p class='ar-note ar-review'>Review 15%: this value could not be matched to the result.</p>" in html
+    assert "Only you see" not in html and "Not checked" not in html
     assert "ar-n-unchecked" in html
     unchecked_rule = [line for line in number_sources.CSS.splitlines() if "ar-n-unchecked" in line]
     assert all("red" not in line and "wavy" not in line for line in unchecked_rule)
@@ -119,9 +120,9 @@ def test_a_published_page_says_nothing_about_unchecked_numbers(cards, tmp_path):
     cards["odd"].save(str(page))
     saved = page.read_text(encoding="utf-8")
     words = saved.split("<p class='ar-text'>")[1].split("</p>")[0]
-    assert "Not checked against" not in saved and "class='ar-n ar-n-unchecked" not in saved and "15%" in words
-    assert "Numbers not found in the result: 15%." in saved                     # in the folded workings, for anyone who opens them
-    assert cards["odd"].checks == ["Numbers not found in the result: 15%."]       # the record is kept as it was
+    assert "ar-review" not in saved and "class='ar-n ar-n-unchecked" not in saved and "15%" in words
+    assert "Review 15%: this value could not be matched to the result." in saved                     # in the folded workings, for anyone who opens them
+    assert cards["odd"].checks == ["Review 15%: this value could not be matched to the result."]       # the record is kept as it was
     assert "class='ar-sources'" in saved and "ar-n-checked" in saved
 
 
@@ -130,7 +131,7 @@ def test_dashboard_marks_traced_numbers_without_a_table_or_a_not_checked_line(ca
     arrawi.Dashboard(title="Flats", layout="A B", cards={"A": cards["top"], "B": cards["odd"]}, file=str(dash))
     text = dash.read_text(encoding="utf-8")
     assert "ar-n-checked" in text and "class='ar-sources'" not in text
-    assert "Not checked against" not in text and "class='ar-n ar-n-unchecked" not in text
+    assert "ar-review" not in text and "class='ar-n ar-n-unchecked" not in text
 
 
 def test_narrative_marks_traced_numbers_and_says_nothing_about_the_rest(cards, tmp_path):
@@ -138,7 +139,7 @@ def test_narrative_marks_traced_numbers_and_says_nothing_about_the_rest(cards, t
     arrawi.Narrative(title="Flats", cards=[cards["top"], cards["odd"], cards["price"]], file=str(file), charts=True)
     text = file.read_text(encoding="utf-8")
     assert text.count("class='ar-sources'") == 3 and "ar-n-checked" in text
-    assert "Not checked against" not in text and "لم يُتحقّق" not in text and "class='ar-n ar-n-unchecked" not in text
+    assert "ar-review" not in text and "راجع" not in text and "class='ar-n ar-n-unchecked" not in text
 
 
 def test_saved_picture_matches_the_published_page(cards, tmp_path):
@@ -229,7 +230,7 @@ def test_a_pinned_number_lets_go_on_a_click_elsewhere_or_esc():
 def test_a_year_is_marked_only_when_it_is_a_value_in_the_result():
     covered = fake(pd.DataFrame({"month": ["Aug", "Sep"], "sales": [793, 704]}), "Sales fell from 793 in August 2026 to 704.")
     assert kinds(covered) == {"793": "tied", "2026": "free", "704": "tied"}
-    assert "2026" not in wrapped(covered) and number_sources.unchecked_line(covered) == ""
+    assert "2026" not in wrapped(covered) and number_sources.review_lines(covered) == []
     in_result = fake(pd.DataFrame({"year": [2025, 2026], "sales": [1500, 2031]}), "In 2026 sales reached 2,031.")
     assert kinds(in_result)["2026"] == "tied" and "2026" in wrapped(in_result)
     near = fake(pd.DataFrame({"a": ["x", "y"], "n": [2000, 26]}), "A gap of 2026 is not a year here: 2,026 is.")

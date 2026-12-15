@@ -110,18 +110,21 @@ class Narrative:
         if file:
             self.save(file)
             print(f"Narrative written to {file}.")
-        self._say_what_was_not_found()
+        else:
+            self.review(say=True)                           # no file yet: said now, and again whenever the page is saved
 
-    def _say_what_was_not_found(self):
-        """Tell the person building the page, in one printed line, which cards hold numbers their check did not find
-        in the result. The page does not show it to readers."""
-        from .card_page import not_found_note
-        self.note = not_found_note([(f"item {number}" + (f" \"{plain(item.title)}\"" if getattr(item, "title", "") else ""), item)
-                                    for number, item in enumerate(self.cards, 1) if self._has_words(item) or self.charts])
-        if self.note:
+    def review(self, say=False):
+        """What to look at before the page is shared: the cards on it, as they are now, whose numbers have a review
+        line. Worked out afresh each time and kept in narrative.note; say=True prints it. The note says truly whether
+        this page shows the review notes (with workings=True they are in "How this was worked out") or leaves them out."""
+        from .card_page import review_note
+        self.note = review_note([(f"item {number}" + (f" \"{plain(item.title)}\"" if getattr(item, "title", "") else ""), item)
+                                 for number, item in enumerate(self.cards, 1) if self._has_words(item) or self.charts],
+                                workings=bool(self.workings))
+        if say and self.note:
             print(self.note)
+        return self.note
 
-    # ------------------------------------------------------------------------------------------------------------------
     def reword(self, prompt=None, answer_in=None, file=None, model=None):
         """A new narrative whose cards read as one text: an opening, links between the cards, less repetition and a
         closing. Words only: the charts, queries and results stay as they are. One model call (two if the first
@@ -259,6 +262,7 @@ class Narrative:
                 f"<style>{font_faces()}\nbody {{ margin: 0 16px; background: #FFFFFF; }}{self._css()}</style></head>"
                 f"<body>{self.html()}</body></html>")
         files.write(file, page)                              # all of the page or none of it: see arrawi/files.py
+        self.review(say=True)                                # said at every save, from the cards on the page now
         return file
 
     def _repr_html_(self):

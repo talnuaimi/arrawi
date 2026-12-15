@@ -220,7 +220,7 @@ def test_requery_with_your_own_sql_checks_numbers_again(table):
     card = table.ask(Q_TOP)
     new = card.requery(sql="SELECT area, COUNT(*) AS villas FROM sales WHERE property_sub_type = 'Villa' GROUP BY area")
     assert new.status == "answered" and len(new.result) > 1
-    assert any(c.startswith("Numbers not found") for c in new.checks)      # the recorded words do not fit villas
+    assert any(getattr(c, "code", None) == "numbers" for c in new.checks)      # the recorded words do not fit villas
     bad = card.requery(sql="DELETE FROM sales")
     assert bad.status == "failed" and "SELECT" in bad.reason
     with pytest.raises(arrawi.ArrawiProblem):
@@ -236,7 +236,7 @@ def test_redraw_and_reword(table):
     arabic = card.reword(answer_in="ar")
     assert arabic.answer_in == "ar" and arabic.chart.plan.lang == "ar" and "420" in arabic.text and not arabic.checks
     own = card.reword(text="Al Waha sold 5,000 flats.")
-    assert own.text.startswith("Al Waha") and own.checks == ["Numbers not found in the result: 5,000."]
+    assert own.text.startswith("Al Waha") and own.checks == ["Review 5,000: this value could not be matched to the result."]
     with pytest.raises(arrawi.ArrawiProblem):
         card.reword(text="x", answer_in="ar")
 

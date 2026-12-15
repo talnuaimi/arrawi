@@ -62,7 +62,7 @@ def test_empty_rows_are_counted_and_told_to_both_steps():
     arrawi.use(model=model)
     card = table.ask("How many have a second type?")
     assert "2 of these rows are empty in every column (8 rows hold data)" in model.messages("writer")[0]
-    assert not [c for c in card.checks if c.startswith("Numbers not found")]        # 8 and a share of 8 tie to the table
+    assert not [c for c in card.checks if getattr(c, "code", None) == "numbers"]        # 8 and a share of 8 tie to the table
 
 
 def test_a_table_with_no_empty_rows_says_nothing_about_them():

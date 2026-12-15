@@ -26,16 +26,18 @@ WORDS = {
            "difference": "Worked out: \u2066{a} − {b}\u2069, {column}.", "sum": "Worked out: \u2066{a} + {b}\u2069, {column}.", "rows": "The number of rows in the result.",
            "several": "Could come from more than one place: {options}", "or": " or ",
            "checked": "Checked: it follows from the result or from facts about the data.",
-           "not_checked": "Not checked: {n} was not found in this card's result. It may come from somewhere else, such as another card or the author.",
-           "line": "Not checked against the result: {numbers}. Only you see this line: pages you save or publish do not show it.", "result": "The result the words come from",
+           "not_checked": "Review {n}: this value could not be matched to the result.", "result": "The result the words come from",
            "first_rows": "The first {shown} of {total} rows."},
     "ar": {"cell": "يطابق الصف {row}، {column}.", "total": "محسوب: مجموع {column}، كل الصفوف ({rows}).",
            "share": "محسوب: \u2066{a} ÷ {total}\u2069، و{total} مجموع {column}.", "change": "محسوب: \u2066({hi} − {lo}) ÷ {b}\u2069، {column}.",
            "difference": "محسوب: \u2066{a} − {b}\u2069، {column}.", "sum": "محسوب: \u2066{a} + {b}\u2069، {column}.", "rows": "عدد صفوف النتيجة.",
            "several": "قد يأتي من أكثر من موضع: {options}", "or": " أو ",
            "checked": "تُحقّق منه: يأتي من النتيجة أو من معلومات عن البيانات.",
-           "not_checked": "لم يُتحقّق منه: لم يوجد {n} في نتيجة هذه البطاقة. قد يأتي من مكان آخر، مثل بطاقة أخرى أو من الكاتب.",
-           "line": "لم يُتحقّق منه مقابل النتيجة: {numbers}. هذا السطر يظهر لك وحدك، ولا يظهر في الصفحات التي تحفظها أو تنشرها.", "result": "النتيجة التي جاءت منها الأرقام",
+           "not_checked": "راجع {n}: تعذّرت مطابقة هذه القيمة مع نتيجة الحساب.",
+           "numbers": "راجع {numbers}: تعذّرت مطابقة هذه القيمة مع نتيجة الحساب.", "numbers_many": "راجع {numbers}: تعذّرت مطابقة هذه القيم مع نتيجة الحساب.",
+           "percent_unread": "راجع تنسيق النسبة المئوية ({numbers}): تعذّر تحديد كيف تمثّل هذه النتيجة نسبة مئوية.",
+           "averaging_rule": "راجع طريقة حساب المتوسط في {name}: يقسم الحساب على كل الصفوف، بما فيها {empty} من {rows} لا تتوفر فيها قيمة للعمود {column}.",
+           "result": "النتيجة التي جاءت منها الأرقام",
            "first_rows": "أول {shown} من {total} صفًا."},
 }
 
@@ -44,7 +46,7 @@ def not_checked(card):
     """The numbers the card's own check could not find in the result, as written: the same list as card.checks."""
     found = []
     for check in card.checks or []:
-        if code_of(check) == "numbers":
+        if code_of(check) in ("numbers", "percent_unread"):
             listed = getattr(check, "items", None)             # a line read from a saved card lists them after its colon
             found += listed if listed is not None else [n.strip() for n in check.partition(": ")[2].rstrip(".").split(", ") if n.strip()]
     return list(dict.fromkeys(found))
@@ -266,14 +268,30 @@ def _find_in_text(text_html, written, start):
     return best
 
 
-def unchecked_line(card):
-    """The grey line under the words: the numbers that could not be checked, or "" when there are none."""
-    numbers = not_checked(card)
-    if not numbers:
-        return ""
-    words = WORDS["ar" if card.lang == "ar" else "en"]
-    shown = "، ".join if card.lang == "ar" else ", ".join
-    return words["line"].format(numbers=shown(f"<bdi dir='ltr'>{html.escape(n)}</bdi>" for n in numbers))
+REVIEW_CODES = ("numbers", "percent_unread", "averaging_rule")   # the checks said under the words, in the author's view
+
+
+def review_lines(card):
+    """The grey lines under the words, for the author: one short sentence for each thing about the card's numbers that
+    needs a look, the very sentences of card.checks. In Arabic the same sentences are written from the same record
+    (the check's code and what it lists). [] when there is nothing to review."""
+    lines = []
+    arabic = WORDS["ar"] if card.lang == "ar" else None
+    for check in card.checks or []:
+        code = code_of(check)
+        if code not in REVIEW_CODES:
+            continue
+        listed = getattr(check, "items", None)
+        if arabic and code == "averaging_rule" and listed and len(listed) == 4:
+            name, column, empty, rows = (f"<bdi dir='ltr'>{html.escape(str(v) if isinstance(v, str) else f'{v:,}')}</bdi>" for v in listed)
+            lines.append(arabic["averaging_rule"].format(name=name, column=column, empty=empty, rows=rows))
+        elif arabic and code in ("numbers", "percent_unread"):
+            numbers = listed if listed is not None else [n.strip() for n in check.partition(": ")[2].rstrip(".").split(", ") if n.strip()]
+            shown = "، ".join(f"<bdi dir='ltr'>{html.escape(str(n))}</bdi>" for n in numbers)
+            lines.append(arabic["numbers_many" if code == "numbers" and len(numbers) > 1 else code].format(numbers=shown))
+        else:
+            lines.append(html.escape(str(check)))
+    return lines
 
 
 def result_table(card, key):

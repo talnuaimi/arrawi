@@ -137,7 +137,7 @@ def test_a_long_result_loses_no_group_and_gives_the_same_rows_every_time():
     again, _, _ = guard.run("SELECT id, grp, m FROM data ORDER BY id", table)
     assert kept.equals(again)
     arrawi.use(model=fixed(writer={"title": "T", "subtitle": "S", "text": "The 20,000 rows add up to 1,000,000, 50 on average.", "unit": ""}))
-    assert not [c for c in table.ask("q?", sql="SELECT id, grp, m FROM data ORDER BY id").checks if c.startswith("Numbers not found")]
+    assert not [c for c in table.ask("q?", sql="SELECT id, grp, m FROM data ORDER BY id").checks if getattr(c, "code", None) == "numbers"]
 
 
 def test_two_shares_added_and_rows_left_out_are_found():
@@ -240,7 +240,7 @@ def test_a_title_over_its_word_limit_never_blocks_a_translation():
 
     wrong = {**reply, "items": [{**ARABIC_ITEM, "text": "باعت المدينة B 25 وباعت المدينة A 10."}]}
     arrawi.use(model=fixed(narrator=wrong))
-    with pytest.raises(ArrawiProblem, match="Numbers not found in the result: 25") as problem:
+    with pytest.raises(ArrawiProblem, match="Review 25: this value could not be matched") as problem:
         story.reword(answer_in="ar", file=None)
     assert "every number found" not in str(problem.value) and "nothing was changed" in str(problem.value)
 
@@ -294,13 +294,13 @@ def test_a_number_not_checked_before_does_not_stop_a_translation_and_stays_marke
     words = {"title": "B sold the most, 20", "subtitle": "Sales by city", "text": "B sold 20 and A sold 10, out of 77 shops.", "unit": ""}
     arrawi.use(model=fixed(plan("SELECT city, sales FROM shops ORDER BY sales DESC", "cn.rank"), [dict(words), dict(words)]))
     card = table.ask("Which city sold the most?")
-    assert any("Numbers not found in the result: 77" in check for check in card.checks)
+    assert any("Review 77: this value could not be matched" in check for check in card.checks)
     story = arrawi.Narrative(title="Sales by city", cards=[card], file=None)
     item = {**ARABIC_ITEM, "text": "باعت المدينة B 20 وباعت المدينة A 10، من أصل 77 متجرا."}
     arrawi.use(model=fixed(narrator={"title": "المبيعات حسب المدينة", "subtitle": "", "opening": "", "closing": "", "items": [item]}))
     arabic = story.reword(answer_in="ar", file=None)
     assert arabic.lang == "ar" and "77" in arabic.cards[0].text
-    assert any("Numbers not found in the result: 77" in check for check in arabic.cards[0].checks)       # still shown as not checked
+    assert any("Review 77: this value could not be matched" in check for check in arabic.cards[0].checks)       # still shown as not checked
     arrawi.use(model=fixed(narrator={"title": "", "subtitle": "", "opening": "", "closing": "",
                                      "items": [{**words, "text": "B sold 20, A sold 10, of 77 shops in all."}]}))
     smooth = story.reword(file=None)                                      # new words in the same language may not repeat it

@@ -2,6 +2,7 @@
 import html
 import json
 
+from .checks import code_of
 from . import markup, number_sources
 from .card_chart import resized
 from .charts.layout import card_size
@@ -13,30 +14,56 @@ LABELS = {
            "rows_short": "Rows in the data: {table} · Rows in the result: {result}",
            "chart": "Chart as code", "as_code": "As code", "changes": "Changes", "cannot": "Arrawi cannot answer this from the data",
            "failed": "Arrawi could not work this out", "missing": "Not in the data", "nearest": "Nearest columns",
-           "settings": "Model", "sent": "Sent to the model", "sent_analyst": "for the query", "sent_writer": "for the words", "documentation": "Documentation", "data": "Data", "as_of": "as of", "none": "none", "task": "Chart rule",
-           "unchecked": "Some numbers in this text were not found in the result. See how this was worked out."},
+           "settings": "Model", "sent": "Sent to the model", "sent_analyst": "for the query", "sent_writer": "for the words", "documentation": "Documentation", "data": "Data", "as_of": "as of", "none": "none", "task": "Chart rule"},
     "ar": {"workings": "كيف حُسبت الإجابة", "question": "السؤال", "plan": "الخطة", "query": "الاستعلام", "checks": "الفحوص",
            "rows": "صفوف البيانات: {table} · الصفوف المستخدمة: {used} · صفوف النتيجة: {result}",
            "rows_short": "صفوف البيانات: {table} · صفوف النتيجة: {result}",
            "chart": "الرسم كسطر برمجي", "as_code": "كسطر برمجي", "changes": "التعديلات", "cannot": "لا يستطيع الراوي الإجابة عن هذا من البيانات",
            "failed": "تعذّر على الراوي حساب الإجابة", "missing": "غير موجود في البيانات", "nearest": "أقرب الأعمدة",
-           "settings": "النموذج", "sent": "ما أُرسل إلى النموذج", "sent_analyst": "للاستعلام", "sent_writer": "للنص", "documentation": "التوثيق", "data": "البيانات", "as_of": "بتاريخ", "none": "لا يوجد", "task": "قاعدة الرسم",
-           "unchecked": "بعض الأرقام في هذا النص غير موجودة في النتيجة. انظر كيف حُسبت الإجابة."},
+           "settings": "النموذج", "sent": "ما أُرسل إلى النموذج", "sent_analyst": "للاستعلام", "sent_writer": "للنص", "documentation": "التوثيق", "data": "البيانات", "as_of": "بتاريخ", "none": "لا يوجد", "task": "قاعدة الرسم"},
 }
 
 
-def not_found_note(named):
-    """One line for the person building a page, when cards on it hold numbers their own check did not find in the
-    result. named: [(what to call the card, card)]. The page itself says nothing of it to its readers, so the builder
-    is told here, every time the page is built. "" when no card has such a number."""
-    found = [(name, number_sources.not_checked(card)) for name, card in named if hasattr(card, "checks")]
-    found = [(name, numbers) for name, numbers in found if numbers]
+# ---------------------------------------------------------------------------------------------------------------------
+# What to review before a page is shared. One function works it out, from the cards that are on the page at the moment
+# it is saved, for every kind of page: a card, a dashboard, a narrative, and a chart that carries a card's words. The
+# note is for the person making the page. What it says about the page is true of that page: whether the page shows
+# the notes in its workings or leaves them out is said as it is, and nothing is promised about who can see what.
+OMITTED = "Author review notes are omitted from this reader layout; see each card in the notebook or its card.checks."
+INCLUDED = "Calculation details and review notes are included in the workings."
+
+
+def to_review(named):
+    """[(what the card is called, [its review lines])] for the cards with something about their numbers to look at.
+    named: [(name, item)], where an item is a card, or a chart made for a card and showing its words."""
+    found = []
+    for name, item in named:
+        card = item if hasattr(item, "checks") else None
+        if card is None:
+            card = getattr(item, "words_of", None)          # a card's chart, put on a page or saved on its own
+            if not hasattr(card, "checks") or not (getattr(item, "title", "") or getattr(item, "subtitle", "")):
+                continue
+        lines = [check for check in card.checks or [] if code_of(check) in number_sources.REVIEW_CODES]
+        if lines:
+            found.append((name, lines))
+    return found
+
+
+def review_note(named, workings=False):
+    """The one line printed when a page is saved, or "" when no card on it has anything to review."""
+    found = to_review(named)
     if not found:
         return ""
+
+    def short(lines):
+        said = []
+        for line in lines:
+            listed = getattr(line, "items", None) or []
+            said += [str(n) for n in listed] if code_of(line) in ("numbers", "percent_unread") else ["averaging rule"]
+        return ", ".join(dict.fromkeys(said))
     count = len(found)
-    return (f"Note: {count} card{'s' if count > 1 else ''} on this page {'have' if count > 1 else 'has'} numbers not found in the result: "
-            + "; ".join(f"{name} ({', '.join(numbers)})" for name, numbers in found)
-            + ". Readers of the page are not told. Look at each card in the notebook, or at card.checks, before you share the page.")
+    return (f"Review before sharing: {count} card{'s' if count > 1 else ''} on this page {'have' if count > 1 else 'has'} numbers to look at: "
+            + "; ".join(f"{name} ({short(lines)})" for name, lines in found) + ". " + (INCLUDED if workings else OMITTED))
 
 
 def card_html(card, size=None, chart=None, with_result=False, author=False, show_sources=True):
@@ -68,9 +95,8 @@ def card_html(card, size=None, chart=None, with_result=False, author=False, show
     key = number_sources.new_key()
     words = markup.inline(card.text, card.lang)
     text = f"<p class='ar-text'>{number_sources.marked(words, card, key, author) if show_sources else words}</p>" if card.text else ""
-    line = number_sources.unchecked_line(card) if author else ""     # for the author only: the same numbers as the card's own check
-    if line:
-        text += f"<p class='ar-note'>{line}</p>"
+    for line in (number_sources.review_lines(card) if author else []):   # the author's view: what needs a look, said once, here
+        text += f"<p class='ar-note ar-review'>{line}</p>"
     picture = ""
     if chart is not None:
         notes = "".join(f"<p class='ar-note'>{html.escape(n.replace(chr(8207), ''))}</p>" for n in chart.plan.notes

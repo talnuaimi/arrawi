@@ -139,7 +139,12 @@ the `use` of the table you gave); the model of its first ask is written in `card
 A dashboard shows a faint dotted line under each number that was traced to the result; `Dashboard(..., show_sources=False)`
 leaves the lines out. A narrative is the other way round: plain by default, `show_sources=True` adds them. A number the
 check did not find gets no line, and the page says nothing more about it to its readers. You are told instead: the card
-shows a grey line in the notebook, and making a dashboard or a narrative prints a note that names each such card.
+shows a grey line in the notebook with the same sentence as `card.checks` ("Review 99%: this value could not be matched
+to the result."), and every time you save a card, a chart, a dashboard or a narrative a note "Review before sharing" names
+each such card as the page stands at that moment. `card.review()`, `dashboard.review()` and `narrative.review()` return
+that note whenever you want it.
+A percentage is drawn with its % sign on the scale your file writes: a column written as 0.4% shows 0.40% on a number
+card, an axis and a label, whether the result holds 0.4 or 0.004.
 Each line of `card.checks` is a sentence, and it also carries a short code for its kind (`check.code`: `numbers`,
 `currency`, `length`, `language` and so on), so the kind of a check never depends on how the sentence is worded.
 

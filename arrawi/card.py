@@ -272,7 +272,8 @@ class Card:
         self.context["sent"] = {k: v for k, v in self.context.get("sent", {}).items() if k != "analyst"}   # no model wrote this query
         try:
             self.result, warnings, self.facts = guard.run(sql, self.source)
-            self.sql, self.status, self.checks = sql, "answered", warnings + self.checks
+            self.sql, self.status = sql, "answered"
+            self.checks = warnings + steps.result_notes(self) + self.checks
         except guard.QueryProblem as problem:
             self.status, self.reason, self.sql = "failed", str(problem), sql
 
@@ -323,7 +324,7 @@ class Card:
                 return card
         else:
             card = None
-        new_chart = chart.redraw(**options)
+        new_chart = card_chart.with_percent(self, chart.redraw(**options))
         if prompt is not None and new_chart.code == chart.code:      # asked for what the chart already is: no error, a note
             from .charts.prompt import ALREADY
             new_chart.plan.notes.insert(0, ALREADY["ar" if new_chart.plan.lang == "ar" else "en"])
@@ -410,7 +411,9 @@ class Card:
             raise ArrawiProblem(f"there is no folder {folder} to save into.")
         if extension in (".png", ".svg"):
             from . import picture
-            return files.write(path, picture.card_png(self) if extension == ".png" else picture.card_svg(self).encode("utf-8"))
+            written = files.write(path, picture.card_png(self) if extension == ".png" else picture.card_svg(self).encode("utf-8"))
+            self.review(say=True, workings=False)
+            return written
         if extension == ".json":
             return files.write(path, json.dumps(self.to_dict(), ensure_ascii=False, indent=1, default=str))
         style = self._style()
@@ -419,7 +422,22 @@ class Card:
                 f"<title>{html.escape(markup.plain(self.title) or self.question)}</title><style>{font_faces()}\n"
                 f"body {{ margin: 0 16px; background: #F7F8F7; }}{chart_css(style)}{card_css(style)}</style></head><body>"
                 f"<div class='ar-page'><div class='ar-grid'>{card_page.card_html(self, with_result=True)}</div>{self.workings_html()}</div></body></html>")
-        return files.write(path, page)
+        written = files.write(path, page)
+        self.review(say=True, workings=True)
+        return written
+
+    def review(self, say=False, workings=True):
+        """What to look at before this card is shared: its own review lines about its numbers, as one note ("" when
+        there are none). workings: whether the page it is saved as shows them (the .html page does, a picture does not)."""
+        note = card_page.review_note([(f"\"{markup.plain(self.title)}\"" if self.title else "this card", self)], workings=workings)
+        if say and note:
+            print(note)
+        return note
+
+    def __setattr__(self, name, value):
+        if name == "chart" and value is not None:           # a card's chart carries the card's words: it knows whose they are,
+            value.words_of = self                           # so the chart saved or put on a page alone is reviewed with them
+        object.__setattr__(self, name, value)
 
     @classmethod
     def load(cls, path, table=None):
@@ -485,7 +503,7 @@ class Card:
                 plan = Plan.from_dict(saved["chart"])
             except ChartProblem as problem:
                 raise ArrawiProblem(f"{path} is not a saved card: {problem}") from problem
-            card.chart = Chart(card.result, plan, kinds=saved_kinds(saved.get("chart_kinds"), card.result),
+            card.chart = Chart(card_chart.shown_frame(card), plan, kinds=saved_kinds(saved.get("chart_kinds"), card.result),
                                documentation=documentation, title=card.title,
                                subtitle=f"{card.subtitle} {markup.plain(card.text)}", style=read_style(**(saved.get("chart_style") or {})),
                                colours=saved.get("chart_colours") or None)

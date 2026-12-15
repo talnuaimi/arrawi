@@ -23,7 +23,7 @@ from .checks import WORD_CODES, Check, code_of, currencies_in, language_of, numb
 from .dashboard import TextCard
 from .model import ArrawiProblem, call
 from .prompts import LANGUAGE_NAMES
-from .steps import NOT_FOUND, TOO_MANY, _is_text, _names_in, _unmarked, _with_separators, _without_about, data_says, english_of, missing_numbers, money_problems
+from .steps import NOT_FOUND, TOO_MANY, number_problems, _is_text, _names_in, _unmarked, _with_separators, _without_about, data_says, english_of, missing_numbers, money_problems
 from .kinds import of_result, written_like_a_year
 from .terms import glossary, steady, term_problems
 from .table import LONGEST_NOTE, clip, number_for_model
@@ -161,7 +161,7 @@ def _checked_card(item, title, subtitle, text, lang, translating=False):
     for part in (title, subtitle, text):
         missing += _missing(part, item, unchecked=translating)
     if missing:
-        problems.append(Check("numbers", NOT_FOUND + ", ".join(dict.fromkeys(missing)) + ".", dict.fromkeys(missing)))
+        problems += number_problems(item, missing)
     problems += money_problems((title, subtitle, text), item)
     names = _names_in(item.result)                      # place and column names in either language, as the card's own check
     if any(markup.plain(part).strip() and language_of(markup.plain(part), names) not in (None, lang) for part in (title, text)):
@@ -219,7 +219,7 @@ def _not_found(item, title, subtitle, text):
     """The check line for numbers in a card's translated words that the result does not account for: the same numbers
     its own words already showed as not checked. [] when there are none."""
     missing = [n for part in (title, subtitle, text) for n in _missing(part, item)]
-    return [Check("numbers", NOT_FOUND + ", ".join(dict.fromkeys(missing)) + ".", dict.fromkeys(missing))] if missing else []
+    return number_problems(item, missing) if missing else []
 
 
 def _added_numbers(before, after, cards, own=()):
@@ -478,7 +478,8 @@ def reword(narrative, prompt=None, answer_in=None, file=None):
     if result.file:
         result.save(result.file)
         print(f"Narrative written to {result.file}.")
-    result._say_what_was_not_found()
+    else:
+        result.review(say=True)
     return result
 
 

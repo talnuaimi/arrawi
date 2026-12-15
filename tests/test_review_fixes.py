@@ -96,13 +96,13 @@ def test_with_documentation_off_a_retry_names_no_currency_only_the_documentation
 def test_a_column_written_with_a_percent_sign_is_never_multiplied_by_100():
     rates = pd.DataFrame({"k": ["a", "b"], "interest": ["0.4%", "1.2%"]})
     assert told("The rate was 0.4%.", rates, "SELECT k, interest FROM data") == []
-    assert told("The rate was 40%.", rates, "SELECT k, interest FROM data") == ["Numbers not found in the result: 40%."]
+    assert told("The rate was 40%.", rates, "SELECT k, interest FROM data") == ["Text says 40%; the calculated value is 0.4% (interest)."]
     assert told("The average was 0.8%.", rates, "SELECT AVG(interest) AS value FROM data") == []
-    assert told("The average was 80%.", rates, "SELECT AVG(interest) AS value FROM data") == ["Numbers not found in the result: 80%."]
+    assert told("The average was 80%.", rates, "SELECT AVG(interest) AS value FROM data") == ["Text says 80%; the calculated value is 0.8% (value)."]
     assert told("Together 1.6%.", rates, "SELECT k, interest FROM data") == []
-    assert told("Together 160%.", rates, "SELECT k, interest FROM data") == ["Numbers not found in the result: 160%."]
+    assert told("Together 160%.", rates, "SELECT k, interest FROM data") == ["Review 160%: this value could not be matched to the result."]
     one = pd.DataFrame({"interest": ["0.4%"]})              # one row: 0.4 is not "0.4 of the 1 row", so not 40% either
-    assert told("The rate was 40%.", one, "SELECT interest FROM data") == ["Numbers not found in the result: 40%."]
+    assert told("The rate was 40%.", one, "SELECT interest FROM data") == ["Text says 40%; the calculated value is 0.4% (interest)."]
 
 
 def test_a_share_kept_as_a_fraction_may_still_be_written_as_a_percentage():
@@ -114,7 +114,7 @@ def test_a_share_kept_as_a_fraction_may_still_be_written_as_a_percentage():
 
 def test_only_multiplying_by_100_makes_a_percentage_adding_100_does_not():
     frame = pd.DataFrame({"temperature": [21.0]})
-    assert told("It was 121%.", frame, "SELECT temperature + 100 AS adjusted FROM data") == ["Numbers not found in the result: 121%."]
+    assert told("It was 121%.", frame, "SELECT temperature + 100 AS adjusted FROM data") == ["Review 121%: this value could not be matched to the result."]
     assert told("It was 121.", frame, "SELECT temperature + 100 AS adjusted FROM data") == []
 
 
@@ -314,8 +314,7 @@ def test_the_words_of_a_long_result_use_figures_from_every_row():
 
 def test_a_check_line_is_found_by_its_code_not_by_its_wording(tmp_path, monkeypatch):
     from arrawi import checks, steps
-    monkeypatch.setattr(checks, "NOT_FOUND", "Not in the result: ")
-    monkeypatch.setattr(steps, "NOT_FOUND", "Not in the result: ")
+    monkeypatch.setattr(checks, "NOT_MATCHED", ("Not in the result: {numbers}.", "Not in the result: {numbers}."))
     table = arrawi.Table(pd.DataFrame({"k": ["a", "b"], "n": [1, 2]}), name="data")
     arrawi.use(model=stand_in(writer=words("a has 77.")))
     card = table.ask("q?", sql="SELECT k, n FROM data")

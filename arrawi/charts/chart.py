@@ -358,15 +358,15 @@ class Chart:
         if prompt is not None and chart.code == self.code:              # asked for what the chart already is: a note, not an error
             from .prompt import ALREADY
             chart.plan.notes.insert(0, ALREADY["ar" if chart.plan.lang == "ar" else "en"])
-        return chart
+        return self._kept(chart)
 
     def copy(self, title=None, subtitle=None, on_grid=None, **plan_changes):
         """The same chart drawn again with a few plan values changed (size=, lang=), keeping its style, colours and words.
         No checks of options here: use redraw() for anything a person asks for."""
-        return Chart(self.table, self.plan.changed(notes=[], **plan_changes), kinds=self.kinds, documentation=self.documentation,
-                     style=self.style_path or self.base_style, title=self.title if title is None else title,
-                     subtitle=self.subtitle if subtitle is None else subtitle, colours=self.colours,
-                     on_grid=self.on_grid if on_grid is None else on_grid)
+        return self._kept(Chart(self.table, self.plan.changed(notes=[], **plan_changes), kinds=self.kinds, documentation=self.documentation,
+                                style=self.style_path or self.base_style, title=self.title if title is None else title,
+                                subtitle=self.subtitle if subtitle is None else subtitle, colours=self.colours,
+                                on_grid=self.on_grid if on_grid is None else on_grid))
 
     def coloured(self, colour=None, highlight_colour=None, colours=None):
         """The same chart in a page's colours. The chart's own colours win; a colour that does not fit this chart is left out."""
@@ -434,6 +434,15 @@ class Chart:
     def __repr__(self):
         return f"<Chart: {self.plan.chart_type}, {self.plan.size[0]} x {self.plan.size[1]}, {'Arabic' if self.plan.lang == 'ar' else 'English'}>\n{self.plan}"
 
+    def __getstate__(self):                                 # the link to the card it was made for is not part of the chart
+        return {name: value for name, value in self.__dict__.items() if name != "words_of"}
+
+    def _kept(self, chart):
+        """A new chart made from this one keeps the link to the card whose words it shows."""
+        if getattr(self, "words_of", None) is not None and chart is not self:
+            chart.words_of = self.words_of
+        return chart
+
     def save(self, path):
         """Save the picture (.svg, .png), the card (.html) or the plan and table (.json)."""
         extension = os.path.splitext(str(path))[1].lower()
@@ -445,7 +454,9 @@ class Chart:
         if extension == ".svg":
             content = self.svg
         elif extension == ".png":
-            return files.write(path, render.to_png(self.specification, self.plan.lang, background=self.style["card_background"]))
+            written = files.write(path, render.to_png(self.specification, self.plan.lang, background=self.style["card_background"]))
+            self._say_review()
+            return written
         elif extension == ".json":
             content = json.dumps({"arrawi_chart": 3, "plan": self.plan.to_dict(), "table": table_to_saved(self.table), "kinds": self.kinds,
                                   "documentation": documentation_of(self.documentation, self.table.columns),
@@ -453,7 +464,17 @@ class Chart:
                                  ensure_ascii=False, indent=1, default=str)
         else:
             content = self.html(page=True)
-        return files.write(path, content)
+        written = files.write(path, content)
+        if extension != ".json":
+            self._say_review()
+        return written
+
+    def _say_review(self):
+        """A chart made for a card shows that card's title and words. Saved on its own, it is reviewed with them: the
+        card's note about numbers to look at is printed, as it is when the card itself is saved."""
+        card = getattr(self, "words_of", None)
+        if hasattr(card, "review") and (self.title or self.subtitle):
+            card.review(say=True, workings=False)
 
     @classmethod
     def load(cls, path, style=None):

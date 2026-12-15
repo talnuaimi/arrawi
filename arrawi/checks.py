@@ -17,8 +17,12 @@ PAIRED_ROWS = 12          # comparisons are checked between the first 12 rows (a
 FREE_NUMBERS = 10          # whole numbers up to this may count rows ("the top 3", "2 of the 5 areas") without being in the result
 
 
-PERCENT_UNREAD = ("A percentage could not be confirmed, not shown wrong: Arrawi cannot tell from the query how to read "
-                  "percentages in ")                         # ... followed by the result's columns it could not read
+# The lines about a card's numbers. Each says what to look at and why, in one sentence, and no more than is known.
+PERCENT_UNREAD = "Review percentage format for '{column}': Arrawi could not determine how this result represents a percentage ({numbers})."
+TEXT_SAYS = "Text says {said}; the calculated value is {calculated} ({column})."
+AVERAGING_RULE = ("Review averaging rule for '{name}': the calculation divides by every row, including rows with no {column} "
+                  "({empty} of the table's {rows} rows). AVG({column}) would take only the rows that have one.")
+NOT_MATCHED = ("Review {numbers}: this value could not be matched to the result.", "Review {numbers}: these values could not be matched to the result.")
 NOT_FOUND = "Numbers not found in the result: "           # how the check on a card's numbers begins, wherever it is read again
 TOO_MANY = "Too many words"
 
@@ -41,9 +45,16 @@ class Check(str):
 # The codes, each with how its line begins. The beginnings are used only to give a code to a line read from a file
 # saved before lines carried codes.
 CODES = {"numbers": "Numbers not found", "length": TOO_MANY, "language": "The text is not in", "ending": "Last sentence",
-         "currency": "Currency not in the data", "wording": "Arabic wording", "percent_unread": "A percentage could not be confirmed", "no_rows": "the query returned no rows"}
+         "currency": "Currency not in the data", "wording": "Arabic wording", "percent_unread": ("A percentage could not be confirmed", "Review percentage format"),
+         "averaging_rule": "Review averaging rule", "no_rows": "the query returned no rows"}
 WORD_CODES = ("numbers", "percent_unread", "length", "language", "ending", "currency", "wording")     # the checks on a card's words
 NO_ROWS_CODES = ("no_match", "no_rows")                                               # a query that found nothing
+
+
+def not_matched(missing):
+    """The check line for numbers of a text that nothing in the result accounts for (as written)."""
+    missing = list(dict.fromkeys(missing))
+    return Check("numbers", NOT_MATCHED[len(missing) > 1].format(numbers=", ".join(missing)), missing)
 
 
 def code_of(line):
