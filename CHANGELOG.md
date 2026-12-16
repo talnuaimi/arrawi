@@ -79,6 +79,13 @@ Changed
 - Every file is written all or nothing.
 - A map draws at most `most_points` dots (1,000), like a scatter.
 - A broken saved file is refused in one plain sentence that names the part.
+- A column of identifiers or codes that the query takes from the table as it is, is never given as where a number
+  in the words comes from. A number nothing in the result accounts for, and that is the count of rows of the table or
+  of a long result before it was cut for drawing, is said to be that count.
+- The years of a column of years count as years the data covers, when the query did not use that column and the number
+  is written as a year (2018, not 2,018).
+- A title that says "fell 6.7%" over a text that says "a change of -6.7%" is the same number said twice.
+- The writer keeps the name of a place, a person, a branch or a company in the letters the result writes it in.
 
 For developers
 - Tests run on every push: Python 3.10 to 3.13, the lowest library versions, and the built package installed alone.

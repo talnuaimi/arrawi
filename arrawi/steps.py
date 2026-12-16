@@ -13,7 +13,7 @@ from .table import LONGEST_NOTE, clip, number_for_model
 from .prompts import ANALYST, LANGUAGE_NAMES, WRITER, analyst_form, task_list, writer_form
 from . import words
 from .kinds import for_chart, of_result
-from .lineage import averaging
+from .lineage import averaging, names_every_column
 from .terms import glossary, steady, term_problems
 
 ROWS_TO_WRITER = 60
@@ -259,7 +259,7 @@ def missing_numbers(text, card, more=(), more_percent=()):
     return unsourced_numbers(text, card.result, extra_numbers(card) + asked + list(more), counts=asked,
                              totals=[card.facts.get("rows_in_table"), card.facts.get("rows_used"), _rows_with_data(card)],
                              percent_columns=percent_columns(card), percent_points=percent_points(card), extra_percent=more_percent,
-                             percent_fractions=percent_fractions(card))
+                             percent_fractions=percent_fractions(card), years=covered_years(card))
 
 
 def money_problems(texts, card):
@@ -333,7 +333,7 @@ def sent_to(step, card, described=False):
 # file with another table (given for the next query) never has old numbers explained with the new table's words. A
 # file saved before this was kept has nothing to go by, and says nothing, in place of borrowing.
 def nothing_told():
-    return {"documentation": {}, "date_spans": {}, "shape_line": "", "rows_with_data": None, "kinds": {}, "chart": {}, "numbers": None}
+    return {"documentation": {}, "date_spans": {}, "year_spans": {}, "name_columns": [], "shape_line": "", "rows_with_data": None, "kinds": {}, "chart": {}, "numbers": None}
 
 
 def told(card):
@@ -356,10 +356,31 @@ def told(card):
             if isinstance(entry, dict) and entry.get("description"):
                 found["documentation"][str(column)] = str(entry["description"])
         found["date_spans"] = {str(column): [first, last] for column, (first, last) in table.date_spans().items()}
+        found["year_spans"] = {str(column): [first, last] for column, (first, last) in table.year_spans().items()}
+        found["name_columns"] = _name_columns(card, table)
         found["shape_line"] = writer_lines(table)
         rows = shape(table)
         found["rows_with_data"] = rows["rows_with_data"] if rows["empty_rows"] else None
     card.told = found
+    return found
+
+
+def _name_columns(card, table):
+    """The result's columns that are one of the table's identifier columns, taken as it is (id, or id AS ref): names
+    written in digits. A column the query works out is never one of them, whatever it is called: COUNT(*) AS number
+    is a count."""
+    from .kinds import source_column
+    found = []
+    for column in card.result.columns:
+        if list(card.result.columns).count(column) != 1:
+            continue
+        try:
+            source = source_column(card, column)
+        except Exception:
+            source = None
+        held = table.kinds.get(source) if source is not None else None
+        if held and held[0] == "identifier":
+            found.append(str(column))
     return found
 
 
@@ -453,6 +474,21 @@ def extra_numbers(card):
         extra += list(range(int(first[:4]), int(last[:4]) + 1))
         extra += [int(first[8:10]), int(last[8:10])] if len(first) >= 10 else []
     return extra
+
+
+def covered_years(card):
+    """(first, last) for each column of years the query did not use: an answer over every row covers all of them, so
+    its words may name the period. A query that filters or groups by the column says its own years, in its result or
+    in itself, and gets nothing from here: "in 1985" over WHERE year = 2005 is still looked at. Neither does a query
+    that may use the column without naming it (SELECT *, a column taken by its position)."""
+    sql = (card.sql or "").lower()
+    spans = told(card).get("year_spans")
+    found = []
+    for column, span in (spans.items() if sql and isinstance(spans, dict) and spans and names_every_column(card.sql) else ()):
+        whole = isinstance(span, (list, tuple)) and len(span) == 2 and all(isinstance(y, int) and not isinstance(y, bool) for y in span)
+        if whole and span[0] <= span[1] and not re.search(r"(?<![\w])" + re.escape(str(column).lower()) + r"(?![\w])", sql):
+            found.append((span[0], span[1]))
+    return found
 
 
 def _rows_with_data(card):

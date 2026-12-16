@@ -129,6 +129,17 @@ def sentences(text):
     return [part.strip() for part in parts if part.strip()]
 
 
+def _a_year_of(number, years):
+    """A number written as a year is written (four digits, no separator, no % and no scale word) that is one of the
+    years the data covers. years: (first, last) pairs. It is that year exactly: 2020 is never a rounded 2,019, and
+    "2,005 units" is a quantity, not the year 2005."""
+    from .kinds import written_like_a_year
+    if number["scale"] or not written_like_a_year(number["written"], percent=number["percent"]):
+        return False
+    year = int(number["written"])
+    return any(first <= year <= last for first, last in years)
+
+
 def _numbers_at(text):
     """Every number in a piece of text, with what the check needs to know about it: as written, its digits, its value,
     how far a rounded number may be from the result, whether it is a percentage, its scale word and its sentence."""
@@ -381,10 +392,12 @@ def _near(allowed, value, tolerance):
     return bool(len(near)) and float(np.min(np.abs(near - value))) <= tolerance
 
 
-def unsourced_numbers(text, result, extra=(), counts=(), totals=(), percent_columns=None, percent_points=(), extra_percent=(), percent_fractions=()):
+def unsourced_numbers(text, result, extra=(), counts=(), totals=(), percent_columns=None, percent_points=(), extra_percent=(), percent_fractions=(),
+                      years=()):
     """The numbers in the text that do not come from the result, as written.
 
     extra: other numbers the text may use (row counts of the table, the years the data covers).
+    years: (first, last) pairs of years the data covers; only a number written as a year may be one of them.
     counts: small whole numbers the question or the query asked for ("top 5"), allowed as counts.
     totals: row counts the writer was told (rows in the table); a short result may be written as a share of them.
     percent_columns: the result columns whose numbers may be written with a % sign (see sources).
@@ -399,6 +412,8 @@ def unsourced_numbers(text, result, extra=(), counts=(), totals=(), percent_colu
     for number in _numbers_at(text):
         written, value, tolerance, is_percent = number["written"], number["value"], number["tolerance"], number["percent"]
         if value in free and not is_percent and "." not in written:
+            continue
+        if years and _a_year_of(number, years):
             continue
         minus = written.lstrip().startswith("-")
         down = minus or bool(_DOWN_WORDS.search(number["sentence"]))

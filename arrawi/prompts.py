@@ -100,6 +100,7 @@ Rules:
 - If the result clearly misses part of what was asked, say so in a short clause. Never mention things nobody asked for.
 - A period or group with no row in the result has no data. Never call it zero.
 - Name only what the result names. Never work out the name of a place from its longitude and latitude.
+- The name of a place, a person, a branch or a company is written exactly as the result writes it, in the result's own letters. Never respell it in another alphabet. When the result has the same name in the answer language as well, use that one.
 - If the question guesses a number, give the result's number. Do not repeat a guess the result does not show.
 - Do not mention SQL, queries, tables, columns or "the data shows". Write for someone who has not seen the result.
 - unit: how the main numbers are written in the chart, with {{}} where the number goes, such as "AED {{}}" or "{{}}%", or an empty string.

@@ -395,6 +395,18 @@ class Table:
                 spans[column] = (str(facts["min"])[:10], str(facts["max"])[:10])
         return spans
 
+    def year_spans(self):
+        """{year column: (first, last)} as whole numbers, for the columns read as a year (table.kinds)."""
+        spans = {}
+        for column, facts in self._stats().items():
+            held = self.kinds.get(column)
+            if not held or held[0] != "year" or self.kind(column) != "number":
+                continue
+            first, last = _as_number(facts.get("min")), _as_number(facts.get("max"))
+            if first is not None and last is not None and float(first).is_integer() and float(last).is_integer():
+                spans[column] = (int(first), int(last))
+        return spans
+
     def describe(self, documentation=True, stats=True):
         """What a model is told about the table: the columns and their kinds, with documentation and summary if asked. No rows."""
         lines = [f"Table {self.name}: {self.rows:,} rows, {len(self.columns)} columns."]

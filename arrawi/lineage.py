@@ -491,3 +491,23 @@ def _written_as(sql, name):
             at -= 1
         found.append(sql[at:match.start()])
     return found
+
+
+def names_every_column(sql):
+    """True when the query can be read and every column it uses is written in it by name: no SELECT *, no t.*, no
+    COLUMNS(...) and no column taken by its position (#1). The * of COUNT(*) is not a column. Only for such a query
+    does "the query never names this column" mean that it does not use it."""
+    try:
+        tree = sqlglot.parse_one(str(sql).strip().rstrip(";"), read="duckdb")
+    except Exception:
+        return False
+    if tree is None:
+        return False
+    for node in tree.walk():
+        if isinstance(node, exp.Star) and not isinstance(node.parent, exp.AggFunc):
+            return False
+        if type(node).__name__ in ("Columns", "PositionalColumn"):
+            return False
+        if isinstance(node, exp.Anonymous) and str(node.name).lower() == "columns":      # how an older parser reads COLUMNS(...)
+            return False
+    return True

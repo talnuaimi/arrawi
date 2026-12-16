@@ -18,12 +18,13 @@ from .kinds import written_like_a_year
 from .checks import FREE_NUMBERS, PAIRED_ROWS, TEXT_SAYS, _named_share, code_of, compared_rows, numbers_in
 
 ROWS_SHOWN = 50            # rows of the result shown under the words for the marks: a longer result is cut, the words still say the row
+ROWS_READ_FOR_NAMES = 5000  # rows of a text column read for numbers inside its values ("Route 66")
 MOST_PAIRS = 60            # differences and shares are looked for between the first rows only (a long result would be slow)
 
 WORDS = {
     "en": {"cell": "Matches row {row}, {column}.", "total": "Worked out: the total of {column}, all {rows} rows.",
            "share": "Worked out: \u2066{a} ÷ the total {total}\u2069 of {column}.", "change": "Worked out: \u2066({hi} − {lo}) ÷ {b}\u2069, {column}.",
-           "difference": "Worked out: \u2066{a} − {b}\u2069, {column}.", "sum": "Worked out: \u2066{a} + {b}\u2069, {column}.", "rows": "The number of rows in the result.",
+           "difference": "Worked out: \u2066{a} − {b}\u2069, {column}.", "sum": "Worked out: \u2066{a} + {b}\u2069, {column}.", "rows": "The number of rows in the result.", "table_rows": "The number of rows in the table.",
            "several": "Could come from more than one place: {options}", "or": " or ",
            "checked": "Checked: it follows from the result or from facts about the data.",
            "not_checked": "Review {n}: this value could not be matched to the result.", "result": "The result the words come from",
@@ -31,7 +32,7 @@ WORDS = {
            "first_rows": "The first {shown} of {total} rows."},
     "ar": {"cell": "يطابق الصف {row}، {column}.", "total": "محسوب: مجموع {column}، كل الصفوف ({rows}).",
            "share": "محسوب: \u2066{a} ÷ {total}\u2069، و{total} مجموع {column}.", "change": "محسوب: \u2066({hi} − {lo}) ÷ {b}\u2069، {column}.",
-           "difference": "محسوب: \u2066{a} − {b}\u2069، {column}.", "sum": "محسوب: \u2066{a} + {b}\u2069، {column}.", "rows": "عدد صفوف النتيجة.",
+           "difference": "محسوب: \u2066{a} − {b}\u2069، {column}.", "sum": "محسوب: \u2066{a} + {b}\u2069، {column}.", "rows": "عدد صفوف النتيجة.", "table_rows": "عدد صفوف الجدول.",
            "several": "قد يأتي من أكثر من موضع: {options}", "or": " أو ",
            "checked": "تُحقّق منه: يأتي من النتيجة أو من معلومات عن البيانات.",
            "not_checked": "راجع {n}: تعذّرت مطابقة هذه القيمة مع نتيجة الحساب.",
@@ -98,14 +99,23 @@ def _numeric(result):
     return out
 
 
-def _ties(result, value, tolerance, percent, words, shares=(), points=(), fractions=()):
+def _ties(result, value, tolerance, percent, words, shares=(), points=(), fractions=(), counts=None, names=()):
     """[(words, [(row, column position), ...])] for one number: the plainest source found, in this order: one cell,
-    the row count, a total, a share of a total, a change or a difference between rows the card's check compares.
+    the row count of the result, a total, a share of a total, a change or a difference between rows the card's check
+    compares, and last a count of rows the card knows of.
     A plainer source found stops the search, so a coincidence between two far rows never hides the cell itself.
     shares, points: the positions of the columns the card's own check takes for percentages, and those of them that
     are percentages as written (steps.percent_columns, steps.percent_points). A percentage is tied to a cell only in
-    such a column: the label follows the same rule as the check, so 40% is never "the cell 40.0 of temperature"."""
-    columns = _numeric(result)
+    such a column: the label follows the same rule as the check, so 40% is never "the cell 40.0 of temperature".
+    names: the positions of the columns that are names written in digits (an identifier of the table, taken as it
+    is). Such a column holds no measurement, so no number is said to come from it, as a cell, a total or a
+    difference: "20,000 rows" is not "the cell 19,603 of id". A number that is one of its identifiers ("order 1042")
+    is left as checked, with no calculation looked for.
+    counts: {a count of rows: its words}: the rows of a long result before it was cut for drawing, and of the table.
+    A number nothing in the result accounts for, and that is one of them, is said to be that count."""
+    everything = _numeric(result)
+    columns = [entry for entry in everything if entry[0] not in names]
+    count = None if percent or value != round(value) else (counts or {}).get(int(value))
     found = []
     for position, name, numbers in columns:                     # one cell (a percentage may already be in a column, as 24.3 or 0.243)
         values = numbers.to_numpy()
@@ -136,6 +146,8 @@ def _ties(result, value, tolerance, percent, words, shares=(), points=(), fracti
                                                     column=_name(name)), [(int(row), position)]))
     if found:
         return found
+    if not percent and count is None and any((numbers.to_numpy() == value).any() for position, _, numbers in everything if position in names):
+        return []                                               # the identifier itself, said in the words ("order 1042"): no sum to look for
     rows = list(range(len(result))) if len(result) <= PAIRED_ROWS else list(range(PAIRED_ROWS)) + list(range(len(result) - 3, len(result)))
     for position, name, numbers in columns:
         values = numbers.to_numpy()
@@ -153,7 +165,49 @@ def _ties(result, value, tolerance, percent, words, shares=(), points=(), fracti
             if not percent and a > b and abs((a - b) - value) <= tolerance:
                 found.append((words["difference"].format(**dict(zip(("a", "b"), _plain_numbers(a, b))), column=_name(name)),
                               [(a_row, position), (b_row, position)]))
+    if not found and count is not None:
+        return [(count, [])]
     return found
+
+
+def _row_counts(card, words):
+    """{a count of rows: the words for it}: the rows of the result (all of them, when a long result was cut for
+    drawing and every row was counted) and the rows of the table. The result's own count is said first when the two
+    are the same number. A number the query itself writes, or a name in the result holds, is left out."""
+    facts = getattr(card, "facts", None) or {}
+    found = {}
+    for number, say in ((len(card.result), "rows"),
+                        (facts.get("rows_before_cut") if facts.get("result_cut") and facts.get("whole_result") else None, "rows"),
+                        (facts.get("rows_in_result"), "rows"), (facts.get("rows_in_table"), "table_rows")):
+        if isinstance(number, (int, np.integer)) and not isinstance(number, bool) and number > 0:
+            found.setdefault(int(number), words[say])
+    for number in _written_elsewhere(card):                     # "more than 100 units" over WHERE units > 100, or "Route 66":
+        found.pop(number, None)                                 # the number has another reading, so no count is claimed
+    return found
+
+
+def _written_elsewhere(card):
+    """The whole numbers written in the card's query and inside the text values of its result."""
+    found = {int(n) for n in re.findall(r"\d{1,15}", str(getattr(card, "sql", None) or ""))}
+    for position in range(card.result.shape[1]):
+        series = card.result.iloc[:, position]
+        if series.dtype == object or pd.api.types.is_string_dtype(series):
+            for value in series.dropna().head(ROWS_READ_FOR_NAMES):
+                if isinstance(value, str):
+                    found.update(int(n) for n in re.findall(r"\d{1,15}", value))
+    return found
+
+
+def _name_columns(card, result):
+    """The positions of the result's columns that are names written in digits: an identifier of the table that the
+    query takes as it is (kept with the card when its result is made, see steps.told)."""
+    try:
+        from .steps import told
+        kept = told(card).get("name_columns")
+    except Exception:
+        return set()
+    kept = {str(name) for name in kept} if isinstance(kept, (list, tuple)) else set()
+    return {position for position, column in enumerate(result.columns) if str(column) in kept and list(result.columns).count(column) == 1}
 
 
 def _is_year(written, value, percent):
@@ -181,6 +235,7 @@ def sources(card):
         shares, points, fractions = percent_columns(card), percent_points(card), percent_fractions(card)
     except Exception:                                       # a card with no query to read: as the check does then, by name
         shares, points, fractions = {c for c in range(result.shape[1]) if _named_share(result.columns[c])}, set(), set()
+    counts, names = _row_counts(card, words), _name_columns(card, result)
     out = []
     for written, value, tolerance, percent in numbers_in(card.text):
         if written in unchecked:
@@ -190,7 +245,7 @@ def sources(card):
             out.append({"written": written, "kind": "free", "say": "", "cells": []})
             continue
         try:
-            ties = _ties(result, value, tolerance, percent, words, shares, points, fractions)
+            ties = _ties(result, value, tolerance, percent, words, shares, points, fractions, counts, names)
         except Exception:                                   # the marks are a help for the reader: they never stop a card showing
             ties = []
         if _is_year(written, value, percent):               # a year is marked only when it is a value in the result;

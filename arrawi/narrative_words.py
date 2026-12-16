@@ -56,6 +56,8 @@ Make the items read as one text:
   currency. Say "about" (نحو، حوالي) only before a rounded number, never before one written out in full.
 - A title, a subtitle or the author's own words put into another language keep exactly the numbers they had.
 - Use one word for one thing: the same Arabic word for the same category in every item.
+- The name of a place, a person, a branch or a company stays exactly as the card or its result writes it, in the same
+  letters, in a translation as well. Never respell it in another alphabet.
 - Never add a claim the cards do not support: no causes, no forecasts, no advice.
 - Always write digits as 1, 2, 3, never as ١ ٢ ٣. Plain words: no marks such as ** or ==.
 - Do not mention cards, charts, queries, tables or columns. Write for a reader who sees only the page.
@@ -196,7 +198,7 @@ def _leaning(title, text):
     said = numbers_in(text or "")
     numbers = [(written, value, tolerance) for written, value, tolerance, percent in numbers_in(title or "")
                if not written_like_a_year(written, value, percent)]
-    if not numbers or any(abs(value - other) <= max(tolerance, other_tolerance)
+    if not numbers or any(abs(abs(value) - abs(other)) <= max(tolerance, other_tolerance)    # "fell 6.7%" over "a change of -6.7%"
                           for _, value, tolerance in numbers for _, other, other_tolerance, _ in said):
         return []
     return list(dict.fromkeys(written for written, _, _ in numbers))
