@@ -508,6 +508,92 @@ def test_the_data_type_is_told_as_the_kind_of_the_column_and_not_as_words():
     assert "- license_number: The licence.\n" in writer + "\n" and "identifier" in next(l for l in analyst.split("\n") if l.startswith("- license_number"))
 
 
+CODES = pd.DataFrame({"status": ["A", "A", "R"], "region": ["A", "R", "R"], "fee": [10, 20, 30]})
+CODEBOOK = {"status": {"description": "Outcome of the application.", "values": {"A": "Approved", "R": "Rejected"}},
+            "region": {"description": "Emirate of the applicant.", "values": {"A": "Ajman", "R": "Ras Al Khaimah"}}}
+OF_STATUS, OF_REGION = "A: Approved, R: Rejected", "A: Ajman, R: Ras Al Khaimah"
+
+
+def means(sql, documentation=CODEBOOK, reopen=None):
+    """What the writer is told the result's columns mean, as lines."""
+    table = arrawi.Table(CODES, documentation=documentation)
+    model = StandIn()
+    arrawi.use(model=model)
+    card = table.ask("What happened?", sql=sql)
+    if reopen is not None:                                              # saved, opened again with no table, and worded again
+        card.save(str(reopen / "card.json"))
+        model.sent.clear()
+
+        def in_arabic(system, message, form, step=None):
+            model.sent.append((step, message))
+            return {"title": "الطلبات", "subtitle": "", "text": "هناك بعض الطلبات.", "highlight": None, "unit": None}
+        arrawi.use(model=in_arabic)
+        arrawi.Card.load(str(reopen / "card.json")).reword(answer_in="ar")
+    message = model.all("writer")
+    return message.split("What the result's columns mean:")[1].split("\n\n")[0].strip().split("\n") if "columns mean:" in message else []
+
+
+@pytest.mark.parametrize("reopened", [False, True], ids=["as asked", "saved and opened again"])
+@pytest.mark.parametrize("sql,expected,never", [
+    ("SELECT status, COUNT(*) AS n FROM data GROUP BY status", [f"- status: Outcome of the application. values: {OF_STATUS}"], OF_REGION),
+    ("SELECT status AS outcome, COUNT(*) AS n FROM data GROUP BY status", [f"- outcome (the column status of the table): Outcome of the application. values: {OF_STATUS}"], OF_REGION),
+    ("SELECT status AS region, COUNT(*) AS n FROM data GROUP BY status", [f"- region (the column status of the table): Outcome of the application. values: {OF_STATUS}"], OF_REGION),
+    ("WITH w AS (SELECT status AS region FROM data) SELECT CAST(region AS VARCHAR) AS region, COUNT(*) AS n FROM w GROUP BY 1",
+     [f"- region (the column status of the table): Outcome of the application. values: {OF_STATUS}"], OF_REGION),
+    ("SELECT region AS status, status AS region FROM data", [f"- status (the column region of the table): Emirate of the applicant. values: {OF_REGION}",
+                                                             f"- region (the column status of the table): Outcome of the application. values: {OF_STATUS}"], None),
+    ("SELECT COUNT(*) AS status FROM data", [], "Approved"),                                       # a count called status is a count
+    ("SELECT region, COUNT(status) AS status FROM data GROUP BY region", [f"- region: Emirate of the applicant. values: {OF_REGION}"], "Approved"),
+    ("SELECT status || region AS status FROM data", [], "Approved"),                               # worked out from two columns
+    ("SELECT MAX(status) AS last, COUNT(*) AS n FROM data", [f"- last (worked out from the column status of the table): Outcome of the application. values: {OF_STATUS}"], OF_REGION),
+    ("SELECT status AS code, region AS code FROM data", "each by its own source", None),           # one name given twice
+    ("SELECT status AS region FROM data UNION ALL SELECT region FROM data", [], "Approved"),       # the sides do not agree
+    ("SELECT status AS region FROM data WHERE fee > 10 UNION ALL SELECT status FROM data WHERE fee <= 10",
+     [f"- region (the column status of the table): Outcome of the application. values: {OF_STATUS}"], OF_REGION),
+    ("SELECT * FROM data", [f"- status: Outcome of the application. values: {OF_STATUS}", f"- region: Emirate of the applicant. values: {OF_REGION}"], None),
+])
+def test_the_writer_is_told_what_a_column_means_by_where_it_comes_from_not_by_its_name(sql, expected, never, reopened, tmp_path):
+    found = means(sql, reopen=tmp_path if reopened else None)
+    if expected == "each by its own source":
+        assert len(found) == 2 and "(the column status of the table)" in found[0] and OF_STATUS in found[0] and OF_REGION not in found[0]
+        assert "(the column region of the table)" in found[1] and OF_REGION in found[1] and OF_STATUS not in found[1]
+        return
+    assert found == expected, sql
+    assert never is None or never not in "\n".join(found)
+
+
+FEES = {"status": "Outcome.", "fee": "Fee paid, in AED."}
+
+
+@pytest.mark.parametrize("expression,told", [
+    ("SUM(fee) AS fee", "- fee (worked out from the column fee of the table): Fee paid, in AED."),     # the commonest query of all
+    ("SUM(fee) AS total", "- total (worked out from the column fee of the table): Fee paid, in AED."),
+    ("ROUND(AVG(fee), 1) AS typical", "- typical (worked out from the column fee of the table): Fee paid, in AED."),
+    ("MEDIAN(CAST(fee AS DOUBLE)) AS middle", "- middle (worked out from the column fee of the table): Fee paid, in AED."),
+    ("COUNT(fee) AS fee", None), ("COUNT(*) AS fee", None), ("COUNT(DISTINCT fee) AS fee", None),      # a count is a count
+    ("SUM(fee) / COUNT(*) AS fee", None), ("SUM(fee * 2) AS fee", None), ("SUM(fee) FILTER (WHERE fee > 10) AS fee", None),
+    ("SUM(fee) + SUM(fee) AS fee", None), ("SUM(LENGTH(status)) AS fee", None), ("100.0 * SUM(fee) / SUM(SUM(fee)) OVER () AS fee", None),
+])
+def test_an_amount_of_one_column_is_told_what_that_column_means_and_a_count_is_not(expression, told):
+    for sql in (f"SELECT status, {expression} FROM data GROUP BY status",
+                f"WITH w AS (SELECT status, {expression} FROM data GROUP BY status) SELECT * FROM w"):
+        assert means(sql, FEES) == ["- status: Outcome."] + ([told] if told else []), sql
+
+
+def test_documentation_is_found_under_the_columns_exact_name_only():
+    """As everywhere else in Arrawi: an entry under another spelling is one the table says it does not have."""
+    assert means("SELECT status AS s FROM data", {"STATUS": "Wrong.", "status": "Outcome."}) == ["- s (the column status of the table): Outcome."]
+    assert means("SELECT status AS s FROM data", {"STATUS": "Not this table's column."}) == []
+
+
+def test_a_year_in_the_summary_is_written_as_a_year():
+    table = arrawi.Table(pd.DataFrame({"year": [2018, 2020, 2022, 2023], "sales": [1500, 2000, 3000, 4000]}))
+    said = table.describe(stats=True)
+    assert "min 2018, median 2021, max 2023" in said and "2,018" not in said
+    assert "min 1,500" in said                                                                     # other numbers keep their separator
+    assert "median 2020.5" in arrawi.Table(pd.DataFrame({"year": [2020, 2021]})).describe(stats=True)
+
+
 def test_the_wording_of_a_count_of_one_is_singular():
     table = arrawi.Table(pd.DataFrame({"k": [7, 7, 7], "d": pd.to_datetime(["2024-01-01"] * 3), "t": ["a", "a", "a"], "v": [1.5, 2.5, 3.5]}),
                          documentation={"(table)": "Each row is one k (k)"})

@@ -105,7 +105,8 @@ def write(card):
         described = told(card)["documentation"]            # as the table described them when the result was made
         for column in card.result.columns:
             if described.get(str(column)):
-                documented.append(f"- {column}: {described[str(column)]}")   # the author's words in full, never cut
+                source = told(card).get("documented_as", {}).get(str(column))     # the author's words in full, never cut
+                documented.append(f"- {column}{f' ({source})' if source else ''}: {described[str(column)]}")
     message = (f"Question: {card.question}\nAnswer in: {LANGUAGE_NAMES[card.answer_in]}\n\nPlan:\n"
                + "\n".join(f"- {line}" for line in card.outline)
                + f"\n\nQuery:\n{card.sql}\n\nResult ({(card.facts.get('rows_before_cut') if card.facts.get('result_cut') else None) or len(card.result):,} rows"
@@ -390,7 +391,7 @@ def sent_to(step, card, described=False):
 # file with another table (given for the next query) never has old numbers explained with the new table's words. A
 # file saved before this was kept has nothing to go by, and says nothing, in place of borrowing.
 def nothing_told():
-    return {"documentation": {}, "date_spans": {}, "years": {}, "year_columns": [], "name_columns": [], "key_columns": [], "code_columns": [], "shape_line": "", "row_line": "", "copies": None, "rows_with_data": None, "kinds": {}, "chart": {}, "numbers": None}
+    return {"documentation": {}, "documented_as": {}, "date_spans": {}, "years": {}, "year_columns": [], "name_columns": [], "key_columns": [], "code_columns": [], "shape_line": "", "row_line": "", "copies": None, "rows_with_data": None, "kinds": {}, "chart": {}, "numbers": None}
 
 
 _GUESSED_ROW = re.compile(r"One row of the table is one pair of .*$", re.S)
@@ -412,15 +413,13 @@ def told(card):
     found["chart"] = {str(name): entry for name, entry in (for_chart(card) or {}).items() if str(name) in names}
     if table is not None:
         from .shape import shape, writer_lines, writer_row_line
-        documentation = getattr(table, "documentation", None) or {}
-        for column in card.result.columns:
-            entry = documentation.get(column)
-            if isinstance(entry, dict) and _documentation_words(entry):   # all the author wrote, as the analyst reads it
-                found["documentation"][str(column)] = _documentation_words(entry)
+        amounts = []
+        roles = _roles(card, table, amounts)
+        found["documentation"], found["documented_as"] = _documented(card, table, roles, amounts)
         found["date_spans"] = {str(column): [first, last] for column, (first, last) in table.date_spans().items()}
-        found.update(_years_and_names(card, table, table.kinds))
+        found.update(_years_and_names(card, table, table.kinds, roles))
         if not card.context.get("documentation", True):     # and as they read without the documentation (_as_known)
-            alone = _years_and_names(card, table, table._kinds_alone())
+            alone = _years_and_names(card, table, table._kinds_alone(), roles)
             if alone != {key: found[key] for key in alone}:
                 found["sent"] = alone
         found["shape_line"] = writer_lines(table)
@@ -433,8 +432,33 @@ def told(card):
     return found
 
 
-def _years_and_names(card, table, kinds):
-    roles = _roles(card, table)
+def _documented(card, table, roles, amounts):
+    """(words, sources) for the writer: what the author wrote about each column of the result, found by the column
+    of the table it comes from and never by the name the query gives it. status AS region is told what status
+    means, under the label region; COUNT(*) AS status is a count and is told nothing. A column is described when
+    its values are the table column's own (as they are, or some of them: MAX), or when it is an amount of that one
+    column in its own unit (its total, its average: SUM(sales) AS total). Should the result ever hold two columns
+    under one name from different columns, neither is described.
+    sources: {result column: how it comes from the table's column}, where it is not that column under its own name."""
+    documentation, described, sources = getattr(table, "documentation", None) or {}, {}, {}
+    for column, role, amount in zip(card.result.columns, roles, amounts):
+        as_it_is = role.source if role.picked or role.kept else None
+        source = as_it_is if as_it_is is not None else amount
+        entry = documentation.get(source) if source is not None else None
+        said = "" if as_it_is is not None and str(source).lower() == str(column).lower() else \
+            f"the column {source} of the table" if as_it_is is not None and role.kept else f"worked out from the column {source} of the table"
+        described.setdefault(str(column), []).append((source, said, _documentation_words(entry) if isinstance(entry, dict) else ""))
+    words = {}
+    for column, found in described.items():
+        if len({source for source, _, _ in found}) == 1 and found[0][2]:
+            words[column] = found[0][2]
+            if found[0][1]:
+                sources[column] = found[0][1]
+    return words, sources
+
+
+def _years_and_names(card, table, kinds, roles=None):
+    roles = _roles(card, table) if roles is None else roles
     sources = [role.source if role.kept else None for role in roles]
     names, keys = _name_columns(card, table, kinds, roles)
     years = [str(column) for column, role in zip(card.result.columns, roles)               # a column of years of the table, as it is or
@@ -466,28 +490,37 @@ def _a_star(tree):
     return tree is not None and any(not isinstance(found.parent, exp.Func) for found in tree.find_all(exp.Star))
 
 
-def _roles(card, table):
+def _roles(card, table, amounts=None):
     """For each column of the result, what it is as the query hands it on from the table (lineage.Role): the table's
     column it is, taken as it is (id, id AS ref, CAST(id AS BIGINT), through a WITH or a query in FROM), whether a
     query on its way groups by it, and whether it is the year of a date. Each is followed from where it stands in the
     result, so two columns the query gave one name (sales AS choice, id AS choice) are told apart; a column of
-    SELECT * is found by its name. A query that cannot be followed is read at its own level only."""
-    from .lineage import Role, role, trace
+    SELECT * is found by its name. A query that cannot be followed is read at its own level only.
+    amounts: a list to fill, for each column, with the one column of the table it is an amount of (lineage.amount_of:
+    SUM(sales) AS total), or None."""
+    from .lineage import Role, amount_of, columns_listed, role, trace
     tree = _parsed(card)
     found, top_star = [], False
+    try:                                # a star's columns have a place only when the reader's list of columns is the result's own
+        listed, own_names = columns_listed(card.sql, table) if card.sql else None, [str(c).lower() for c in card.result.columns]
+        starred = listed is not None and len(listed) == len(own_names) and all(a is None or a == b for a, b in zip(listed, own_names))
+    except Exception:
+        starred = False
     try:
         own = _grouped_by(tree)
     except Exception:
         own = None
     for position, column in enumerate(card.result.columns):
-        followed = None
+        followed, amount = None, None
         try:
             if card.sql:
                 top_star = isinstance(tree, sqlglot_select()) and any(e.is_star for e in tree.expressions)
                 if top_star and list(card.result.columns).count(column) == 1:   # a column of SELECT * has no place of its
-                    followed = role(card.sql, table, str(column))               # own in the query: it is found by its name
+                    asked = (str(column), None, False)                          # own in the query: it is found by its name
                 else:
-                    followed = role(card.sql, table, f"arrawi no such name {position}", position)
+                    asked = (f"arrawi no such name {position}", position, starred)
+                followed = role(card.sql, table, *asked)
+                amount = amount_of(card.sql, table, *asked) if amounts is not None and followed is not None else None
             else:
                 source = {str(c).lower(): c for c in table.columns}.get(str(column).lower())
                 followed = Role(source=source, kept=source is not None, picked=source is not None)
@@ -504,6 +537,8 @@ def _roles(card, table):
             grouped = source is not None and own is not None and (own["all"] or str(column).lower() in own["names"] or position in own["positions"])
             followed = Role(source=source, kept=source is not None, picked=source is not None, grouped=grouped)
         found.append(followed)
+        if amounts is not None:
+            amounts.append(amount)
     return found
 
 

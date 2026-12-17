@@ -434,7 +434,8 @@ class Table:
                 if facts["empty_share"] >= 0.005:
                     parts.append(f"empty on {facts['empty_share']:.0%} of rows")
                 if kind == "number":                # only what is known: a column with no values has no lowest, middle or highest
-                    known = [f"{word} {_number(facts[word])}" for word in ("min", "median", "max") if facts.get(word) is not None]
+                    plain = held is not None and held[0] == "year"       # a year is written as a year: 2018, never 2,018
+                    known = [f"{word} {_year(facts[word]) if plain else _number(facts[word])}" for word in ("min", "median", "max") if facts.get(word) is not None]
                     if known:
                         parts.append(", ".join(known))
                 elif "min" in facts:
@@ -737,6 +738,14 @@ def number_for_model(value):
     if abs(number) >= 10000:
         return f"{number:.2f}".rstrip("0").rstrip(".")
     return numpy.format_float_positional(number, precision=6, unique=True, fractional=False, trim="-")
+
+
+def _year(value):
+    """A year of the table's summary: 2018; the middle of two years keeps its half (2018.5)."""
+    try:
+        return number_for_model(value)
+    except (TypeError, ValueError):
+        return str(value)
 
 
 def _number(value):

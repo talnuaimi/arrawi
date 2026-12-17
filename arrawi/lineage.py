@@ -72,10 +72,11 @@ def _read(sql, table_name, columns):
 
 
 @functools.lru_cache(maxsize=512)
-def _top(sql, table_name, columns, name, position):
+def _top(sql, table_name, columns, name, position, starred=False):
     """The result column as the start of its tree of steps, or None when the query cannot be followed. A column is
     found by its name; one the query did not name, or named twice, is found by where it stands. A query of several
-    sides (UNION) names its columns as its first side does."""
+    sides (UNION) names its columns as its first side does. Where a side takes columns with a star, a place is
+    trusted only when the caller has seen that the columns the reader lists are the result's own (starred)."""
     read = _read(sql, table_name, columns)
     if read is None:
         return None
@@ -87,7 +88,7 @@ def _top(sql, table_name, columns, name, position):
         pass
     try:
         chosen = scope.expression.selects
-        if position is None or position >= len(chosen) or star or not isinstance(chosen[position], exp.Alias):
+        if position is None or position >= len(chosen) or (star and not starred) or not isinstance(chosen[position], exp.Alias):
             return None
         given, was = f"arrawi_column_{position}", chosen[position].args["alias"]
         with _ONE_AT_A_TIME:
@@ -219,17 +220,60 @@ class Role:
         self.within = within                                # for a joined column, the grouped query it comes from
 
 
-def role(sql, table, name, position=None):
-    """The Role of one result column, or None when the query cannot be followed."""
+def role(sql, table, name, position=None, starred=False):
+    """The Role of one result column, or None when the query cannot be followed. starred: see _top."""
     if not sql or table is None:
         return None
-    return _role(str(sql).strip().rstrip(";"), str(table.name), tuple(str(c) for c in table.columns), str(name), position)
+    return _role(str(sql).strip().rstrip(";"), str(table.name), tuple(str(c) for c in table.columns), str(name), position, bool(starred))
+
+
+_STILL_ITS_AMOUNT = tuple(kind for kind in (getattr(exp, name, None) for name in (
+    "Alias", "Paren", "Cast", "TryCast", "Round", "Abs", "Avg", "Min", "Max", "Sum", "Median", "Quantile", "PercentileCont",
+    "PercentileDisc", "AnyValue", "First", "Last", "Floor", "Ceil", "Column", "Identifier", "DataType", "Literal")) if kind)
+
+
+def amount_of(sql, table, name, position=None, starred=False):
+    """The one column of the table a result column is an amount of, in that column's own unit: its total, its average,
+    its middle, its highest, rounded or retyped, through any number of inner queries (SUM(sales) AS total is an
+    amount of sales). None for anything else: a count, a sum of two columns, a ratio, a column times a number."""
+    if not sql or table is None:
+        return None
+    known = {str(c).lower(): str(c) for c in table.columns}
+    with _ONE_AT_A_TIME:
+        node = _top(str(sql).strip().rstrip(";"), str(table.name), tuple(str(c) for c in table.columns), str(name), position, bool(starred))
+        while node is not None:
+            if isinstance(node.expression, exp.Table):
+                return known.get(str(node.name).split(".")[-1].strip('"').lower())
+            if len(node.downstream) != 1 or isinstance(node.source, _SETS):
+                return None
+            parts = list(node.expression.walk())
+            parts = [part[0] if isinstance(part, tuple) else part for part in parts]       # older versions walk in triples
+            if any(not isinstance(part, _STILL_ITS_AMOUNT) for part in parts) or sum(isinstance(part, exp.Column) for part in parts) != 1:
+                return None
+            node = node.downstream[0]
+    return None
+
+
+def columns_listed(sql, table):
+    """The names of the result's columns as the reader lists them, every star written out (SELECT * FROM t is the
+    table's columns in order), in small letters; None for a column the query gave no name. None when the query
+    cannot be read or a star could not be written out."""
+    if not sql or table is None:
+        return None
+    read = _read(str(sql).strip().rstrip(";"), str(table.name), tuple(str(c) for c in table.columns))
+    if read is None:
+        return None
+    with _ONE_AT_A_TIME:
+        if any(e.is_star for side in _sides(read[0]) for e in getattr(side, "expressions", [])):
+            return None
+        chosen = read[1].expression.selects
+        return [None if not isinstance(e, exp.Alias) or str(e.alias).startswith("_col_") else str(e.alias).lower() for e in chosen]
 
 
 @functools.lru_cache(maxsize=512)
-def _role(sql, table_name, columns, name, position=None):
+def _role(sql, table_name, columns, name, position=None, starred=False):
     with _ONE_AT_A_TIME:
-        node = _top(sql, table_name, columns, name, position)
+        node = _top(sql, table_name, columns, name, position, starred)
         if node is None:
             return None
         return _followed(node, {c.lower(): c for c in columns}, Role(kept=True, picked=True), False)

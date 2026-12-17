@@ -135,6 +135,12 @@ Changed
   full, however long (they were cut at 400 characters).
 - The step that writes the words gets a column's notes and any other field of its documentation, as the step that
   writes the query does; a field of your own is sent under its own name (`source: the register`).
+- The step that writes the words is told what a column means by the column of the table it comes from, never by
+  the name the query gives it: `status AS region` gets what the documentation says of `status`, shown as "region
+  (the column status of the table)"; `COUNT(*) AS status` is a count and gets nothing. A total or an average of
+  one column (`SUM(fee) AS total`) gets that column's documentation, marked "worked out from the column fee".
+- `SELECT *` on the sides of a `UNION` is read like the same columns written out.
+- A year in the table's summary is written as a year (2018, not 2,018).
 
 For developers
 - Tests run on every push: Python 3.10 to 3.13, the lowest library versions, and the built package installed alone.

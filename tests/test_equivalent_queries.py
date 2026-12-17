@@ -148,6 +148,19 @@ CASES = [
       f"SELECT a.customer_id, a.region, a.revenue FROM ({BY_BOTH}) a, (SELECT 1 AS one) b ORDER BY 1, 2",
       f"SELECT a.customer_id, a.region, a.revenue FROM ({BY_BOTH}) a JOIN ({BY_BOTH}) b ON a.customer_id = b.customer_id AND a.region = b.region ORDER BY 1, 2"],
      "Revenue per customer and region was 7.", "The gap between the customers is 200."),
+    ("every column taken with a star, from two sides", BRANCHES,
+     ["SELECT id, sales FROM t WHERE id < 200 UNION ALL SELECT id, sales FROM t WHERE id >= 200 ORDER BY 1",
+      "SELECT * FROM t WHERE id < 200 UNION ALL SELECT * FROM t WHERE id >= 200 ORDER BY 1",
+      "SELECT * FROM t WHERE id < 200 UNION ALL SELECT id, sales FROM t WHERE id >= 200 ORDER BY 1",
+      "SELECT t.* FROM t WHERE id < 200 UNION ALL SELECT * FROM (SELECT * FROM t) AS u WHERE id >= 200 ORDER BY 1",
+      "WITH u AS (SELECT * FROM t WHERE id < 200 UNION ALL SELECT * FROM t WHERE id >= 200) SELECT * FROM u ORDER BY 1",
+      "(SELECT * FROM t WHERE id < 200 UNION ALL SELECT * FROM t WHERE id >= 200 ORDER BY 1)"],
+     "Revenue was 1,680.", "Revenue was 460."),
+    ("a year taken with a star, from two sides", {"year": [2019, 2019], "units": [18, 24]},
+     ["SELECT year, units FROM t WHERE units < 20 UNION ALL SELECT year, units FROM t WHERE units >= 20 ORDER BY 2",
+      "SELECT * FROM t WHERE units < 20 UNION ALL SELECT * FROM t WHERE units >= 20 ORDER BY 2",
+      "SELECT * FROM (SELECT * FROM t WHERE units < 20 UNION ALL SELECT * FROM t WHERE units >= 20) ORDER BY 2"],
+     "In 2019, units reached 24.", "In 2020, units reached 24."),
 ]
 SPELLINGS = [(name, frame, queries[0], other, good, bad) for name, frame, queries, good, bad in CASES for other in queries[1:]]
 
@@ -317,6 +330,24 @@ def test_readers_in_several_threads_get_the_same_answers():
     readers = [threading.Thread(target=read, args=(n % 2 == 0,)) for n in range(4)]
     [r.start() for r in readers], [r.join() for r in readers]
     assert wrong == []
+
+
+@pytest.mark.parametrize("sql,key", [
+    ("SELECT * FROM t WHERE code = 1 UNION ALL SELECT * FROM t WHERE code > 1", False),            # number repeats in the table: a measure by its name
+    ("SELECT sales, code, number FROM t UNION ALL SELECT * FROM t", False),                        # the sides give different columns at each place
+    ("SELECT * EXCLUDE (code) FROM t UNION ALL SELECT number, sales FROM t", False),
+])
+def test_a_star_on_a_side_of_a_union_claims_nothing_the_named_columns_would_not(sql, key):
+    told = keys(NUMBERS, sql)
+    assert ("number" in told["key_columns"]) == key and told["year_columns"] == [], sql
+
+
+def test_a_star_the_reader_cannot_write_out_is_given_no_place():
+    table = arrawi.Table(pd.DataFrame(BRANCHES), name="t")
+    assert lineage.columns_listed("SELECT COLUMNS('.*') FROM t", table) is None or len(lineage.columns_listed("SELECT COLUMNS('.*') FROM t", table)) != 2
+    assert lineage.columns_listed("SELECT * FROM t UNION ALL SELECT * FROM t", table) == ["id", "sales"]
+    assert lineage.role("SELECT * FROM t UNION ALL SELECT * FROM t", table, "arrawi no such name 0", 0) is None           # not without the caller's word
+    assert lineage.role("SELECT * FROM t UNION ALL SELECT * FROM t", table, "arrawi no such name 0", 0, True).source == "id"
 
 
 def test_a_wide_query_is_read_once_for_all_its_columns():
