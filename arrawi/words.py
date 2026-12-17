@@ -81,6 +81,8 @@ ABOUT_EN = _alternatives(WORDS["numbers"]["about_before_a_number"]["en"])
 ABOUT_AR = _alternatives(WORDS["numbers"]["about_before_a_number"]["ar"])
 YEAR_CONTEXT = {lang: [str(w).lower() for w in listed] for lang, listed in WORDS["numbers"]["year_context"].items()}
 YEAR_CONTEXT_OF = {str(w).lower() for w in WORDS["numbers"]["year_context_of"]}
+YEAR_CONTEXT_AFTER, YEAR_PART_OF, YEAR_PARTS, YEAR_PART_ORDER = ([str(w).lower() for w in WORDS["numbers"][key]]
+                                                                for key in ("year_context_after", "year_part_of", "year_parts", "year_part_order"))
 BETWEEN_YEARS = {str(w).lower() for listed in WORDS["numbers"]["between_years"].values() for w in listed}
 IDENTIFIER_TYPES = {str(w).lower() for w in WORDS["numbers"]["identifier_types"]}
 BEFORE_A_YEAR = {str(w).lower() for words in WORDS["numbers"]["before_a_year"].values() for w in words}

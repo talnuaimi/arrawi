@@ -2,6 +2,7 @@
 The writer writes the title, subtitle and text from the result; code checks every number and the length.
 Each step changes the card it is given. Card.requery and Card.reword call them again."""
 import re
+from numbers import Real
 
 import pandas as pd
 
@@ -118,7 +119,7 @@ def write(card):
         card.log.append(record)
         card.title, card.subtitle, card.text = (tidy(str(reply.get(k) or "").strip(), card) for k in ("title", "subtitle", "text"))
         card.highlight, card.unit = None, _text_or_none(reply.get("unit"))   # nothing is highlighted unless you ask: redraw(highlight=...)
-        problems = word_problems(card)
+        problems = word_problems(card, sent_only=True)     # asked again only for what it could know (see word_problems)
         if not problems:
             break
         message += "\nYour last answer could not be used: " + " ".join(for_model(problems, card)) + "\nWrite it again.\n"
@@ -131,7 +132,7 @@ def write(card):
         card.log.append(record)
         card.title, card.subtitle, card.text = (tidy(str(reply.get(k) or "").strip(), card) for k in ("title", "subtitle", "text"))
         card.unit = _text_or_none(reply.get("unit"))
-        problems = word_problems(card)
+        problems = word_problems(card, sent_only=True)
         if has(problems, "empty"):
             raise ArrawiProblem("the model gave no text to answer with, in three tries. "
                                 "Try again; if it keeps happening, try another model with arrawi.use(model=...).")
@@ -140,6 +141,8 @@ def write(card):
                                 "Try again; if it keeps happening, try another model with arrawi.use(model=...).")
     if card.unit and money_problems((card.unit,), card):   # a currency the data does not name never goes on the chart's numbers
         card.unit = None
+    if told(card).get("sent"):                             # the lines the author reads come from everything the table knows
+        problems = word_problems(card)
     problems = _within_words(card, problems)
     card.checks = [c for c in card.checks if code_of(c) not in WORD_CODES]      # found again by their codes (checks.CODES)
     card.checks += problems
@@ -252,18 +255,27 @@ def data_says(card, sent_only=False):
     return " ".join(parts)
 
 
-def missing_numbers(text, card, more=(), more_percent=(), years=True, counts=True):
+def missing_numbers(text, card, more=(), more_percent=(), years=True, counts=True, sent_only=False):
     """The numbers in the text that the card's result and facts do not account for, as written. more: other plain
     numbers the text may use; more_percent: other percentages it may use, as percentages only.
     years=False: without the years the rows cover, to see which numbers pass only as such a year.
-    counts=False: without the counts of rows, to see which numbers pass only as such a count."""
+    counts=False: without the counts of rows, to see which numbers pass only as such a count.
+    sent_only: as the model could know it (see _as_known).
+
+    The rows kept of a longer result are not a count of the data: "covers 10,000 records" is wrong of 25,000. The
+    words may say how many are shown only beside the number there are ("10,000 of the 25,000 rows")."""
     asked = [n for n in _asked_numbers(card) if not _like_a_year(n)]
-    result, names = _measured(card)
-    return unsourced_numbers(text, result, extra_numbers(card, counts=counts) + asked + list(more), counts=asked,
+    result, names = _measured(card, sent_only)
+    known, cut = _as_known(card, sent_only), bool(card.facts.get("result_cut"))
+    shown = []
+    if cut and counts and card.facts.get("rows_before_cut") and any(
+            value == card.facts["rows_before_cut"] and not percent for _, value, _, percent in numbers_in(text or "")):
+        shown = [card.facts.get("rows_kept", len(card.result))]
+    return unsourced_numbers(text, result, extra_numbers(card, counts=counts, sent_only=sent_only) + asked + list(more) + shown, counts=asked,
                              totals=[card.facts.get("rows_in_table"), card.facts.get("rows_used"), _rows_with_data(card)] if counts else [],
                              percent_columns=percent_columns(card), percent_points=percent_points(card), extra_percent=more_percent,
-                             percent_fractions=percent_fractions(card), years=covered_years(card) if years else (),
-                             exact=names + exact_years(card), sample=bool(card.facts.get("result_cut")))
+                             percent_fractions=percent_fractions(card), years=covered_years(card, sent_only) if years else (),
+                             exact=names + exact_numbers(card, sent_only), sample=cut, dated=bool(known.get("dated")))
 
 
 def _like_a_year(number):
@@ -271,14 +283,22 @@ def _like_a_year(number):
     return float(number).is_integer() and FIRST_YEAR <= number <= LAST_YEAR
 
 
-def exact_years(card):
-    """Years the query itself names (WHERE year = 2019) and the years its date columns span: the words may say them
-    as they are. Never rounded: "in 2020" is not 2019 said loosely, as "about 2,000 units" may be 1,998."""
+def exact_numbers(card, sent_only=False):
+    """Numbers the words may say as they are and in no rounded form. Years the query itself names (WHERE year =
+    2019) and the years its date columns span: "in 2020" is not 2019 said loosely, as "about 2,000 units" may be
+    1,998. Every number written inside a text value ("summer 2025", "Route 66", a code kept as text): it is part of
+    a name. And the lowest and highest identifier of a result too long to keep whole, which the writer is given
+    (_summary_of): counted by the database over every row, so true even when their rows are not among those kept."""
     found = [int(n) for n in re.findall(r"\d{1,9}", card.sql or "") if _like_a_year(int(n))]
-    for column in (card.result.columns if card.result is not None else ()):     # and a year inside a name: "summer 2025"
+    for column in (card.result.columns if card.result is not None else ()):
         if _is_text(card.result[column]):
             for value in card.result[column].dropna().astype(str).head(5000):
-                found += [int(n) for n in re.findall(r"\d{1,9}", value) if _like_a_year(int(n))]
+                found += [int(n) for n in re.findall(r"\d{1,18}", value)]
+    names = {str(card.result.columns[position]) for position in name_positions(card, sent_only)} if card.result is not None else set()
+    for column, facts in ((card.facts.get("whole_result") or {}).items() if card.facts.get("result_cut") else ()):
+        if str(column) in names and isinstance(facts, dict):
+            found += [int(v) for v in (facts.get("lowest"), facts.get("highest"))
+                      if isinstance(v, Real) and not isinstance(v, bool) and float(v).is_integer()]
     for first, last in told(card)["date_spans"].values():
         try:
             found += list(range(int(str(first)[:4]), int(str(last)[:4]) + 1))[:MOST_YEARS]
@@ -364,7 +384,7 @@ def sent_to(step, card, described=False):
 # file with another table (given for the next query) never has old numbers explained with the new table's words. A
 # file saved before this was kept has nothing to go by, and says nothing, in place of borrowing.
 def nothing_told():
-    return {"documentation": {}, "date_spans": {}, "years": {}, "name_columns": [], "key_columns": [], "shape_line": "", "rows_with_data": None, "kinds": {}, "chart": {}, "numbers": None}
+    return {"documentation": {}, "date_spans": {}, "years": {}, "dated": False, "name_columns": [], "key_columns": [], "shape_line": "", "rows_with_data": None, "kinds": {}, "chart": {}, "numbers": None}
 
 
 def told(card):
@@ -387,8 +407,11 @@ def told(card):
             if isinstance(entry, dict) and entry.get("description"):
                 found["documentation"][str(column)] = str(entry["description"])
         found["date_spans"] = {str(column): [first, last] for column, (first, last) in table.date_spans().items()}
-        found["years"] = _years_used(card, table)
-        found["name_columns"], found["key_columns"] = _name_columns(card, table)
+        found.update(_years_and_names(card, table, table.kinds))
+        if not card.context.get("documentation", True):     # and as they read without the documentation (_as_known)
+            alone = _years_and_names(card, table, table._kinds_alone())
+            if alone != {key: found[key] for key in alone}:
+                found["sent"] = alone
         found["shape_line"] = writer_lines(table)
         rows = shape(table)
         found["rows_with_data"] = rows["rows_with_data"] if rows["empty_rows"] else None
@@ -396,27 +419,45 @@ def told(card):
     return found
 
 
-def _name_columns(card, table):
+def _years_and_names(card, table, kinds):
+    names, keys = _name_columns(card, table, kinds)
+    return {"years": _years_used(card, table, kinds), "dated": _dated(card, table, kinds), "name_columns": names, "key_columns": keys}
+
+
+def _dated(card, table, kinds):
+    """The data has time in it: a column of years, or a column of dates. Then a year in the words is a year."""
+    if any(held and held[0] == "year" for held in (kinds or {}).values()):
+        return True
+    try:
+        if table.date_spans():
+            return True
+    except Exception:
+        pass
+    return any(pd.api.types.is_datetime64_any_dtype(card.result.iloc[:, position]) for position in range(card.result.shape[1]))
+
+
+def _name_columns(card, table, kinds):
     """(names, keys): the result's columns that are one of the table's identifier columns, taken as it is (id, or
     id AS ref): names written in digits. A column the query works out is never one of them, whatever it is called:
     COUNT(*) AS number is a count. Each column is followed from where it stands in the result, so two columns the
     query gave one name (sales AS choice, id AS choice) are told apart; a column of SELECT * is found by its name.
     names: every such column; no note under a number points at one. keys: those of them the documentation calls an
-    identifier, that are different on every row of the table, or that the query groups by (one row for each value).
-    Only these are kept out of the number check: a column that is an identifier by its name alone and repeats its
-    values (number, zip) may be a measurement, and a total of it stays a number of the data.
-    An ask made without the documentation reads the table without it here too, so the check asks the model for
-    nothing the model was not told."""
+    identifier, that are different on every row of the table, or that the query itself groups its rows by (the
+    result has one row for each value, or for each value with another column: customer by region). Only these are
+    kept out of the number check: a column that is an identifier by its name alone and repeats its values
+    (number, zip) may be a measurement, and a total of it stays a number of the data. A GROUP BY somewhere else in
+    the query (inside a filter) says nothing about the result's rows.
+    kinds: the table's kinds, read with or without its documentation (see _as_known)."""
     import sqlglot
     from sqlglot import exp
     from .lineage import trace
     from .table import quote
-    kinds = table.kinds if card.context.get("documentation", True) else table._kinds_alone()
     try:
         tree = sqlglot.parse_one(str(card.sql).strip().rstrip(";"), read="duckdb") if card.sql else None
-        star, grouped = tree is not None and tree.find(exp.Star) is not None, tree is not None and tree.find(exp.Group) is not None
+        star = tree is not None and any(not isinstance(found.parent, exp.Func) for found in tree.find_all(exp.Star))   # SELECT * or t.*, never COUNT(*)
+        grouped = _grouped_by(tree, exp)
     except Exception:
-        star = grouped = False
+        star, grouped = False, None
     names, keys = [], []
     for position, column in enumerate(card.result.columns):
         try:
@@ -439,23 +480,50 @@ def _name_columns(card, table):
                 f"SELECT COUNT(DISTINCT {quote(source)}) = COUNT({quote(source)}) FROM {table.quoted_name}").fetchone()[0]
         except Exception:
             different = False
-        values = card.result.iloc[:, position].dropna()
-        if different or (grouped and len(values) > 1 and not values.duplicated().any()):
+        if different or (grouped is not None and (grouped["all"] or str(source).lower() in grouped["names"]
+                                                  or (not star and position in grouped["positions"]))):
             keys.append(str(column))
     return names, keys
+
+
+def _grouped_by(tree, exp):
+    """What the query's own SELECT groups its rows by: {"all", "names", "positions"}, or None when it does not group.
+    names: the columns named in its GROUP BY, in small letters; positions: the places in the result of the columns it
+    names there, by their name, their place (GROUP BY 1) or the name the query gave them. Only the SELECT that
+    makes the result's rows: a GROUP BY inside a filter or another part of the query is not read."""
+    if not isinstance(tree, exp.Select) or tree.args.get("group") is None:
+        return None
+    group, selected = tree.args["group"], list(tree.expressions)
+    found = {"all": bool(group.args.get("all")), "names": set(), "positions": set()}
+    given = {str(e.alias).lower(): place for place, e in enumerate(selected) if isinstance(e, exp.Alias)}
+    for key in group.expressions:
+        if isinstance(key, exp.Literal) and key.is_int and 1 <= int(key.this) <= len(selected):
+            place = int(key.this) - 1
+            found["positions"].add(place)
+            taken = selected[place].unalias()
+            if isinstance(taken, exp.Column):
+                found["names"].add(str(taken.name).lower())
+        elif isinstance(key, exp.Column):
+            name = str(key.name).lower()
+            found["names"].add(name)
+            if name in given:
+                found["positions"].add(given[name])
+            found["positions"] |= {place for place, e in enumerate(selected)
+                                   if isinstance(e.unalias(), exp.Column) and str(e.unalias().name).lower() == name}
+    return found
 
 
 MOST_YEARS = 400           # the different years of one column that are read: more than that and nothing is claimed
 
 
-def _years_used(card, table):
+def _years_used(card, table, kinds):
     """{column of years: the years among the rows the query takes}, for the table's columns of years. The words may
     name these as the period the answer covers ("between 2017 and 2019"). Worked out by asking the table, so a year
     with no row, a year another region has, and a year the query's own filter leaves out are not among them. A
     query whose rows cannot be said for certain (see lineage.distinct_values_query) gives nothing."""
     from .kinds import FIRST_YEAR, LAST_YEAR
     found = {}
-    for column, held in (getattr(table, "kinds", None) or {}).items():
+    for column, held in (kinds or {}).items():
         if not held or held[0] != "year" or table.kind(column) != "number":
             continue
         rows = None if card.result is None or card.facts.get("result_cut") else len(card.result)   # all the rows the query gave,
@@ -509,8 +577,13 @@ def _summary_numbers(result, facts=None):
 
 
 def _summary_of(card):
+    """The summary of a long result's number columns, for the writer. Of an identifier only how many there are, the
+    lowest and the highest: no total and no average of names written in digits."""
     lines = []
+    names = {str(card.result.columns[position]) for position in name_positions(card, sent_only=True)}
     for column, facts in _summary_numbers(card.result, card.facts).items():
+        if str(column) in names:
+            facts = {name: value for name, value in facts.items() if name in ("count", "lowest", "highest")}
         lines.append(f"- {column}: " + ", ".join(f"{name} {number_for_model(value)}" for name, value in facts.items()))
     return "\n".join(lines)
 
@@ -545,18 +618,16 @@ def facts_for_writer(card):
     return line + quantity.for_writer(card) + "\n"
 
 
-def extra_numbers(card, counts=True):
+def extra_numbers(card, counts=True, sent_only=False):
     """Numbers the words may use besides the result's own. counts=False leaves out the counts of rows. A year the
-    query names and the years of the date columns are not here: they are said exactly (exact_years)."""
-    extra = [card.facts.get("rows_in_table"), card.facts.get("rows_used"), card.facts.get("rows_in_result")] if counts else []
-    names = {str(card.result.columns[position]) for position in name_positions(card)}
+    query names, the years of the date columns and the numbers inside text values are not here: they are said
+    exactly (exact_numbers). Nor are the rows kept of a longer result (see missing_numbers)."""
+    cut = bool(card.facts.get("result_cut"))
+    extra = [card.facts.get("rows_in_table"), card.facts.get("rows_used")] + ([] if cut else [card.facts.get("rows_in_result")]) if counts else []
+    names = {str(card.result.columns[position]) for position in name_positions(card, sent_only)} if card.result is not None else set()
     if card.sql:                                               # numbers in the query and the table's name: ..._summer2025, WHERE price > 2000000
         extra += [n for n in (int(n) for n in re.findall(r"\d{1,9}", card.sql)) if not _like_a_year(n)]
     if card.result is not None:
-        for column in card.result.columns:                     # numbers inside text values: "summer 2025", "2025/26"
-            if _is_text(card.result[column]):
-                for value in card.result[column].dropna().astype(str).head(5000):
-                    extra += [n for n in (int(n) for n in re.findall(r"\d{1,9}", value)) if not _like_a_year(n)]
         if len(card.result) > ROWS_TO_WRITER:
             for column, facts in _summary_numbers(card.result, card.facts).items():
                 if str(column) not in names:                   # no total or average of identifiers
@@ -568,11 +639,21 @@ def extra_numbers(card, counts=True):
     return extra
 
 
-def covered_years(card):
+def _as_known(card, sent_only=False):
+    """What the table said about the result's years and identifiers (told). sent_only: as it reads without the
+    documentation, when the ask was made with documentation=False. The model is asked to write again only for
+    what it could know: a retry that depends on something it was never sent would change what it writes by the
+    back door. The lines the author reads, and the notes under the numbers, use everything the table knows."""
+    kept = told(card)
+    sent = kept.get("sent") if sent_only else None
+    return {**kept, **sent} if isinstance(sent, dict) else kept
+
+
+def covered_years(card, sent_only=False):
     """The years the rows of the answer cover, from the table's columns of years (see _years_used): a set of whole
     numbers. A saved card that holds anything else there gives nothing."""
     from .kinds import FIRST_YEAR, LAST_YEAR
-    kept = told(card).get("years")
+    kept = _as_known(card, sent_only).get("years")
     found = set()
     for years in (kept.values() if isinstance(kept, dict) else ()):
         if isinstance(years, (list, tuple)) and len(years) <= MOST_YEARS:
@@ -580,20 +661,20 @@ def covered_years(card):
     return found
 
 
-def name_positions(card):
+def name_positions(card, sent_only=False):
     """The positions of the result's columns that are identifiers of the table for certain, taken as they are
     (told["key_columns"], see _name_columns): the columns the number check measures nothing from."""
-    kept = told(card).get("key_columns")
+    kept = _as_known(card, sent_only).get("key_columns")
     kept = {str(name) for name in kept} if isinstance(kept, (list, tuple)) else set()
     columns = [str(c) for c in card.result.columns] if card.result is not None else []
     return {position for position, column in enumerate(columns) if column in kept and columns.count(column) == 1}
 
 
-def _measured(card):
+def _measured(card, sent_only=False):
     """(the result with its identifier columns emptied, the identifiers themselves). An identifier is a name written
     in digits: the words may say it as it is ("branch 120"), and nothing may be worked out from it. No total of
     identifiers, no difference between two of them and no growth from one to the next is a number of the data."""
-    names = name_positions(card)
+    names = name_positions(card, sent_only)
     if not names:
         return card.result, []
     result, said = card.result.copy(), []
@@ -735,14 +816,15 @@ def result_notes(card):
     return notes
 
 
-def word_problems(card):
+def word_problems(card, sent_only=False):
+    """The check lines for the card's words. sent_only: the numbers as the model could know them (_as_known)."""
     problems = []
     if not markup.plain(card.text or "").strip():           # a card answers in its text: a title alone is not an answer
         problems.append(Check("empty", NO_TEXT))
     if card.result is not None:
         missing = []
         for part in (card.title, card.subtitle, card.text):
-            missing += missing_numbers(part, card)
+            missing += missing_numbers(part, card, sent_only=sent_only)
         points = point_problems(card)                      # numbers said in percentage points: {as written: a line, or None when right}
         missing = [written for written in missing if written not in points]
         if missing:

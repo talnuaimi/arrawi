@@ -14,6 +14,7 @@ _NUMBER = re.compile(r"(?:(?<![A-Za-z0-9_.,])|" + "|".join(f"(?<={code})" for co
                      r"(-?\d{1,3}(?:,\d{3})+(?:\.\d+)?|-?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+(?![A-Za-z0-9]))?)"
                      r"(\s?(?:" + words.PERCENT + r"))?(?:\s?(" + words.SCALE + r")(?![A-Za-z]))?", re.I)
 PAIRED_ROWS = 12          # comparisons are checked between the first 12 rows (and the last 3) of a long result
+TEXT_ROWS_READ = 500       # the text values of a column that are read for the numbers written inside them
 FREE_NUMBERS = 10          # whole numbers up to this may count rows ("the top 3", "2 of the 5 areas") without being in the result
 
 
@@ -129,25 +130,51 @@ def sentences(text):
     return [part.strip() for part in parts if part.strip()]
 
 
-_LAST_WORD = re.compile(r"(?:([^\W_]+)\s+)?([^\W_]+)[\s:(]*$")       # the word before the number, and the one before that
-_DATE_WORDS = {lang: set(listed) | {str(month).lower() for month in words.MONTHS[lang]} for lang, listed in words.YEAR_CONTEXT.items()}
+_LAST_WORD = re.compile(r"(?:(?:([^\W_]+)\s+)?([^\W_]+)\s+)?([^\W_]+)[\s:(]*$")   # the word before the number, and the two before that
+
+
+def _one_spelling(text):
+    """Arabic with no vowel marks and one spelling of its last letter, for the words read and the words listed alike."""
+    return re.sub(r"[\u064B-\u0652\u0640]", "", str(text)).replace("ى", "ي").lower()
+
+
+_DATE_WORDS = {lang: {_one_spelling(w) for w in listed} | {_one_spelling(month) for month in words.MONTHS[lang]}
+               for lang, listed in words.YEAR_CONTEXT.items()}
 _DATE_WORDS["en"].add("sept")
+_AFTER_A_DATE_WORD = {_one_spelling(w) for w in words.YEAR_CONTEXT_AFTER}
+_OF = {_one_spelling(w) for w in words.YEAR_PART_OF}
+_PARTS = {_one_spelling(w) for w in words.YEAR_PARTS}
+_WHICH_PART = {_one_spelling(w) for w in words.YEAR_PART_ORDER}
 _JOINS_YEARS = re.compile(r"^\s*(?:[-–—,،/]|(?:[,،]\s*)?(?:" + "|".join(sorted((re.escape(w) for w in words.BETWEEN_YEARS), key=len, reverse=True))
                           + r"))\s*$", re.I)
 
 
 def _said_as_a_date(before):
     """The words just before a number make it a date: "in 2018", "in March 2018", "the end of 2018", "خلال عام 2018"."""
-    found = _LAST_WORD.search(re.sub(r"[\u064B-\u0652\u0640]", "", before).replace("ى", "ي"))   # Arabic with no vowel marks, and
-    if not found:                                                                              # one spelling of its last letter
+    found = _LAST_WORD.search(_one_spelling(before))
+    if not found:
         return False
-    earlier, word = (found.group(1) or "").lower(), found.group(2).lower()
+    third, earlier, word = found.group(1) or "", found.group(2) or "", found.group(3)
     if word in _DATE_WORDS["en"] or (word == "of" and earlier in words.YEAR_CONTEXT_OF):
         return True
-    first = re.sub(r"^[وف]", "", word)                       # an Arabic word as it is, or without what is joined in front
-    forms = {word, first, re.sub(r"^[بلك]", "", first)}      # of it: وفي, لعام, بالعام, للعام. Never a word that only holds
-    forms |= {re.sub(r"^ال", "", form) for form in forms} | {re.sub(r"^لل", "", form) for form in forms}   # the letters of one: كافي is not في
-    return bool(forms & _DATE_WORDS["ar"])
+    if word in _AFTER_A_DATE_WORD and _a_date_word(earlier):
+        return True                                          # "in late 2018", never "ran late 2019 times"
+    if word in _OF and (earlier in _PARTS and _bare(third) & _WHICH_PART       # "the first quarter of 2018",
+                        or _bare(earlier) & _WHICH_PART and _bare(third) & _PARTS):   # "الربع الأول من 2018"; never "a quarter of 2018 units"
+        return True
+    return _a_date_word(word)
+
+
+def _bare(word):
+    """An Arabic word as it is, and without what is joined in front of it: وفي, لعام, بالعام, للعام. Never a word
+    that only holds the letters of one: كافي is not في."""
+    first = re.sub(r"^[وف]", "", word)
+    forms = {word, first, re.sub(r"^[بلك]", "", first)}
+    return forms | {re.sub(r"^ال", "", form) for form in forms} | {re.sub(r"^لل", "", form) for form in forms}
+
+
+def _a_date_word(word):
+    return bool(word) and (word in _DATE_WORDS["en"] or bool(_bare(word) & _DATE_WORDS["ar"]))
 
 
 def _like_a_year(number):
@@ -338,13 +365,13 @@ def sources(result, extra=(), asked=(), totals=(), percent_columns=None, percent
             for stamp in series.dropna():
                 values.extend([stamp.year, stamp.month, stamp.day])
         else:
-            for item in series.dropna().astype(str).head(500):
-                values.extend(v for _, v, _, _ in numbers_in(item))
+            for item in series.dropna().astype(str).head(TEXT_ROWS_READ):     # a number inside a text value is a name, said
+                                                                             # as it is (_in_text_values); a date kept as text is a date
                 stamp = pd.to_datetime(item, errors="coerce") if re.match(r"^\d{4}-\d{2}", item) else None
                 if stamp is not None and not pd.isna(stamp):
                     values.extend([stamp.year, stamp.month, stamp.day])
     base = np.array(values, dtype=float)
-    plain = [base, np.array([len(result)], dtype=float)]
+    plain = [base] + ([] if sample else [np.array([len(result)], dtype=float)])   # the rows kept of a longer result are no count of the data
     shares, fractions = np.array(shares, dtype=float), np.array(fractions, dtype=float)
     certain = np.array(certain, dtype=float)
     percent = [shares, fractions[np.abs(fractions) <= 1.5] * 100, certain * 100]   # shares kept as 0.45 may be written 45%
@@ -418,6 +445,22 @@ def sources(result, extra=(), asked=(), totals=(), percent_columns=None, percent
 BIG = 2 ** 53                # from here on a whole number is compared digit for digit: a float would lose its last digits
 
 
+def _whole_and_big(value):
+    return isinstance(value, (int, np.integer)) and not isinstance(value, bool) and abs(int(value)) >= BIG
+
+
+def _in_text_values(result):
+    """The numbers written inside the result's text values, each as it is."""
+    found = set()
+    for column in range(result.shape[1]):
+        series = result.iloc[:, column]
+        if pd.api.types.is_numeric_dtype(series) or pd.api.types.is_bool_dtype(series) or pd.api.types.is_datetime64_any_dtype(series):
+            continue
+        for item in series.dropna().astype(str).head(TEXT_ROWS_READ):
+            found.update(v for _, v, _, _ in numbers_in(item))
+    return found
+
+
 def _exact_whole(result, extra=()):
     """The very large whole numbers (2**53 and beyond) the text may use, each exactly: cells, a whole-number
     column's total, and the facts given. Smaller numbers are compared the usual way."""
@@ -453,7 +496,7 @@ def _near(allowed, value, tolerance):
 
 
 def unsourced_numbers(text, result, extra=(), counts=(), totals=(), percent_columns=None, percent_points=(), extra_percent=(), percent_fractions=(),
-                      years=(), exact=(), sample=False):
+                      years=(), exact=(), sample=False, dated=False):
     """The numbers in the text that do not come from the result, as written.
 
     extra: other numbers the text may use (row counts of the table, numbers the query writes).
@@ -462,9 +505,11 @@ def unsourced_numbers(text, result, extra=(), counts=(), totals=(), percent_colu
     sample: the result is some rows of a longer one, so nothing added up or averaged over its rows is a number of
     the data (the figures of the whole result are in extra).
 
-    Where the rows have years to speak of (years is not empty), a number said as a date ("in 2020") is a year, so it
-    is never a rounded or worked-out number: it must be a value the result holds, a year of the rows, or a number
-    given, exactly. 2020 is not 2019 said loosely. With no years known, "brought in 2000 together" may be a total.
+    dated: the data has a column of years or dates. Then, and when years are known, a number said as a date
+    ("in 2020") is a year, so it is never a rounded or worked-out number: it must be a value the result holds, a
+    year of the rows, or a number given, exactly. 2020 is not 2019 said loosely, whether or not the years the rows
+    cover could be worked out. In data with no time in it, "brought in 2000 together" may be a total.
+    A number inside a text value ("Route 66", a code kept as text) is a name: said as it is, never rounded.
     counts: small whole numbers the question or the query asked for ("top 5"), allowed as counts.
     totals: row counts the writer was told (rows in the table); a short result may be written as a share of them.
     percent_columns: the result columns whose numbers may be written with a % sign (see sources).
@@ -475,17 +520,21 @@ def unsourced_numbers(text, result, extra=(), counts=(), totals=(), percent_colu
     Very large whole numbers (2**53 and beyond) written in full are compared digit for digit."""
     lists = whole_numbers = held = None
     missing = []
+    in_names = _in_text_values(result)
     free = {float(n) for n in range(1, min(FREE_NUMBERS, len(result)) + 1)} | {float(c) for c in counts if 0 < c <= FREE_NUMBERS}
     numbers = _numbers_at(text)
     dates = _years_said(numbers, set(years)) if years else set()
-    exact_values = set(exact)
+    exact_values = {v for v in exact if not _whole_and_big(v)} | in_names   # a very large whole number is never compared as a float
+    exact_whole = {int(v) for v in exact if _whole_and_big(v)}
     for position, number in enumerate(numbers):
         written, value, tolerance, is_percent = number["written"], number["value"], number["tolerance"], number["percent"]
         if value in free and not is_percent and "." not in written:
             continue
-        if position in dates or (not is_percent and value in exact_values):
+        whole = number["digits"].replace(",", "").lstrip("-")
+        big = whole.isdigit() and int(whole) >= BIG and not number["scale"]
+        if position in dates or (not is_percent and (int(whole) in exact_whole if big else value in exact_values)):
             continue
-        if years and not is_percent and not number["scale"] and _like_a_year(number) and _said_as_a_date(number["before"]):
+        if (years or dated) and not is_percent and not number["scale"] and _like_a_year(number) and _said_as_a_date(number["before"]):
             if held is None:
                 held = _held_values(result) | {float(n) for n in list(extra) + list(counts) if isinstance(n, (int, float)) and not isinstance(n, bool)}
             if value not in held:
@@ -499,7 +548,7 @@ def unsourced_numbers(text, result, extra=(), counts=(), totals=(), percent_colu
             continue
         if digits.isdigit() and int(digits) >= BIG and not digits.endswith("0") and not is_percent and not number["scale"]:
             if whole_numbers is None:
-                whole_numbers = _exact_whole(result, list(extra) + list(counts) + list(exact_values))
+                whole_numbers = _exact_whole(result, list(extra) + list(counts) + list(exact_whole))
             whole = int(digits)
             if not (-whole in whole_numbers if minus else whole in whole_numbers or (down and -whole in whole_numbers)):
                 missing.append(written)

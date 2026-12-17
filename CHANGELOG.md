@@ -101,6 +101,20 @@ Changed
   fall, and holds its opening and closing to the percentage-points rule.
 - A long whole number beside a decimal keeps every digit in a table; `top=` keeps the highest values; the summary
   counts a repeated value once; a name in the last rows of a result may be said in its own letters.
+- In data that has a column of years or dates, a number said as a date ("in 2020") must be a year the result or its
+  rows hold, exactly, also when the years the rows cover cannot be worked out (a LIMIT, `SELECT *`, `WITH`). "In late
+  2018", "in the first quarter of 2018", "حتى 2019" and "الربع الأول من 2018" are read as dates.
+- An identifier is a key when the query's own `GROUP BY` names it, also beside another column (customer by region). A
+  `GROUP BY` inside a filter says nothing about the result's rows. Two columns given one name are told apart whatever
+  else the query counts.
+- Of an identifier in a result of more than 10,000 rows the writer is given only how many there are, the lowest and the
+  highest, and the words may say those two.
+- The rows kept of a result of more than 10,000 rows are not a count of the data: the words may say how many are shown
+  only beside how many there are ("10,000 of the 25,000 rows").
+- A number inside a text value (a code kept as text, "Route 66") and an identifier of 2^53 or more are said digit for
+  digit, never rounded.
+- An ask made with `documentation=False`: the model is asked to write again only for what it was sent, and the check
+  lines you read and the notes under the numbers use everything the table knows.
 
 For developers
 - Tests run on every push: Python 3.10 to 3.13, the lowest library versions, and the built package installed alone.

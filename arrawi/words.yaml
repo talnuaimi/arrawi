@@ -82,6 +82,13 @@ numbers:
   # "of" before a year is a date after one of these words ("the end of 2019", "as of 2019"), and a quantity after any
   # other ("a total of 2019").
   year_context_of: [end, start, beginning, close, as, spring, summer, autumn, winter]
+  # A date only when it follows one of the date words above: "in late 2018" is a date, "ran late 2019 times" is not.
+  year_context_after: [late]
+  # A named part of a year: "the first quarter of 2018", "the second half of 2018", "الربع الأول من 2018". The part
+  # must be named in full (which one, of what): "a quarter of 2018 units" is a quantity.
+  year_part_of: [of, من]
+  year_parts: [quarter, half, ربع, نصف]
+  year_part_order: [first, second, third, fourth, last, final, 1st, 2nd, 3rd, 4th, أول, ثاني, ثالث, رابع, أخير]
   between_years:
     en: [to, and, or, until, through, till]
     ar: [و, إلى, الى, حتى, أو, او, ثم]
