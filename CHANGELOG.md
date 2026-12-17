@@ -2,7 +2,7 @@
 
 The newest version is first. A version ending in `.dev0` is a working copy and is not released.
 
-## 0.1.4.dev0 (not released)
+## 0.1.4 (17 December 2026)
 
 Added
 - What one row of a table stands for is yours to say: the documentation entry named `(table)`, such as
@@ -124,7 +124,6 @@ Changed
   builds) is a number like any other.
 - An ask made with `documentation=False`: the model is asked to write again only for what it was sent, and the check
   lines you read and the notes under the numbers use everything the table knows.
-
 - Two queries that give the same rows are read the same way. A column keeps what it is (an identifier, a year, the
   column a query groups by) through a WITH or a query in FROM, under another name, and through a CAST; a grouped
   query that only filters the rows makes no identifier of a measure; the year of a date (`YEAR(day)`,

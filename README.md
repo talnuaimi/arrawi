@@ -4,7 +4,7 @@ Data narratives in Arabic and English.
 
 Arrawi is a Python library for inspectable data analysis and publication in Arabic and English. It turns an analytical question into a reusable card containing the answer, chart, and workings, with separate controls for revising the query, visual representation, and wording. The same findings can be assembled into dashboards or narratives.
 
-**Early release (0.1.4.dev0: a working copy after 0.1.3, not yet released).** The tests run on recorded sample replies, without a key. Runs against a live model are only
+**Early release (0.1.4).** The tests run on recorded sample replies, without a key. Runs against a live model are only
 starting, so expect rough edges and please report them as issues.
 
 ## Install
