@@ -119,7 +119,7 @@ def ask(table, question, *, sql=None, answer_in=None, asked_in=None, documentati
     with using(chosen(getattr(table, "own_settings", None), own)):       # the settings of this ask, taken once for all its steps
         card = Card(question=str(question).strip(), table=table, asked_in=asked, answer_in=_language(answer_in) or asked,
                     asked_in_given=asked_in is not None, answer_in_given=answer_in is not None, size=card_size(size),
-                    words=_words(max_words), context={"documentation": bool(documentation) and bool(table.documentation),
+                    words=_words(max_words), context={"documentation": bool(documentation) and bool(table.documentation or getattr(table, "row_line", None)),
                                                       "stats": bool(stats)})
         card.own_settings = own
         if sql is not None:

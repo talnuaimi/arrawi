@@ -47,6 +47,9 @@ Rules:
 - Give the result columns short, readable snake_case names. Do not round; code writes the numbers.
 - Write text values exactly as they appear in the data (the listed values show the spelling and capitals).
 - A single number is one row. Time goes in time order; other groups largest first.
+- What one row of the table stands for is only what the table's description says. When it says a column has fewer
+  different values than the table has rows, that column repeats: one row is not one of its values, so a figure for
+  each value (per hour, per customer) needs its rows grouped first (GROUP BY), and a count of them is COUNT(DISTINCT ...).
 - task: the chart rule that fits the result, from the list below. Put the result columns in the order the task gives.
 - chart: only when the person names a kind of chart ("a column chart of ...", "as a pie", "رسم أعمدة"), that chart; else an empty string.
 - When the person asks for a map, chart is map. There are two kinds of map, and either one is enough:
@@ -129,7 +132,11 @@ Rules:
 - dataType: one of number, text, date, identifier, category.
 - notes: anything a reader should watch for (empty values, mixed spellings, a column that is always the same), or an empty string.
 - When you are not sure what a column means, say so in the description instead of guessing ("Probably ...; check").
-- Describe every column, in the order given."""
+- Describe every column, in the order given.
+- each_row: what one row of the table stands for. line is one plain sentence in {language} ("Each row is one sale",
+  "Each row is one hour for one type of incident"). columns are the columns that, together, tell one row from every
+  other: one column that is different on every row, or the few that are so together. When you cannot tell what a row
+  is, say so in the line ("Not clear what one row is; please fill in") and give no columns. The person checks this."""
 
 
 def documenter_form(columns):
@@ -150,8 +157,15 @@ def documenter_form(columns):
                     "additionalProperties": False,
                 },
             },
+            "each_row": {
+                "type": "object",
+                "properties": {"line": {"type": "string"},
+                               "columns": {"type": "array", "items": {"type": "string", "enum": choices(columns)}}},
+                "required": ["line", "columns"],
+                "additionalProperties": False,
+            },
         },
-        "required": ["columns"],
+        "required": ["columns", "each_row"],
         "additionalProperties": False,
     }
 

@@ -84,7 +84,7 @@ def test_table_from_dataframe_and_summary():
 
 def test_draft_documentation_is_marked_as_draft(table, files, tmp_path, capsys):
     draft = arrawi.draft_documentation(table, file=str(tmp_path / "draft.csv"))
-    assert list(draft["column_name"]) == table.columns
+    assert list(draft["column_name"]) == ["(table)"] + table.columns
     assert draft.attrs["arrawi_draft"] and os.path.exists(tmp_path / "draft.csv")
     assert "please fill in" in draft.loc[draft["column_name"] == "area", "notes"].iloc[0]
     other = arrawi.Table(files[0], documentation=draft)
@@ -406,7 +406,7 @@ def test_csv_files_in_other_encodings(tmp_path):
 def test_a_column_name_cannot_change_the_table():
     hostile = 'v", 1 FROM "t"; DELETE FROM "t"; SELECT "v'
     table = arrawi.Table(pd.DataFrame({hostile: ["a", "b", "c"], "v": ["x", "y", "z"]}), name="t")
-    assert "3 different values" in table.describe()
+    assert table.describe().count("different on every row") == 2
     assert table.values_of(hostile) == {"a", "b", "c"}
     assert table.connection.execute("SELECT COUNT(*) FROM t").fetchone()[0] == 3
 

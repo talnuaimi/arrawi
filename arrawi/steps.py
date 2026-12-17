@@ -372,11 +372,12 @@ def sent_to(step, card, described=False):
     documentation, stats = card.context.get("documentation", True), card.context.get("stats", True)
     if step == "analyst":
         return (["column names and kinds", "number of rows"] + (["documentation"] if documentation else [])
-                + (["summary of each column", "shape of the table (empty rows, what one row is, names written more than one way)",
+                + (["summary of each column", "facts about the rows (empty rows, exact copies, different values in a column, names written more than one way)",
                    "spelling hints if a text value matches nothing"] if stats else []))
     return (["question, plan and query", f"result (up to {ROWS_TO_WRITER} rows: the first and last {ROWS_TO_WRITER // 2}, with a summary of all of them)", "number of rows in the table and used by the query"]
             + (["documentation of the result's columns"] if described else []) + (["date range of the dates the query used"] if stats and _used_spans(card) else [])
-            + (["shape of the table (empty rows, what one row is)"] if stats and told(card)["shape_line"] else []))
+            + (["facts about the rows (empty rows, exact copies)"] if stats and told(card)["shape_line"] else [])
+            + (["what one row is, as the documentation says"] if documentation and told(card).get("row_line") else []))
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -388,13 +389,18 @@ def sent_to(step, card, described=False):
 # file with another table (given for the next query) never has old numbers explained with the new table's words. A
 # file saved before this was kept has nothing to go by, and says nothing, in place of borrowing.
 def nothing_told():
-    return {"documentation": {}, "date_spans": {}, "years": {}, "year_columns": [], "name_columns": [], "key_columns": [], "shape_line": "", "rows_with_data": None, "kinds": {}, "chart": {}, "numbers": None}
+    return {"documentation": {}, "date_spans": {}, "years": {}, "year_columns": [], "name_columns": [], "key_columns": [], "shape_line": "", "row_line": "", "copies": None, "rows_with_data": None, "kinds": {}, "chart": {}, "numbers": None}
+
+
+_GUESSED_ROW = re.compile(r"One row of the table is one pair of .*$", re.S)
 
 
 def told(card):
     """What the card's table said about its result when the result was made (see above). Taken on first use, then kept."""
     kept = getattr(card, "told", None)
     if kept is not None:
+        if _GUESSED_ROW.search(kept.get("shape_line") or ""):
+            kept = {**kept, "shape_line": _GUESSED_ROW.sub("", kept["shape_line"]).strip()}    # an older copy's own guess of what a row is
         return {**nothing_told(), **kept}
     found, table = nothing_told(), card.source
     if card.result is None:
@@ -404,7 +410,7 @@ def told(card):
     names = {str(column) for column in card.result.columns}
     found["chart"] = {str(name): entry for name, entry in (for_chart(card) or {}).items() if str(name) in names}
     if table is not None:
-        from .shape import shape, writer_lines
+        from .shape import shape, writer_lines, writer_row_line
         documentation = getattr(table, "documentation", None) or {}
         for column in card.result.columns:
             entry = documentation.get(column)
@@ -418,6 +424,9 @@ def told(card):
                 found["sent"] = alone
         found["shape_line"] = writer_lines(table)
         rows = shape(table)
+        found["copies"] = rows["copies"] or None
+        if card.context.get("documentation", True):             # the author's line: what one row is. Kept only when it was sent
+            found["row_line"] = writer_row_line(table, stats=card.context.get("stats", True))
         found["rows_with_data"] = rows["rows_with_data"] if rows["empty_rows"] else None
     card.told = found
     return found
@@ -663,10 +672,14 @@ def facts_for_writer(card):
         spans = _used_spans(card)
         if spans:
             line += " Dates in the table: " + "; ".join(f"{c} from {a} to {b}" for c, (a, b) in spans.items()) + "."
-    if card.context.get("stats", True):                                  # what the rows are: empty rows, what one row is
+    if card.context.get("stats", True):                                  # facts about the rows: empty rows, exact copies
         shape_line = told(card)["shape_line"]
         if shape_line:
             line += " " + shape_line
+    if card.context.get("documentation", True):                          # what one row is: the author's line, never a guess
+        row_line = told(card)["row_line"]
+        if row_line:
+            line += " " + row_line
     if "rows_used" in facts:
         line += (f" Rows that passed the query's filters: {facts['rows_used']:,} (counted before any grouping or LIMIT,"
                  " so not what the result's rows cover).")
@@ -699,7 +712,7 @@ def extra_numbers(card, counts=True, sent_only=False):
                 if str(column) not in names:                   # no total or average of identifiers
                     extra += [v if isinstance(v, int) else float(v) for name, v in facts.items() if v is not None and (name != "count" or not uncounted)]
             extra += [card.facts.get("rows_before_cut")] if counts else []
-    extra += [_rows_with_data(card)] if counts else []
+    extra += [_rows_with_data(card), _copies(card)] if counts else []
     for first, last in told(card)["date_spans"].values():
         extra += [int(first[8:10]), int(last[8:10])] if len(first) >= 10 else []
     return extra
@@ -750,6 +763,11 @@ def _measured(card, sent_only=False):
                 said.append(int(value))
         result.isetitem(position, pd.Series([None] * len(result), index=result.index, dtype=object))
     return result, said
+
+
+def _copies(card):
+    """The rows that are exact copies of another, when the table has some and the writer was told of them."""
+    return told(card)["copies"] if card.context.get("stats", True) else None
 
 
 def _rows_with_data(card):

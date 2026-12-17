@@ -177,3 +177,11 @@ last_categories: [other, others, unknown, missing, none, أخرى, غير معر
 languages:
   en: English
   ar: Modern Standard Arabic
+
+# ----------------------------------------------------------------------------------------------------------------------
+# Documentation. The name of the one entry that is about the whole table and not about a column: its description says
+# what one row stands for, with the columns that tell rows apart in brackets: "Each row is one sale (sale_id)".
+documentation:
+  table_row: ["(table)", "(الجدول)"]
+  # a word that may stand between two column names in those brackets: (hour and incident_type)
+  between_columns: [and, و]

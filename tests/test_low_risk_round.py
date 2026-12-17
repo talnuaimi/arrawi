@@ -109,7 +109,7 @@ def test_a_draft_of_the_documentation_is_written_the_same_safe_way(tmp_path):
     arrawi.draft_documentation(table(), file=path)
     assert open(path, "rb").read().startswith(b"\xef\xbb\xbf")           # the mark Excel needs to read Arabic
     back = pd.read_csv(path)
-    assert list(back["column_name"]) == ["k", "n"] and back["description"][0] == "اسم"
+    assert list(back["column_name"]) == ["(table)", "k", "n"] and back["description"][1] == "اسم"
     assert arrawi.Table(pd.DataFrame({"k": ["a"], "n": [1]}), documentation=path).documentation["n"]
 
 

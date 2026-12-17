@@ -70,32 +70,30 @@ def test_a_table_with_no_empty_rows_says_nothing_about_them():
     assert shape(table)["empty_rows"] == 0 and "empty in every column" not in table.describe()
 
 
-def test_one_row_per_pair_is_found_and_said():
+def test_no_meaning_of_a_row_is_guessed_only_facts_are_said():
     table = arrawi.Table(hourly())
     found = shape(table)
-    assert found["key"] == ["hour_id", "incident_type"] and found["per_value"] == {"column": "hour_id", "rows": 3.0}
-    lines = " ".join(describe_lines(table))
-    assert "One row is one pair of hour_id and incident_type" in lines and "one row is not one hour_id" in lines
+    assert "key" not in found and found["columns"]["hour_id"] == {"different": 6, "filled": 18, "repeated": None}
+    text = table.describe()
+    assert "One row is" not in text and "6 different values in 18 rows" in text
     model = StandIn("SELECT MEDIAN(incidents) AS value FROM data", [("Median 2", "The median is 2.")])
     arrawi.use(model=model)
     table.ask("What is the median number of incidents per hour?")
-    assert "One row of the table is one pair of hour_id and incident_type, so a row is not one hour_id." in model.messages("writer")[0]
+    assert "One row of the table" not in model.messages("writer")[0]
 
 
-def test_an_id_on_every_row_is_said_and_a_count_that_differs_by_chance_is_not_an_id():
+def test_a_column_different_on_every_row_is_said_as_a_fact_whatever_its_name():
     frame = pd.DataFrame({"book_id": [10, 11, 12, 13], "pop": [101, 202, 303, 404], "lang": ["ar", "en", "ar", "en"]})
-    found = shape(arrawi.Table(frame))
-    assert found["key"] == ["book_id"]
-    found = shape(arrawi.Table(frame.drop(columns="book_id")))
-    assert found["key"] is None                   # pop differs on every row, but a count is not what a row is
+    text = arrawi.Table(frame).describe()
+    assert text.count("different on every row") == 2 and "2 different values in 4 rows" in text and "One row is" not in text
 
 
-def test_an_almost_unique_number_column_says_how_many_values_repeat():
+def test_an_almost_unique_column_says_how_many_values_repeat():
     numbers = [f"T{i}" for i in range(300)] + ["T1", "T2"]
     frame = pd.DataFrame({"transaction_number": numbers, "price": np.arange(302) * 10.5})
     table = arrawi.Table(frame)
-    assert shape(table)["near_key"] == {"column": "transaction_number", "repeated": 2, "values": 2}
-    assert "2 of its values appear on more than one row" in table.describe()
+    assert shape(table)["columns"]["transaction_number"] == {"different": 300, "filled": 302, "repeated": 2}
+    assert "300 different values in 302 rows (2 of its values are on more than one row)" in table.describe()
 
 
 def test_names_written_more_than_one_way_are_flagged_on_their_column():
@@ -117,7 +115,7 @@ def test_stats_off_sends_no_shape():
     card = table.ask("How many rows?", stats=False)
     sent = model.messages("analyst")[0] + model.messages("writer")[0]
     assert "empty in every column" not in sent and "hold data" not in sent
-    assert not any("shape" in item for item in card.context["sent"]["analyst"] + card.context["sent"]["writer"])
+    assert not any("rows (" in item for item in card.context["sent"]["analyst"] + card.context["sent"]["writer"])
 
 
 def test_currency_words_are_read_in_english_and_arabic():

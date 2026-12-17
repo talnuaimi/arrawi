@@ -234,7 +234,7 @@ class Table:
         if self.rows == 0:
             raise ArrawiProblem(f"{self.source} has no rows of data, so there is nothing to ask about.")
         self._values, self._summary, self._shape, self._kinds, self._kinds_plain = {}, None, None, None, None
-        self.documentation, self.documentation_status = {}, "none"
+        self.documentation, self.documentation_status, self.row_line, self._each_row = {}, "none", None, None
         if documentation is not None:
             self.document(documentation)
 
@@ -256,13 +256,20 @@ class Table:
     def document(self, documentation):
         """Add or replace the documentation. Says which documented columns are not in the data."""
         draft = isinstance(documentation, pd.DataFrame) and documentation.attrs.get("arrawi_draft")
-        self.documentation = read_documentation(documentation, self.columns)
+        from .shape import each_row, table_line
+        self.row_line, self.documentation = table_line(read_documentation(documentation, self.columns), self.columns)
+        self._each_row = None
         self._kinds = None                                   # what each column holds is worked out again from the new documentation
         self.documentation_status = "draft, not reviewed" if draft else "given"
         unknown = [c for c in self.documentation if c not in self.types]
         if unknown:
             print(f"The documentation describes {len(unknown)} column{'s' if len(unknown) > 1 else ''} the data does not have: "
                   f"{', '.join(unknown[:8])}{' ...' if len(unknown) > 8 else ''}.")
+        found = each_row(self)                               # what one row is, as the documentation says, against the data
+        if found and found["holds"] is False:
+            print(f"Note: the documentation says \"{found['line']}\", but the data does not agree: {found['note']}")
+        elif found and found["holds"] is None:
+            print(f"Note: the documentation says \"{found['line']}\". {found['note']}")
         if draft:
             print("This documentation is the model's draft. Read it and correct it, then pass the corrected file.")
         return self
@@ -407,8 +414,10 @@ class Table:
         """What a model is told about the table: the columns and their kinds, with documentation and summary if asked. No rows."""
         lines = [f"Table {self.name}: {self.rows:,} rows, {len(self.columns)} columns."]
         summary = self._stats() if stats else {}
-        if stats:                                    # the shape of the table: empty rows, what one row is
-            from .shape import describe_lines
+        from .shape import column_note, describe_lines, row_lines
+        if documentation:                            # what one row is: the author's line, never a guess
+            lines += row_lines(self, stats)
+        if stats:                                    # facts about the rows: empty rows, exact copies
             lines += describe_lines(self)
         for column in self.columns:
             kind = self.kind(column)
@@ -431,7 +440,7 @@ class Table:
                 elif "min" in facts:
                     parts.append(f"from {str(facts['min'])[:19]} to {str(facts['max'])[:19]}")
                 elif kind == "text":
-                    parts.append(f"{facts['distinct']:,} different values")
+                    parts.append(column_note(self, column) or f"{facts['distinct']:,} different value{'' if facts['distinct'] == 1 else 's'}")
                     if facts.get("top") and facts["distinct"] <= FEW_VALUES:
                         parts.append("values: " + ", ".join(f"'{clip(v)}' ({n:,})" for v, n in facts["top"]) +
                                      (" ..." if facts["distinct"] > len(facts["top"]) else ""))
@@ -441,10 +450,21 @@ class Table:
                     note = spelling_note(self, column)
                     if note:
                         parts.append(note)
+                if kind != "text" and column_note(self, column):
+                    parts.append(column_note(self, column))
                 if parts:
                     line += "\n    " + "; ".join(parts)
             lines.append(line)
         return "\n".join(lines)
+
+    @property
+    def each_row(self):
+        """What one row stands for, as your documentation says it, and whether the data agrees: {"line", "columns",
+        "holds", "note"}. None when the documentation has no such line. The line is the documentation entry named
+        (table): "Each row is one sale (sale_id)", with the columns that tell rows apart in brackets."""
+        from .shape import each_row
+        found = each_row(self)
+        return dict(found) if found else None
 
     def summary(self):
         """The summary a model is sent, as a table you can read."""
@@ -515,7 +535,7 @@ class Table:
 
     def __repr__(self):
         documented = f", documentation for {sum(c in self.documentation for c in self.columns)} of {len(self.columns)} columns" \
-            if self.documentation else ", no documentation"
+            if self.documentation else ", documentation of what one row is" if self.row_line else ", no documentation"
         return f"<Table {self.name}: {self.rows:,} rows, {len(self.columns)} columns{documented}>"
 
 

@@ -320,9 +320,9 @@ def test_top_keeps_the_highest_not_the_longest_bar(chart_type):
 
 def test_a_value_written_three_times_is_one_repeated_value():
     table = arrawi.Table(pd.DataFrame({"id": [1, 1, 1] + list(range(2, 200))}), name="t")
-    assert "1 of its values appears on more than one row" in table.describe()
+    assert "1 of its values is on more than one row" in table.describe()
     table = arrawi.Table(pd.DataFrame({"id": [1, 1, 2, 2] + list(range(3, 300))}), name="t")
-    assert "2 of its values appear on more than one row" in table.describe()
+    assert "2 of its values are on more than one row" in table.describe()
 
 
 @pytest.mark.parametrize("place", [0, 250, 500])

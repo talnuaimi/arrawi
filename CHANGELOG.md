@@ -5,6 +5,11 @@ The newest version is first. A version ending in `.dev0` is a working copy and i
 ## 0.1.4.dev0 (not released)
 
 Added
+- What one row of a table stands for is yours to say: the documentation entry named `(table)`, such as
+  "Each row is one sale (sale_id)". Arrawi checks the columns in brackets against the data and tells you when they are
+  not different on every row (`table.each_row`). `draft_documentation` proposes the line. Arrawi no longer works out a
+  meaning itself from columns that happen to be different on every row; without the line a model is sent only facts
+  (empty rows, exact copies, how many different values a column has).
 - `arrawi.Narrative(...)` is words only by default; `charts=True` shows the cards in full, `show_sources=True` the dotted
   lines under traced numbers, and `narrative.text` gives the plain text. `narrative.reword()` smooths the cards into one text.
 - Numbers in a card's text are tied to the cells of the result they match (the dotted lines).

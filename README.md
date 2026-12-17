@@ -64,6 +64,20 @@ before you publish them.
 
 No documentation yet? `arrawi.draft_documentation(table)` writes a draft CSV for you to correct.
 
+**What one row is.** Arrawi does not guess what a row of your table stands for. You say it, in one line of the
+documentation: an entry named `(table)` whose description ends with the columns that tell rows apart, in brackets.
+
+| column_name | description |
+| --- | --- |
+| (table) | Each row is one sale (sale_id) |
+| price | The price in dirhams |
+
+In a dict: `{"(table)": "Each row is one hour for one type of incident (hour, incident_type)"}`. Arrawi checks those
+columns against the data and tells you when they are not different on every row ("sale_id has 9,306 different values
+in 9,311 rows"); `table.each_row` shows the line and the result. The draft proposes the line, with that check in its
+notes. Without the line, the model is told only facts: rows empty in every column, exact copies, and how many
+different values a column has.
+
 ## Where the data comes from
 
 Arrawi works on its own copy of your data, so the source is never changed. Say where the data is from and every card and
