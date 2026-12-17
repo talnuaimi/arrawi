@@ -128,7 +128,7 @@ gives no error, only wrong totals, so check the row count before you ask anythin
 ## How an ask works
 
 1. **Plan and query (model).** The model gets the column names and kinds, the documentation and a summary of each column
-   (ranges, most common values). Never the rows. It writes a short plan, one SQL query and the chart rule that fits.
+   (ranges, and every value of a column of categories, each with its count). Never the rows. It writes a short plan, one SQL query and the chart rule that fits.
    If the data does not have what the question needs, the card says what is missing and names the nearest columns.
 2. **Guards (code).** One SELECT on this table only; no files, web or settings; 30 seconds; 10,000 rows (of a longer
    result 10,000 rows are kept and drawn, picked at random and the same every time, while its totals, counts and
@@ -237,6 +237,18 @@ Every list of words Arrawi's code recognises is in one file, `arrawi/words.yaml`
 a latitude, the words for a fall ("fell by 120" may be written for -120), currencies, months, "about". Open it, read it,
 add to it. No list is spelled out anywhere else in the code, and nothing in it belongs to one dataset.
 The numbers the chart chooser uses (a pie has 5 parts or fewer, and so on) are in `arrawi/charts/chart_rules.yaml`, under `limits`.
+
+With `stats` on, the model is told every different value of a column of categories (a text column whose values
+repeat), so a query can name any of them as it is written in the data. The limit is 200 different values a column, and
+it is yours to set where you load the table; a column with more gets its 5 most common values, and 0 lists none in full:
+
+```python
+table = arrawi.Table("sales.csv", max_values=500)
+```
+
+A column counts as categories when each of its values is on two rows or more, on average, or when it has 40 values
+or fewer. Names, references and notes, with nearly a value a row, are never listed, nor is a column with a value longer
+than 80 characters, and all the listed columns of one table together hold at most 5 times the limit, shortest lists first.
 
 Words of your own field, and the Arabic you want for them, are yours to give, beside the data:
 

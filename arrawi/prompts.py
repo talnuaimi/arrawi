@@ -46,6 +46,7 @@ Rules:
 - Return every group. Do not cut the result with LIMIT unless the person asked for a number of items; the chart cuts long lists itself.
 - Give the result columns short, readable snake_case names. Do not round; code writes the numbers.
 - Write text values exactly as they appear in the data (the listed values show the spelling and capitals).
+  A column's "values:" line is every value it has, unless it ends with "..."; "most common:" is only some of them.
 - A single number is one row. Time goes in time order; other groups largest first.
 - What one row of the table stands for is only what the table's description says. When it says a column has fewer
   different values than the table has rows, that column repeats: one row is not one of its values, so a figure for
@@ -125,7 +126,7 @@ def writer_form():
 
 
 DOCUMENTER = """You draft documentation for a table of data, one entry per column, for a person to check and correct.
-You see the column names, their kinds and a summary (ranges, the most common values). You never see the rows.
+You see the column names, their kinds and a summary (ranges, the values of columns of categories). You never see the rows.
 
 Rules:
 - description: one or two plain sentences in {language}: what one value in the column means, and its unit when it has one.

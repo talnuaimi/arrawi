@@ -27,7 +27,9 @@ _FROM_WORDS = {"documentation": "from your documentation", "data": "as written i
 _TYPE_WORDS = {"VARCHAR": "text", "BOOLEAN": "yes/no", "DATE": "date", "TIMESTAMP": "date and time", "TIME": "time"}
 MOST_TOP_VALUES = 10           # the most common values shown for each text column
 MEDIANS_AT_ONCE = 50           # the number columns whose medians are worked out in one query: a wide table takes several
-FEW_VALUES = 40                # a text column with this many different values or fewer lists them in the summary
+FEW_VALUES = 40                # a text column with this many different values or fewer is a short list even when no value repeats
+MAX_VALUES = 200               # Table(max_values=...): a column of categories with this many different values or fewer has them all listed
+VALUES_IN_ALL = 5              # all the listed columns of one table together hold at most this many times max_values
 LONGEST_VALUE = 80            # a longer value is cut when the model is told about it, so one long cell cannot make every ask cost more
 LONGEST_NOTE = 400            # the same for a long text a model is shown from a result. Documentation is never cut.
 KNOWN_VALUES = 2000            # text columns with up to this many values are checked when a query compares them with text
@@ -145,8 +147,16 @@ class Table:
                     cards and pages show it with the time the data was loaded
     """
 
-    def __init__(self, data, documentation=None, name=None, source=None, terms=None):
+    def __init__(self, data, documentation=None, name=None, source=None, terms=None, max_values=MAX_VALUES):
+        """max_values: with stats on, a model is told every different value of a column of categories (a text column
+        whose values repeat) that has this many different values or fewer, each with its count; a column with more
+        gets its 5 most common. 0 lists none in full. Values only, never rows."""
         self.connection, self.closed, self.own_settings = None, False, {}
+        import numbers
+        if isinstance(max_values, bool) or not isinstance(max_values, numbers.Integral) or max_values < 0:
+            raise ArrawiProblem("max_values is a whole number, 0 or more: the most different values of one column a model is told in full. "
+                                f"You gave {max_values!r}.")
+        self.max_values, self._listed = int(max_values), None
         try:
             self._open(data, documentation, name, source, terms)
         except BaseException:                                    # a table that could not be made leaves nothing open
@@ -327,6 +337,34 @@ class Table:
                 self._values[match] = {row[0] for row in found}
         return self._values[match]
 
+    def listed_values(self):
+        """{column: [(value, rows), ...]}: every different value of each column of categories, most common first. A
+        column is listed when it is text, has max_values different values or fewer, repeats its values (each value is
+        on two of its filled rows or more, on average) or is a short list anyway, and has no value that would be cut
+        or that runs over a line, since a cut value cannot be used in a query. The columns with the fewest values come
+        first, and listing stops for the rest once the table's share is used up."""
+        if self._listed is not None:
+            return self._listed
+        listed, room = {}, self.max_values * VALUES_IN_ALL
+        stats = self._stats()
+        fits = [c for c in self.columns if self.kind(c) == "text" and not self.holds_lists(c)
+                and 0 < stats[c]["distinct"] <= self.max_values]
+        for column in sorted(fits, key=lambda c: stats[c]["distinct"]):      # sorted keeps the table's order among equals
+            if stats[column]["distinct"] > room:
+                break
+            q = quote(column)
+            found = self.connection.execute(
+                f"SELECT {q}, COUNT(*) AS n FROM {self.quoted_name} WHERE {q} IS NOT NULL GROUP BY 1 ORDER BY n DESC, 1").fetchall()
+            filled = sum(n for _, n in found)                # rows where the column has a value: empty rows repeat nothing
+            if len(found) > FEW_VALUES and len(found) * 2 > filled:
+                continue                                     # names, addresses, notes: nearly a value a row
+            if any(len(str(value)) > LONGEST_VALUE or "\n" in str(value) or "\r" in str(value) for value, _ in found):
+                continue
+            listed[column] = [(str(value), int(n)) for value, n in found]
+            room -= len(found)
+        self._listed = listed
+        return listed
+
     # ------------------------------------------------------------------------------------------------------------------
     def _stats(self):
         """One SUMMARIZE pass and one pass for the medians, kept. Facts only: counts, ranges, middles and the most
@@ -414,6 +452,7 @@ class Table:
         """What a model is told about the table: the columns and their kinds, with documentation and summary if asked. No rows."""
         lines = [f"Table {self.name}: {self.rows:,} rows, {len(self.columns)} columns."]
         summary = self._stats() if stats else {}
+        every = self.listed_values() if stats else {}
         from .shape import column_note, describe_lines, row_lines
         if documentation:                            # what one row is: the author's line, never a guess
             lines += row_lines(self, stats)
@@ -442,10 +481,12 @@ class Table:
                     parts.append(f"from {str(facts['min'])[:19]} to {str(facts['max'])[:19]}")
                 elif kind == "text":
                     parts.append(column_note(self, column) or f"{facts['distinct']:,} different value{'' if facts['distinct'] == 1 else 's'}")
-                    if facts.get("top") and facts["distinct"] <= FEW_VALUES:
+                    if column in every:                 # a column of categories: every value it has, so a query can name any of them
+                        parts.append("values: " + ", ".join(f"'{v}' ({n:,})" for v, n in every[column]))
+                    elif facts.get("top") and facts["distinct"] <= min(self.max_values, FEW_VALUES):       # a short list not given whole
                         parts.append("values: " + ", ".join(f"'{clip(v)}' ({n:,})" for v, n in facts["top"]) +
                                      (" ..." if facts["distinct"] > len(facts["top"]) else ""))
-                    elif facts.get("top") and facts["distinct"] < self.rows * 0.9:
+                    elif facts.get("top") and (facts["distinct"] < self.rows * 0.9 or facts["distinct"] <= FEW_VALUES):
                         parts.append("most common: " + ", ".join(f"'{clip(v)}' ({n:,})" for v, n in facts["top"][:5]))
                     from .shape import spelling_note
                     note = spelling_note(self, column)
