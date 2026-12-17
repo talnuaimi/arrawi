@@ -428,11 +428,12 @@ def test_numbers_written_with_commas_load_as_numbers(tmp_path, capsys):
     assert "price was written as text" in capsys.readouterr().out
 
 
-def test_long_values_are_cut_before_the_model_sees_them():
+def test_long_values_are_cut_before_the_model_sees_them_and_documentation_never_is():
     long = "word " * 500
-    table = arrawi.Table(pd.DataFrame({"note": [long, long, "short"], "n": [1, 2, 3]}),
-                         documentation={"note": {"description": long}})
+    table = arrawi.Table(pd.DataFrame({"note": [long, long, "short"], "n": [1, 2, 3]}))
     assert len(table.describe()) < 1200
+    table.document({"note": {"description": long}})                     # the author's own words go in full
+    assert long.strip() in table.describe() and len(table.describe()) < len(long) + 1200
 
 
 def test_a_style_font_cannot_break_the_page():

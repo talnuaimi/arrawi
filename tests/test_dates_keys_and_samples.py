@@ -378,13 +378,13 @@ def test_a_column_that_repeats_after_a_join_with_a_grouped_query_is_no_key(sql):
 
 
 def test_a_query_that_reuses_a_name_is_read_without_going_round():
-    from arrawi import steps
-    import sqlglot
+    from arrawi import lineage
+    table = arrawi.Table(pd.DataFrame(NUMBERS), name="t")
     for sql in ("WITH t AS (SELECT number, sales FROM t) SELECT number, sales FROM t", "WITH a AS (SELECT * FROM b), b AS (SELECT * FROM a) SELECT * FROM a",
                 "WITH t AS (SELECT number FROM t GROUP BY number) SELECT number FROM t"):
-        steps._rows_from_groups(sqlglot.parse_one(sql, read="duckdb"))        # it comes back
+        lineage.role(sql, table, "number")                                    # it comes back
     sql = "WITH a AS (SELECT number, sales FROM t), b AS (SELECT * FROM a), c AS (SELECT * FROM b) SELECT number, sales FROM c"
-    assert steps._rows_from_groups(sqlglot.parse_one(sql, read="duckdb")) is False
+    assert lineage.role(sql, table, "number").grouped is False and lineage.role(sql, table, "number").source == "number"
     assert flagged(ask(NUMBERS, sql, "The numbers add up to 820.")) == []
 
 

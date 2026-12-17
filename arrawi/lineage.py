@@ -9,10 +9,13 @@ import collections
 import functools
 import math
 import re
+import threading
 
 import sqlglot
 from sqlglot import exp
 from sqlglot.lineage import lineage
+from sqlglot.optimizer import qualify
+from sqlglot.optimizer.scope import build_scope
 
 
 class Trace:
@@ -35,23 +38,64 @@ def trace(sql, table, name, position=None):
     return _trace(str(sql).strip().rstrip(";"), str(table.name), tuple(str(c) for c in table.columns), str(name), position)
 
 
+_SETS = getattr(exp, "SetOperation", exp.Union)             # UNION, INTERSECT, EXCEPT
+_ONE_AT_A_TIME = threading.RLock()                          # one tree is read for all the columns of a query: one reader at a time
+
+
+def _sides(tree):
+    """The plain queries a query is made of: itself, or every side of a UNION, INTERSECT or EXCEPT."""
+    while isinstance(tree, exp.Subquery):
+        tree = tree.this
+    if isinstance(tree, _SETS):
+        return _sides(tree.this) + _sides(tree.expression)
+    return [tree]
+
+
+@functools.lru_cache(maxsize=64)
+def _read(sql, table_name, columns):
+    """The query read once, for all of its columns: (its tree with every name resolved, the tree's scope, whether a
+    side of it takes columns with a star, the table as the reader is told of it), or None when it cannot be read.
+    A whole query written inside brackets is the query."""
+    schema = {table_name: {c: "text" for c in columns}}
+    try:
+        tree = sqlglot.parse_one(sql, read="duckdb")
+        while isinstance(tree, exp.Subquery) and not tree.alias and not any(v for k, v in tree.args.items() if k != "this"):
+            tree = tree.this
+        star = any(e.is_star for side in _sides(tree) for e in getattr(side, "expressions", []))
+        if any(part.args.get("by_name") for part in tree.find_all(_SETS)):     # sides matched by name, not by place: not followed
+            return None
+        tree = qualify.qualify(tree, dialect="duckdb", schema=schema, validate_qualify_columns=False, identify=False)
+        scope = build_scope(tree)
+        return (tree, scope, star, schema) if scope is not None else None
+    except Exception:
+        return None
+
+
 @functools.lru_cache(maxsize=512)
 def _top(sql, table_name, columns, name, position):
     """The result column as the start of its tree of steps, or None when the query cannot be followed. A column is
-    found by its name; one the query did not name is found by where it stands."""
-    schema = {table_name: {c: "text" for c in columns}}
+    found by its name; one the query did not name, or named twice, is found by where it stands. A query of several
+    sides (UNION) names its columns as its first side does."""
+    read = _read(sql, table_name, columns)
+    if read is None:
+        return None
+    tree, scope, star, schema = read
     try:
-        return lineage(name, sql, dialect="duckdb", schema=schema)
+        with _ONE_AT_A_TIME:
+            return lineage(name, tree, schema=schema, dialect="duckdb", scope=scope, trim_selects=False, copy=False)
     except Exception:
         pass
     try:
-        tree = sqlglot.parse_one(sql, read="duckdb")
-        chosen = tree.expressions
-        if position is None or position >= len(chosen) or any(e.find(exp.Star) and not isinstance(e, exp.Alias) and e.is_star for e in chosen):
+        chosen = scope.expression.selects
+        if position is None or position >= len(chosen) or star or not isinstance(chosen[position], exp.Alias):
             return None
-        given = f"arrawi_column_{position}"
-        chosen[position].replace(exp.alias_(chosen[position].unalias(), given))
-        return lineage(given, tree, dialect="duckdb", schema=schema)
+        given, was = f"arrawi_column_{position}", chosen[position].args["alias"]
+        with _ONE_AT_A_TIME:
+            chosen[position].set("alias", exp.to_identifier(given))       # for the time of this one reading
+            try:
+                return lineage(given, tree, schema=schema, dialect="duckdb", scope=scope, trim_selects=False, copy=False)
+            finally:
+                chosen[position].set("alias", was)
     except Exception:
         return None
 
@@ -81,6 +125,167 @@ def _trace(sql, table_name, columns, name, position=None):
             expressions.append(inner.sql(dialect="duckdb"))
         waiting += node.downstream
     return Trace(expressions, leaves, as_is and len(leaves) == 1)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# What a result column is, followed through the query. A column of the table stays what it is (an identifier, a
+# year) however the query hands it on: through a WITH or a query in FROM, under another name, retyped by a CAST,
+# on one side of a JOIN. So two queries that give the same rows in two spellings are read the same way.
+
+_SAME_VALUE = (exp.Paren, exp.Cast, exp.TryCast)                         # the value as it is, perhaps retyped
+_ONE_OF_THE_VALUES = (exp.Min, exp.Max, exp.AnyValue, exp.First, exp.Last, exp.ArgMax, exp.ArgMin, exp.IgnoreNulls, exp.RespectNulls)
+_YEAR_PARTS = {"year", "years", "y", "yr", "yrs", "isoyear"}
+_PART_FUNCTIONS = {"date_part", "datepart"}
+
+
+def _year_of_a_date(node):
+    """The expression takes the year out of a date: YEAR(day), EXTRACT(YEAR FROM day), date_part('year', day), strftime(day, '%Y')."""
+    if isinstance(node, exp.Year):
+        return True
+    if isinstance(node, exp.Extract):
+        return str(node.this.name if hasattr(node.this, "name") else node.this).lower() in _YEAR_PARTS
+    if isinstance(node, exp.Anonymous) and str(node.this).lower() in _PART_FUNCTIONS and node.expressions:
+        return isinstance(node.expressions[0], exp.Literal) and str(node.expressions[0].this).lower() in _YEAR_PARTS
+    if isinstance(node, exp.TimeToStr):
+        return isinstance(node.args.get("format"), exp.Literal) and str(node.args["format"].this) == "%Y"
+    return False
+
+
+_SEVERAL_KEYS = tuple(kind for kind in (getattr(exp, name, None) for name in ("Rollup", "Cube", "GroupingSets", "Tuple")) if kind)
+
+
+def _as_it_is(node):
+    """The expression without what leaves its value as it is: brackets, a CAST."""
+    while isinstance(node, _SAME_VALUE):
+        node = node.this
+    return node
+
+
+def _grouped_here(select, item):
+    """The query groups by this one of its columns: named, by its place, by its expression, or by GROUP BY ALL; the
+    column may be retyped where it is chosen or where it is grouped (CAST(id AS BIGINT) ... GROUP BY id).
+    SELECT DISTINCT a is GROUP BY a, and DISTINCT ON (a) groups by a. DISTINCT over several columns is not read as a
+    grouping: it is most often written where no row repeats, and then the rows are the table's own."""
+    if not isinstance(select, exp.Select):
+        return False
+    group, distinct = select.args.get("group"), select.args.get("distinct")
+    inner = _as_it_is(item.unalias())
+    plain = not any(True for _ in inner.find_all(exp.AggFunc))
+    keys = []
+    if distinct is not None and group is None:
+        on = distinct.args.get("on")
+        if on is None:                                      # the rows are the different values of the one column it chooses
+            return plain and len(select.expressions) == 1
+        keys = list(on.expressions) if isinstance(on, exp.Tuple) else [on]
+    elif group is None:
+        return False
+    else:
+        if group.args.get("all"):
+            return plain
+        keys = list(group.expressions)
+        for more in ("rollup", "cube", "grouping_sets"):
+            for holder in (group.args.get(more) or []) if isinstance(group.args.get(more), list) else []:
+                keys += list(holder.find_all(exp.Column))
+        keys += [column for key in group.expressions for column in key.find_all(exp.Column)
+                 if isinstance(key, _SEVERAL_KEYS)]
+    place = next((i for i, e in enumerate(select.expressions) if e is item), None)
+    for key in keys:
+        if isinstance(key, exp.Literal) and key.is_int and place is not None and int(key.this) == place + 1:
+            return True
+        key = _as_it_is(key)
+        if key == inner:
+            return True
+        if isinstance(key, exp.Column) and not key.table and item.alias and str(key.name).lower() == str(item.alias).lower():
+            return True
+        if isinstance(key, exp.Column) and isinstance(inner, exp.Column) and str(key.name).lower() == str(inner.name).lower() \
+                and (not key.table or not inner.table or str(key.table).lower() == str(inner.table).lower()):
+            return True
+    return False
+
+
+class Role:
+    """What one result column is, as the query hands it on from the table:
+    source    the table's column it comes from, when it comes from one column only
+    kept      its values are that column's own, as they are (also under another name, retyped, through inner queries)
+    picked    its values are some of that column's own (MIN, MAX, ANY_VALUE), or kept
+    year      the query takes the year out of a date for it
+    grouped   a query it passes through groups by it, and no query further out joins other rows to those groups:
+              the result's rows are then the groups, or some of them, and the column names them
+    joined    a query it passes through groups by it, and a query further out joins other rows to the groups: the
+              column still names the result's rows only if it is different on every one of them"""
+
+    def __init__(self, source=None, kept=False, picked=False, year=False, grouped=False, joined=False, within=None):
+        self.source, self.kept, self.picked, self.year, self.grouped, self.joined = source, kept, picked, year, grouped, joined
+        self.within = within                                # for a joined column, the grouped query it comes from
+
+
+def role(sql, table, name, position=None):
+    """The Role of one result column, or None when the query cannot be followed."""
+    if not sql or table is None:
+        return None
+    return _role(str(sql).strip().rstrip(";"), str(table.name), tuple(str(c) for c in table.columns), str(name), position)
+
+
+@functools.lru_cache(maxsize=512)
+def _role(sql, table_name, columns, name, position=None):
+    with _ONE_AT_A_TIME:
+        node = _top(sql, table_name, columns, name, position)
+        if node is None:
+            return None
+        return _followed(node, {c.lower(): c for c in columns}, Role(kept=True, picked=True), False)
+
+
+def _followed(node, known, found, joined):
+    """The Role of the column at this step of its way, given what the steps further out found. joined: a query
+    further out joins other rows to these."""
+    while True:
+        if isinstance(node.expression, exp.Table):          # the table itself: node.name is table.column
+            found.source = known.get(str(node.name).split(".")[-1].strip('"').lower())
+            if found.source is None:
+                found.kept = found.picked = False
+            return found
+        if isinstance(node.source, _SETS):                  # the whole query is a UNION: its sides decide, not its first side
+            return _of_sides(node, known, found)
+        inner = node.expression.unalias()
+        if isinstance(node.expression, (exp.Alias, exp.Column)):
+            try:
+                here = found.kept and _grouped_here(node.source, node.expression)
+                found.grouped = found.grouped or (here and not joined)
+                if here and joined and not found.joined:
+                    found.joined, found.within = True, node.source
+            except Exception:
+                pass
+            joined = joined or (isinstance(node.source, exp.Select) and bool(node.source.args.get("joins")))
+        while isinstance(inner, _SAME_VALUE + _ONE_OF_THE_VALUES):
+            if isinstance(inner, _ONE_OF_THE_VALUES) and not isinstance(inner, (exp.IgnoreNulls, exp.RespectNulls)):
+                found.kept = False
+            inner = inner.this
+        if _year_of_a_date(inner):
+            return Role(year=True, grouped=False)
+        if not isinstance(inner, exp.Column) or not node.downstream:
+            return Role()
+        if len(node.downstream) == 1:
+            node = node.downstream[0]
+            continue
+        if len({(str(c.table).lower(), str(c.name).lower()) for c in node.expression.find_all(exp.Column)}) != 1:
+            return Role()                                   # worked out from several columns
+        return _of_sides(node, known, found)                # one column, several ways down: a UNION, INTERSECT or EXCEPT
+
+
+def _of_sides(node, known, found):
+    """A column that comes from the sides of a UNION, INTERSECT or EXCEPT is what every side makes it; a side that
+    gives NULL there adds no value (a row of totals). The rows of the sides together are no longer the groups of any
+    one side."""
+    sides = [_followed(side, known, Role(kept=True, picked=True), True) for side in node.downstream
+             if not isinstance(_as_it_is(side.expression.unalias()), exp.Null)]
+    if sides and all(side.year for side in sides):
+        return Role(year=True, grouped=False)
+    if not sides or sides[0].source is None or any(side.source != sides[0].source for side in sides):
+        return Role()
+    found.source = sides[0].source
+    found.kept = found.kept and all(side.kept for side in sides)
+    found.picked = found.picked and all(side.picked for side in sides)
+    return found
 
 
 # ---------------------------------------------------------------------------------------------------------------------

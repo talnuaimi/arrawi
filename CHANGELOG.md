@@ -125,6 +125,17 @@ Changed
 - An ask made with `documentation=False`: the model is asked to write again only for what it was sent, and the check
   lines you read and the notes under the numbers use everything the table knows.
 
+- Two queries that give the same rows are read the same way. A column keeps what it is (an identifier, a year, the
+  column a query groups by) through a WITH or a query in FROM, under another name, and through a CAST; a grouped
+  query that only filters the rows makes no identifier of a measure; the year of a date (`YEAR(day)`,
+  `EXTRACT(YEAR FROM day)`) and the latest year (`MAX(year)`) are years, so "In 2020" is not matched to 2019.
+  The same holds through a `UNION`, for `SELECT DISTINCT` of one column (it is `GROUP BY` that column), and beside
+  a join that repeats no row. A query is read once for all its columns, so a wide result is quicker.
+- Documentation is never cut short: a column's documentation and the line about what one row is reach the model in
+  full, however long (they were cut at 400 characters).
+- The step that writes the words gets a column's notes and any other field of its documentation, as the step that
+  writes the query does; a field of your own is sent under its own name (`source: the register`).
+
 For developers
 - Tests run on every push: Python 3.10 to 3.13, the lowest library versions, and the built package installed alone.
 - `CONTRIBUTING.md`, this file, and a rule for saved files.

@@ -62,6 +62,18 @@ These checks hold each number to the result it came from. They do not read the s
 sit in a sentence that says the wrong thing about it, and a translation can choose a poor word. Read the new words
 before you publish them.
 
+**Documentation in any form.** A CSV file or DataFrame with one row per column (`column_name`, `description`, and if
+you like `dataType`, `notes` or any other heading of your own), or a plain record of column and sentence:
+
+```python
+table = arrawi.Table("licences.csv", documentation={
+    "licence_status": "Administrative state of the licence in the register.",
+    "issue_date": "Day the authority issued the licence."})
+```
+
+Not every column needs an entry. Whatever you write reaches the model in full, however long; a field of your own
+goes under its own name (`source: the register`).
+
 No documentation yet? `arrawi.draft_documentation(table)` writes a draft CSV for you to correct.
 
 **What one row is.** Arrawi does not guess what a row of your table stands for. You say it, in one line of the

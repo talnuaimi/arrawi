@@ -29,7 +29,7 @@ MOST_TOP_VALUES = 10           # the most common values shown for each text colu
 MEDIANS_AT_ONCE = 50           # the number columns whose medians are worked out in one query: a wide table takes several
 FEW_VALUES = 40                # a text column with this many different values or fewer lists them in the summary
 LONGEST_VALUE = 80            # a longer value is cut when the model is told about it, so one long cell cannot make every ask cost more
-LONGEST_NOTE = 400            # the same for each column's documentation
+LONGEST_NOTE = 400            # the same for a long text a model is shown from a result. Documentation is never cut.
 KNOWN_VALUES = 2000            # text columns with up to this many values are checked when a query compares them with text
 
 
@@ -427,7 +427,7 @@ class Table:
             entry = self.documentation.get(column, {}) if documentation else {}
             words = _documentation_words(entry)
             if words:
-                line += ": " + clip(words, LONGEST_NOTE)
+                line += ": " + words                             # the author's words in full, never cut
             facts = summary.get(column)
             if facts:
                 parts = []
@@ -700,12 +700,18 @@ def _times_without_zone(connection, name, csv_path=None, text=()):
 
 
 def _documentation_words(entry):
-    """One column's documentation as a line of text. An order of categories (a list) is written with commas."""
+    """Everything the author wrote about one column, as a line of text, in full: the description and the notes as
+    they are, any other field under its own name ("unit: AED"), all but the dataType (which is told as the column's
+    kind). An order of categories (a list) is written with commas, and a record of values as "A: Active, C: Cancelled"."""
     words = []
     for key, value in entry.items():
-        if key == "dataType" or value is None or value == "" or value == []:
+        if key == "dataType" or value is None or (not isinstance(value, (list, tuple, dict)) and pd.isna(value)) or value == "" or value == [] or value == {}:
             continue
-        words.append(("in order: " if key == "order" else "") + ", ".join(map(str, value)) if isinstance(value, (list, tuple)) else str(value))
+        if isinstance(value, dict):
+            said = ", ".join(f"{k}: {v}" for k, v in value.items())
+        else:
+            said = ", ".join(map(str, value)) if isinstance(value, (list, tuple)) else str(value)
+        words.append(said if key in ("description", "notes") else ("in order: " if key == "order" else f"{key}: ") + said)
     return " ".join(words)
 
 

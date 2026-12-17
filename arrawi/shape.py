@@ -18,7 +18,6 @@ from . import words
 LONGEST_SPELLING_CHECK = 5000  # a text column with more different values than this is not checked for names written two ways
 EXAMPLES = 2                 # names written two ways shown for each column
 ALMOST_EVERY_ROW = 0.99      # a column with at least this share of different values gets a count of the values that repeat
-LONGEST_LINE = 400           # the author's line is cut to this for a model, like a column's documentation
 NESTED_BRACKETS = 4          # a column's own name may hold brackets: this many opening brackets before the last closing one are tried
 _OPEN, _CLOSE = "(（", ")）"
 _BETWEEN_NAMES = re.compile(r"[,،;؛+/，、]")
@@ -239,8 +238,7 @@ def _holds(table, columns):
 
 
 def _sentence(line):
-    """The author's line, cut for a model and closed with a full stop."""
-    line = line if len(line) <= LONGEST_LINE else line[:LONGEST_LINE].rstrip() + " ..."
+    """The author's line in full, closed with a full stop."""
     return line if line.endswith((".", "!", "?", "؟", "。", "...")) else line + "."
 
 

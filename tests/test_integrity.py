@@ -138,10 +138,10 @@ def test_the_summary_keeps_small_numbers():
     assert "min 0.00042, median 0.00063, max 0.00084" in table.describe()
 
 
-def test_long_descriptions_are_cut_for_the_writer_too():
+def test_long_descriptions_reach_the_writer_in_full():
     frame = pd.DataFrame({"area": ["A", "B"], "sales": [1, 2]})
     _, _, model = ask(frame, "SELECT area, sales FROM data", documentation={"area": "x" * 5000})
-    assert len(model.writer_message()) < 2000
+    assert "x" * 5000 in model.writer_message()
 
 
 # ----------------------------------------------------------------------------------------------------------------------

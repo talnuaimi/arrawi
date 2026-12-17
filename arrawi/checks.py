@@ -321,7 +321,7 @@ def _named_share(name):
     return words.column_says(name, "share")
 
 
-def sources(result, extra=(), asked=(), totals=(), percent_columns=None, percent_points=(), extra_percent=(), percent_fractions=(), sample=False, dates=True):
+def sources(result, extra=(), asked=(), totals=(), percent_columns=None, percent_points=(), extra_percent=(), percent_fractions=(), sample=False, dates=True, codes=()):
     """Every number an answer may use, in two lists: (plain numbers, percentages).
 
     Plain: the result's numbers, totals, averages, medians, row counts, the dates' parts, numbers inside names,
@@ -365,7 +365,7 @@ def sources(result, extra=(), asked=(), totals=(), percent_columns=None, percent
             for stamp in (series.dropna() if dates else ()):
                 values.extend([stamp.year, stamp.month, stamp.day])
         else:
-            code = words.column_says(str(result.columns[column]), "identifier")
+            code = _a_code_column(result, column, codes)
             for item in series.dropna().astype(str).head(TEXT_ROWS_READ):
                 for number in _numbers_at(item):             # a number kept as text ("1,204 units", a label the query builds) is
                     if not code or _an_amount(number):       # a number of the data; the digits of a code kept as text are a
@@ -452,13 +452,21 @@ def _whole_and_big(value):
     return isinstance(value, (int, np.integer)) and not isinstance(value, bool) and abs(int(value)) >= BIG
 
 
-def _in_text_values(result):
-    """The whole numbers written in the text values of a column named as an identifier (id, code, ref), each as it is."""
+def _a_code_column(result, column, codes=()):
+    """A text column of the result that is an identifier: by its own name (id, code, ref), or because it is such a
+    column of the table under another name (codes: those positions, see steps._years_and_names)."""
+    series = result.iloc[:, column]
+    if pd.api.types.is_numeric_dtype(series) or pd.api.types.is_bool_dtype(series) or pd.api.types.is_datetime64_any_dtype(series):
+        return False
+    return column in codes or words.column_says(str(result.columns[column]), "identifier")
+
+
+def _in_text_values(result, codes=()):
+    """The whole numbers written in the text values of an identifier column (see _a_code_column), each as it is."""
     found = set()
     for column in range(result.shape[1]):
         series = result.iloc[:, column]
-        if (pd.api.types.is_numeric_dtype(series) or pd.api.types.is_bool_dtype(series) or pd.api.types.is_datetime64_any_dtype(series)
-                or not words.column_says(str(result.columns[column]), "identifier")):
+        if not _a_code_column(result, column, codes):
             continue
         for item in series.dropna().astype(str).head(TEXT_ROWS_READ):
             found.update(number["value"] for number in _numbers_at(item) if not _an_amount(number))
@@ -529,7 +537,7 @@ def _near(allowed, value, tolerance):
 
 
 def unsourced_numbers(text, result, extra=(), counts=(), totals=(), percent_columns=None, percent_points=(), extra_percent=(), percent_fractions=(),
-                      years=(), exact=(), sample=False, year_columns=()):
+                      years=(), exact=(), sample=False, year_columns=(), codes=()):
     """The numbers in the text that do not come from the result, as written.
 
     extra: other numbers the text may use (row counts of the table, numbers the query writes).
@@ -558,7 +566,7 @@ def unsourced_numbers(text, result, extra=(), counts=(), totals=(), percent_colu
     Very large whole numbers (2**53 and beyond) written in full are compared digit for digit."""
     lists = whole_numbers = held = time = timeless = None
     missing = []
-    in_names = _in_text_values(result)
+    in_names = _in_text_values(result, set(codes))
     free = {float(n) for n in range(1, min(FREE_NUMBERS, len(result)) + 1)} | {float(c) for c in counts if 0 < c <= FREE_NUMBERS}
     numbers = _numbers_at(text)
     dates = _years_said(numbers, set(years)) if years else set()
@@ -601,14 +609,14 @@ def unsourced_numbers(text, result, extra=(), counts=(), totals=(), percent_colu
                     rest = result.copy()
                     for column in time[0]:
                         rest.isetitem(column, pd.Series([None] * len(rest), index=rest.index, dtype=object))
-                    signed = sources(rest, extra, counts, totals, percent_columns, percent_points, extra_percent, percent_fractions, sample, dates=False)
+                    signed = sources(rest, extra, counts, totals, percent_columns, percent_points, extra_percent, percent_fractions, sample, dates=False, codes=codes)
                     timeless = [(allowed, np.unique(np.abs(allowed))) for allowed in signed]
                 signed, sizes = timeless[0]
                 if not (_near(signed, value, tolerance) or (not minus and down and _near(sizes, value, tolerance))):
                     missing.append(written)
                 continue
         if lists is None:
-            signed = sources(result, extra, counts, totals, percent_columns, percent_points, extra_percent, percent_fractions, sample)
+            signed = sources(result, extra, counts, totals, percent_columns, percent_points, extra_percent, percent_fractions, sample, codes=codes)
             lists = [(allowed, np.unique(np.abs(allowed))) for allowed in signed]
         signed, sizes = lists[1] if is_percent else lists[0]
         if minus:

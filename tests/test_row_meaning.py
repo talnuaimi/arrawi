@@ -419,14 +419,93 @@ def test_rows_empty_in_every_column_do_not_break_the_line():
     assert blank.each_row["holds"] is None and "no rows with data" in blank.each_row["note"]
 
 
-def test_a_long_line_is_cut_for_a_model_like_any_documentation():
-    line = "Each row is one sale " + "of a flat or a villa " * 400 + "(sale_id)"
-    table = arrawi.Table(sales(), documentation={"(table)": line})
+LONG = "of a flat or a villa, as the land department registered it on the day, " * 40
+
+
+@pytest.mark.parametrize("documentation", [
+    {"(table)": "Each row is one sale " + LONG + "and this is its last word: zenith (sale_id)"},
+    {"sale_id": {"description": "The number of the sale " + LONG + "and this is its last word: zenith"}},
+    {"sale_id": {"description": "The sale", "notes": LONG + "and this is its last word: zenith"}},
+], ids=["the line about a row", "a description", "notes"])
+def test_documentation_is_never_cut_short_for_a_model(documentation):
+    """However long the author's documentation is, the analyst and the writer are given all of it."""
+    table = arrawi.Table(sales(), documentation=documentation)
+    model = StandIn()
+    arrawi.use(model=model)
+    table.ask("How many?")                                              # the analyst reads the table's description
+    table.ask("Which sales?", sql="SELECT sale_id, price FROM data")    # the writer reads what is said of the result's columns
+    assert len(LONG) > 2000
+    assert LONG.strip() in table.describe() and "zenith" in table.describe()
+    for step in ("analyst", "writer"):
+        assert LONG.strip() in model.all(step) and "zenith" in model.all(step), step
+
+
+LICENCES = pd.DataFrame({
+    "license_number": [101, 102, 103], "issuing_authority": ["Trakhees", "Intlaq", "Local License"],
+    "licence_category": ["Commercial", "Industrial", "Tourism"], "licence_status": ["Active", "Cancelled", "Frozen"],
+    "issue_date": pd.to_datetime(["2020-01-05", "2021-03-09", "2022-07-01"]), "expiry_date": pd.to_datetime(["2025-01-05", "2026-03-09", "2027-07-01"]),
+    "cancellation_date": pd.to_datetime([None, "2023-02-02", None])})
+ONE_SENTENCE_EACH = {
+    "license_number": "Identifier assigned to the business licence.", "issuing_authority": "Authority or scheme under which the licence was issued.",
+    "licence_category": "Business classification assigned to the licence.", "licence_status": "Administrative state of the licence in the register.",
+    "issue_date": "Day the authority issued the licence.", "expiry_date": "Day the licence was due to expire.",
+    "cancellation_date": "Day the authority recorded the licence as cancelled."}
+EXAMPLES_FOR_SOME = {
+    "issuing_authority": "Observed examples: 'Dep. of Economic Development', 'Department of Tourism and Commerce Marketing', 'Dubai Department of "
+                         "Economy and Tourism', 'Intlaq', 'Local License', 'Mohammed Bin Rashid Est.', 'National Industries Park', 'Special purpose "
+                         "firm (TASKEEN)', 'Trakhees', 'e-Traders License'",
+    "licence_category": "Observed examples: 'Commercial', 'Industrial', 'Professional', 'Tourism'",
+    "licence_status": "Observed examples: 'Active', 'Cancelled', 'Frozen', 'Liquidated', 'Under Transaction', 'Under construction', 'under admin cancellation'"}
+
+
+def both_steps(documentation):
+    table = arrawi.Table(LICENCES, documentation=documentation)
     model = StandIn()
     arrawi.use(model=model)
     table.ask("How many?")
-    assert table.each_row["holds"] is True
-    assert len(model.all("writer")) < 6000 and " ..." in table.describe().split("as the documentation says:")[1].split("\n")[0]
+    table.ask("Which licences?", sql="SELECT * FROM data")
+    return table, model.all("analyst"), model.all("writer")
+
+
+@pytest.mark.parametrize("documentation", [ONE_SENTENCE_EACH, EXAMPLES_FOR_SOME], ids=["one sentence for each column", "examples for some columns"])
+def test_a_plain_record_of_column_and_sentence_is_documentation_and_reaches_both_steps_whole(documentation, capsys):
+    table, analyst, writer = both_steps(documentation)
+    assert "does not have" not in capsys.readouterr().out
+    assert set(table.documentation) == set(documentation)                           # columns with no entry are simply not described
+    for column, sentence in documentation.items():
+        assert f"{column}: {sentence}" in writer, column
+        assert sentence in next(line for line in analyst.split("\n") if line.startswith(f"- {column} (")), column
+
+
+def as_extra_fields_file(folder):
+    path = folder / "documentation.csv"
+    pd.DataFrame({"column_name": ["licence_status", "issue_date"], "description": ["State of the licence.", "Day of issue."],
+                  "notes": ["Frozen means suspended by the authority.", ""], "source": ["The register of licences", ""],
+                  "allowed values": ["Active; Cancelled; Frozen", ""]}).to_csv(path, index=False)
+    return str(path)
+
+
+@pytest.mark.parametrize("form", ["file with other headers", "record with other fields", "record inside a record", "list of values"])
+def test_every_field_the_author_writes_reaches_both_steps_and_none_is_dropped(form, tmp_path):
+    """Documentation need not be only description and notes: any other field is sent under its own name."""
+    documentation, expected = {
+        "file with other headers": (lambda: as_extra_fields_file(tmp_path), ["State of the licence.", "Frozen means suspended by the authority.",
+                                                                            "source: The register of licences", "allowed values: Active; Cancelled; Frozen"]),
+        "record with other fields": (lambda: {"licence_status": {"meaning": "State of the licence.", "caveat": "Frozen means suspended."}},
+                                     ["meaning: State of the licence.", "caveat: Frozen means suspended."]),
+        "record inside a record": (lambda: {"licence_status": {"description": "State.", "values": {"Active": "in force", "Frozen": "suspended"}}},
+                                   ["State.", "values: Active: in force, Frozen: suspended"]),
+        "list of values": (lambda: {"licence_status": {"description": "State.", "examples": ["Active", "Frozen"]}}, ["State.", "examples: Active, Frozen"]),
+    }[form]
+    _, analyst, writer = both_steps(documentation())
+    for said in expected:
+        assert said in analyst and said in writer, said
+    assert "dataType" not in writer
+
+
+def test_the_data_type_is_told_as_the_kind_of_the_column_and_not_as_words():
+    _, analyst, writer = both_steps({"license_number": {"description": "The licence.", "dataType": "identifier"}})
+    assert "- license_number: The licence.\n" in writer + "\n" and "identifier" in next(l for l in analyst.split("\n") if l.startswith("- license_number"))
 
 
 def test_the_wording_of_a_count_of_one_is_singular():
