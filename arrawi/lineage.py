@@ -516,15 +516,39 @@ def names_every_column(sql):
 _PLAIN_PARTS = {"expressions", "from", "from_", "where", "group", "order", "distinct", "kind", "hint"}
 
 
-def distinct_values_query(sql, table_name, column):
+def distinct_values_query(sql, table_name, column, rows=None):
     """A query for the different values of one column of the table among the rows a query takes, or None when that
     cannot be said for certain. It can be said for one plain SELECT from the table itself, with or without WHERE and
     GROUP BY, that writes every column it uses by name. Anything that chooses rows in another way (HAVING, LIMIT,
-    QUALIFY, a join, an inner query, WITH, a sample, columns renamed in FROM) gives None: nothing is claimed."""
+    QUALIFY, a join, an inner query, WITH, a sample, columns renamed in FROM) gives None: nothing is claimed.
+    The column itself may stand in WHERE, in GROUP BY, in ORDER BY, alone in the list of columns, and counted or
+    taken at its lowest or highest (COUNT(DISTINCT year), MIN(year)). Anywhere else (inside SUM(...) FILTER, CASE,
+    arg_max) it picks which rows a figure is made of, so nothing is claimed either.
+    rows: the number of rows the query gave. A LIMIT it did not reach left no row out, and is passed over."""
     if not sql or not names_every_column(sql):
         return None
     try:
         tree = sqlglot.parse_one(str(sql).strip().rstrip(";"), read="duckdb")
+        limit = tree.args.get("limit") if isinstance(tree, exp.Select) else None
+        if limit is not None and rows is not None and not tree.args.get("offset"):
+            most = limit.expression
+            if isinstance(most, exp.Literal) and not most.is_string and str(most.this).isdigit() and int(most.this) > rows \
+                    and not any(value for key, value in limit.args.items() if key not in ("this", "expression")):
+                tree.set("limit", None)
+        for used in tree.find_all(exp.Column):
+            if str(used.name).lower() != str(column).lower():
+                continue
+            parent = used.parent
+            alone = isinstance(parent, (exp.Select, exp.Group)) or (isinstance(parent, exp.Alias) and isinstance(parent.parent, exp.Select)) \
+                or (isinstance(parent, exp.Ordered) and isinstance(parent.parent, exp.Order) and isinstance(parent.parent.parent, exp.Select))
+            counted = parent                                 # COUNT(DISTINCT year), MIN(year), MAX(year): a figure about the
+            if isinstance(counted, exp.Distinct):            # years themselves, over every row taken
+                counted = counted.parent
+            alone = alone or (isinstance(counted, (exp.Count, exp.Min, exp.Max)) and isinstance(counted.parent, (exp.Select, exp.Alias, exp.Sub))
+                              and counted.find_ancestor(exp.Filter, exp.Window) is None)
+            where = used.find_ancestor(exp.Where)            # the query's own WHERE, never the one of a FILTER
+            if not alone and (where is None or where.parent is not tree):
+                return None
         if not isinstance(tree, exp.Select) or len(list(tree.find_all(exp.Select))) != 1 or tree.find(exp.Subquery) is not None:
             return None
         if any(value for key, value in tree.args.items() if key not in _PLAIN_PARTS):

@@ -129,18 +129,50 @@ def sentences(text):
     return [part.strip() for part in parts if part.strip()]
 
 
-_LAST_WORD = re.compile(r"([^\W\d_]+)[\s:(]*$")
+_LAST_WORD = re.compile(r"(?:([^\W_]+)\s+)?([^\W_]+)[\s:(]*$")       # the word before the number, and the one before that
+_DATE_WORDS = {lang: set(listed) | {str(month).lower() for month in words.MONTHS[lang]} for lang, listed in words.YEAR_CONTEXT.items()}
+_DATE_WORDS["en"].add("sept")
 _JOINS_YEARS = re.compile(r"^\s*(?:[-–—,،/]|(?:[,،]\s*)?(?:" + "|".join(sorted((re.escape(w) for w in words.BETWEEN_YEARS), key=len, reverse=True))
                           + r"))\s*$", re.I)
 
 
 def _said_as_a_date(before):
-    """The words just before a number make it a date: "in 2018", "during the year 2018", "خلال عام 2018"."""
+    """The words just before a number make it a date: "in 2018", "in March 2018", "the end of 2018", "خلال عام 2018"."""
     found = _LAST_WORD.search(before)
     if not found:
         return False
-    word = found.group(1).lower()
-    return word in words.YEAR_CONTEXT["en"] or any(listed in word for listed in words.YEAR_CONTEXT["ar"])
+    earlier, word = (found.group(1) or "").lower(), found.group(2).lower()
+    if word in _DATE_WORDS["en"] or (word == "of" and earlier in words.YEAR_CONTEXT_OF):
+        return True
+    first = re.sub(r"^[وف]", "", word)                       # an Arabic word as it is, or without what is joined in front
+    forms = {word, first, re.sub(r"^[بلك]", "", first)}      # of it: وفي, لعام, بالعام. Never a word that only holds the
+    forms |= {re.sub(r"^ال", "", form) for form in forms}    # letters of one: كافي is not في
+    return bool(forms & _DATE_WORDS["ar"])
+
+
+def _like_a_year(number):
+    from .kinds import written_like_a_year
+    return written_like_a_year(number["digits"], percent=number["percent"]) and number["written"] == number["digits"]
+
+
+def _held_values(result):
+    """The numbers the result itself holds: its cells, the parts of its dates and the numbers inside its names."""
+    found = set()
+    for column in range(result.shape[1]):
+        series = result.iloc[:, column]
+        if pd.api.types.is_bool_dtype(series):
+            continue
+        if pd.api.types.is_numeric_dtype(series):
+            found.update(float(v) for v in series.dropna() if math.isfinite(float(v)))
+        elif pd.api.types.is_datetime64_any_dtype(series):
+            found.update(float(stamp.year) for stamp in series.dropna())
+        else:
+            for item in series.dropna().astype(str).head(500):
+                found.update(float(v) for _, v, _, _ in numbers_in(item))
+                stamp = pd.to_datetime(item, errors="coerce") if re.match(r"^\d{4}-\d{2}", item) else None
+                if stamp is not None and not pd.isna(stamp):
+                    found.add(float(stamp.year))
+    return found
 
 
 def _years_said(numbers, years):
@@ -262,7 +294,7 @@ def _named_share(name):
     return words.column_says(name, "share")
 
 
-def sources(result, extra=(), asked=(), totals=(), percent_columns=None, percent_points=(), extra_percent=(), percent_fractions=()):
+def sources(result, extra=(), asked=(), totals=(), percent_columns=None, percent_points=(), extra_percent=(), percent_fractions=(), sample=False):
     """Every number an answer may use, in two lists: (plain numbers, percentages).
 
     Plain: the result's numbers, totals, averages, medians, row counts, the dates' parts, numbers inside names,
@@ -316,7 +348,7 @@ def sources(result, extra=(), asked=(), totals=(), percent_columns=None, percent
     shares, fractions = np.array(shares, dtype=float), np.array(fractions, dtype=float)
     certain = np.array(certain, dtype=float)
     percent = [shares, fractions[np.abs(fractions) <= 1.5] * 100, certain * 100]   # shares kept as 0.45 may be written 45%
-    for column in _numeric_columns(result):
+    for column in ([] if sample else _numeric_columns(result)):      # some rows of a longer result add up to nothing
         if len(column):
             total = column.sum()
             plain.append(np.array([total, column.mean(), len(column), np.median(column)]))
@@ -340,7 +372,7 @@ def sources(result, extra=(), asked=(), totals=(), percent_columns=None, percent
                     percent += [both * 100]
                 else:
                     percent += [both] + ([] if position in percent_points else [both[np.abs(both) <= 1.5] * 100])
-        for column in _numeric_columns(result):                        # the first rows taken together, and the rest
+        for column in ([] if sample else _numeric_columns(result)):    # the first rows taken together, and the rest
             if len(column) > 1:
                 total, top = column.sum(), _first_rows_together(column)
                 plain += [top, total - top, total - column]             # "the top two together hold 3,761,907"; "the others hold ..."
@@ -421,12 +453,19 @@ def _near(allowed, value, tolerance):
 
 
 def unsourced_numbers(text, result, extra=(), counts=(), totals=(), percent_columns=None, percent_points=(), extra_percent=(), percent_fractions=(),
-                      years=(), exact=()):
+                      years=(), exact=(), ranges=(), sample=False):
     """The numbers in the text that do not come from the result, as written.
 
-    extra: other numbers the text may use (row counts of the table, the years the data covers).
+    extra: other numbers the text may use (row counts of the table, numbers the query writes).
     years: the years the rows of the answer cover; only a number said as a date may be one of them (_years_said).
     exact: numbers the text may repeat as they are and in no rounded form: a year the query names, an identifier.
+    ranges: (lowest, highest) pairs: a whole number written in full inside one may be said as it is (the identifiers
+    of a result too long to keep whole).
+    sample: the result is some rows of a longer one, so nothing added up or averaged over its rows is a number of
+    the data (the figures of the whole result are in extra).
+
+    A number said as a date ("in 2020") is a year, so it is never a rounded or worked-out number: it must be a value
+    the result holds, a year of the rows, or a number given, exactly. 2020 is not 2019 said loosely.
     counts: small whole numbers the question or the query asked for ("top 5"), allowed as counts.
     totals: row counts the writer was told (rows in the table); a short result may be written as a share of them.
     percent_columns: the result columns whose numbers may be written with a % sign (see sources).
@@ -435,7 +474,7 @@ def unsourced_numbers(text, result, extra=(), counts=(), totals=(), percent_colu
     above zero in the result, unless its sentence says in words that it is a fall, a loss or a gap: "fell by 120"
     and "a loss of 120" may be written for -120; "Profit was 120" may not.
     Very large whole numbers (2**53 and beyond) written in full are compared digit for digit."""
-    lists = whole_numbers = None
+    lists = whole_numbers = held = None
     missing = []
     free = {float(n) for n in range(1, min(FREE_NUMBERS, len(result)) + 1)} | {float(c) for c in counts if 0 < c <= FREE_NUMBERS}
     numbers = _numbers_at(text)
@@ -445,7 +484,16 @@ def unsourced_numbers(text, result, extra=(), counts=(), totals=(), percent_colu
         written, value, tolerance, is_percent = number["written"], number["value"], number["tolerance"], number["percent"]
         if value in free and not is_percent and "." not in written:
             continue
-        if position in dates or (not is_percent and not number["scale"] and value in exact_values):
+        if position in dates or (not is_percent and value in exact_values):
+            continue
+        if not is_percent and not number["scale"] and number["written"] == number["digits"] and float(value).is_integer() \
+                and any(low <= value <= high for low, high in ranges):
+            continue
+        if not is_percent and not number["scale"] and _like_a_year(number) and _said_as_a_date(number["before"]):
+            if held is None:
+                held = _held_values(result) | {float(n) for n in list(extra) + list(counts) if isinstance(n, (int, float)) and not isinstance(n, bool)}
+            if value not in held:
+                missing.append(written)
             continue
         minus = written.lstrip().startswith("-")
         down = minus or bool(_DOWN_WORDS.search(number["sentence"]))
@@ -461,7 +509,7 @@ def unsourced_numbers(text, result, extra=(), counts=(), totals=(), percent_colu
                 missing.append(written)
             continue
         if lists is None:
-            signed = sources(result, extra, counts, totals, percent_columns, percent_points, extra_percent, percent_fractions)
+            signed = sources(result, extra, counts, totals, percent_columns, percent_points, extra_percent, percent_fractions, sample)
             lists = [(allowed, np.unique(np.abs(allowed))) for allowed in signed]
         signed, sizes = lists[1] if is_percent else lists[0]
         if minus:

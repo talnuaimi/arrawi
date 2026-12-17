@@ -199,7 +199,7 @@ def test_the_count_of_a_long_result_comes_before_a_sum_of_the_rows_kept():
 def test_a_long_result_that_could_not_be_counted_claims_no_count_and_no_total():
     card = ask({"grp": ["A"] * 20000, "units": [2] * 20000}, "SELECT grp, units FROM t", "There were 20,000 rows.")
     card.facts = {key: value for key, value in card.facts.items() if key != "whole_result"}
-    assert note(card, "20,000")["kind"] == "checked"
+    assert note(card, "20,000")["say"] != number_sources.WORDS["en"]["rows"]     # (it is the number of rows of the table here)
 
 
 @pytest.mark.parametrize("frame, sql, text, written", [
@@ -332,3 +332,123 @@ def test_a_name_the_writer_was_shown_may_be_said_in_its_own_letters(place):
     card = ask({"branch": values, "seq": range(501)}, "SELECT branch FROM t ORDER BY seq", "تصدرت الشركة المبيعات هذا العام.",
                title="الصدارة Blue River Trading Company", answer_in="ar")
     assert "Blue River Trading Company" in card.title and "language" not in [code_of(check) for check in card.checks]
+
+
+# ---- what a second reading of these rules found, as rules
+
+@pytest.mark.parametrize("name", ["number", "zip", "id_count", "num"])
+def test_a_column_that_repeats_its_values_is_measured_whatever_it_is_called(name):
+    card = ask({"region": ["a", "b", "c"], name: [10, 25, 10]}, f'SELECT region, "{name}" FROM t', "Region b has 25, 15 more than a; 45 in total.")
+    assert not flagged(card), card.checks
+    assert card.told["key_columns"] == []
+
+
+def test_a_documented_identifier_is_kept_out_even_when_it_repeats():
+    card = ask({"shop": [120, 120, 340], "sales": [900, 780, 150]}, "SELECT shop, sales FROM t", "The shops total 580.", documentation={"shop": {"dataType": "identifier"}})
+    assert flagged(card) == ["580"] and card.told["key_columns"] == ["shop"]
+
+
+@pytest.mark.parametrize("text", ["بلغ المتوسط 21 وكان الإجمالي كافي 2018 وحدة.", "تبين 2018 وحدة والمتوسط 21.", "المتوسط 21 ويكفي 2018 وحدة.",
+                                  "المتوسط 21 وبعدد 2018 وحدة.", "المتوسط 21 مع إضافي 2018.", "المتوسط 21 والربح الصافي 2018."])
+def test_an_arabic_word_that_only_holds_the_letters_of_a_date_word_is_not_one(text):
+    card = ask(YEARS, AVERAGE, text, answer_in="ar", title="النتائج")
+    assert "2018" in flagged(card), card.checks
+
+
+@pytest.mark.parametrize("text", ["بلغ المتوسط 21 وفي 2018 كان أعلى.", "بلغ المتوسط 21 لعام 2018.", "بلغ المتوسط 21 بين عامي 2017 و2019.", "بلغ المتوسط 21 بالعام 2018.",
+                                  "بلغ المتوسط 21 حتى نهاية 2019.", "بلغ المتوسط 21 بحلول 2019.", "بلغ المتوسط 21 في مارس 2018."])
+def test_an_arabic_date_word_with_a_letter_joined_in_front_is_one(text):
+    card = ask(YEARS, AVERAGE, text, answer_in="ar", title="النتائج")
+    assert not flagged(card), card.checks
+
+
+@pytest.mark.parametrize("text", ["The average was 21 in January 2018.", "The average was 21 in Q1 2018.", "The average was 21 in early 2018.",
+                                  "In fiscal 2018 the average was 21.", "The average for 2018 was 21.", "By the end of 2019 the average was 21.",
+                                  "As of 2019 the average was 21.", "The average through 2019 was 21.", "The average was 21 in Sept 2018."])
+def test_the_usual_ways_to_say_a_date_are_dates(text):
+    assert not flagged(ask(YEARS, AVERAGE, text))
+
+
+@pytest.mark.parametrize("text, written", [("A total of 2018 was sold.", "2018"), ("Sales rose by 2018.", "2018"), ("Sales rose to 2019.", "2019")])
+def test_of_by_and_to_before_a_number_do_not_make_it_a_date(text, written):
+    assert written in flagged(ask(YEARS, AVERAGE, text))
+
+
+@pytest.mark.parametrize("measure, year", [("SUM(units) FILTER (WHERE year = 2017)", 2019), ("SUM(CASE WHEN year = 2017 THEN units END)", 2018),
+                                           ("arg_max(units, year)", 2017), ("SUM(units * (year - 2016))", 2018),
+                                           ("MAX(year) FILTER (WHERE units > 20)", 2017)])
+def test_a_year_column_used_to_make_the_figure_gives_no_years(measure, year):
+    card = ask(YEARS, f"SELECT {measure} AS s FROM t", f"The figure for {year} is shown.")
+    assert steps.covered_years(card) == set() and str(year) in flagged(card)
+
+
+@pytest.mark.parametrize("sql, text", [("SELECT COUNT(*) AS n, COUNT(DISTINCT year) AS years FROM t", "There are 3 records over 3 years, 2017 to 2019."),
+                                       ("SELECT MIN(year) AS first, MAX(year) AS last, AVG(units) AS average FROM t", "From 2017 to 2019 the average was 21, also in 2018."),
+                                       ("SELECT MAX(year) - MIN(year) AS span FROM t", "The data spans 2 years, 2017 to 2019.")])
+def test_counting_the_years_or_taking_the_first_and_last_claims_them_all(sql, text):
+    assert not flagged(ask(YEARS, sql, text))
+
+
+def test_a_limit_the_result_does_not_reach_leaves_no_row_out():
+    frame = {"year": [2017, 2018, 2019, 2019], "region": ["a", "a", "b", "b"], "units": [18, 21, 24, 5]}
+    card = ask(frame, "SELECT region, SUM(units) AS units FROM t GROUP BY region ORDER BY units DESC LIMIT 10", "From 2017 to 2019, a sold 39 and b sold 29.")
+    assert not flagged(card) and steps.covered_years(card) == {2017, 2018, 2019}
+    card = ask(frame, "SELECT region, SUM(units) AS units FROM t GROUP BY region ORDER BY units DESC LIMIT 1", "From 2017 to 2018, a sold 39.")
+    assert steps.covered_years(card) == set()                                  # the limit cut a group away: nothing is claimed
+    card = ask(frame, "SELECT region, SUM(units) AS units FROM t GROUP BY region ORDER BY units DESC LIMIT 10 OFFSET 1", "In 2019 b sold 29.")
+    assert steps.covered_years(card) == set()
+
+
+@pytest.mark.parametrize("sql, text", [("SELECT COUNT(*) AS n FROM t WHERE salary > 2000", "2 employees earn more than 2 thousand."),
+                                       ("SELECT COUNT(*) AS n FROM t WHERE salary > 2000", "2 employees earn more than 2K."),
+                                       ("SELECT COUNT(*) AS n FROM t WHERE salary BETWEEN 1900 AND 2100", "No employee earns between 1.9 thousand and 2.1 thousand.")])
+def test_a_number_the_query_writes_may_be_said_with_a_scale_word(sql, text):
+    card = ask({"name": ["a", "b", "c"], "salary": [1500, 2500, 3000]}, sql, text)
+    assert not flagged(card), card.checks
+
+
+@pytest.mark.parametrize("frame, sql, text, wrong", [
+    ({"year": [2017, 2018, 2019], "units": [18, 21, 24]}, "SELECT year, units FROM t WHERE year >= 2018", "Units were 21 in 2018 and 24 in 2020.", "2020"),
+    ({"year": [1955, 1960, 2005], "units": [1, 2, 3]}, "SELECT year, units FROM t", "Units were 3 in 2010 and 1 in 1950.", "2010"),
+    ({"year": [2017, 2019], "units": [100, 300]}, "SELECT year, units FROM t", "Units were 100 in 2018.", "2018"),
+])
+def test_a_number_said_as_a_date_is_never_a_rounded_or_worked_out_year(frame, sql, text, wrong):
+    assert wrong in flagged(ask(frame, sql, text))
+
+
+def test_a_rounded_quantity_keeps_its_allowance_when_it_is_not_said_as_a_date():
+    card = ask({"area": list("abc"), "units": [1998, 310, 45]}, "SELECT area, units FROM t ORDER BY units DESC", "Area a sold about 2000 units.")
+    assert not flagged(card)
+
+
+@pytest.mark.parametrize("sql", ["SELECT * FROM t", "SELECT t.* FROM t", "SELECT * EXCLUDE (region) FROM t"])
+def test_an_identifier_of_select_star_is_one(sql):
+    card = ask({"id": [120, 340, 560], "sales": [900, 780, 100], "region": ["a", "b", "b"]}, sql, "Branch 120 sold 900; ids total 1,020.")
+    assert card.told["name_columns"] == ["id"] and flagged(card) == ["1,020"]
+    assert note(card, "120")["cells"] == []
+
+
+def test_the_sum_of_the_rows_kept_of_a_long_result_is_not_a_total():
+    frame = {"g": ["a"] * 25000, "v": [2] * 25000}
+    card = ask(frame, "SELECT g, v FROM t", "The values total 20,000.")
+    assert flagged(card) == ["20,000"]                                          # what the 10,000 rows kept add up to
+    assert not flagged(ask(frame, "SELECT g, v FROM t", "The values total 50,000 over 25,000 rows."))
+
+
+def test_an_identifier_of_a_long_result_may_be_said_though_its_row_is_not_kept():
+    frame = {"id": list(range(1, 25001)), "units": [3] * 25000}
+    card = ask(frame, "SELECT id, units FROM t", "Sale 24999 is one of 25,000; none is numbered 26000.")
+    assert flagged(card) == ["26000"]
+
+
+def test_an_ask_without_the_documentation_asks_the_model_for_nothing_it_was_not_told():
+    def calls(documentation):
+        seen = []
+
+        def model(system, message, form, step=None):
+            seen.append(message)
+            return {"title": "T", "subtitle": "", "text": "Shops total 1,020.", "unit": ""}
+        table = arrawi.Table(pd.DataFrame({"shop": [120, 340, 560], "v": [1, 2, 3]}), name="t", documentation=documentation)
+        table.ask("q?", sql="SELECT shop, v FROM t", documentation=False, chart_type="table", model=model)
+        return seen
+    assert calls({"shop": {"dataType": "identifier"}}) == calls(None)

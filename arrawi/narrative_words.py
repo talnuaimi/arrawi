@@ -222,13 +222,19 @@ def _numbers_of(card, unchecked=False):
     could not find is never let through this way, so it stays "not checked" after a reword. unchecked=True lets
     those through as well, for the same words in another language, where the caller marks them again."""
     from .number_sources import not_checked
+    kept = card.__dict__.setdefault("_said_numbers", {})    # worked out once for the same words: a narrative asks for
+    key = (card.title, card.subtitle, card.text, unchecked, id(card.result))   # them for every sentence it checks
+    if key in kept:
+        return list(kept[key])
     left_out = set() if unchecked else set(not_checked(card))
     found = []
     for part in (card.title, card.subtitle, card.text):
         dates = set(missing_numbers(part or "", card, years=False)) - set(missing_numbers(part or "", card))
         found += [(value, percent) for written, value, _, percent in numbers_in(part or "")
                   if written not in left_out and written not in dates]      # a year the rows cover is a date, said again only as
-    return found                                                             # a date: the card's own check passes it, never as a quantity
+    kept.clear()                                                             # a date: the card's own check passes it, never as a quantity
+    kept[key] = list(found)
+    return found
 
 
 def _missing(text, card, unchecked=False, own=()):

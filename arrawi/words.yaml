@@ -73,9 +73,15 @@ numbers:
   # A four-digit number is checked as a year of the data only after one of these ("in 2018", "خلال عام 2018") or
   # when it is joined to another such year ("2017 to 2019"). "AED 2018" and "2018 units" are quantities.
   # An Arabic word is found inside longer words (عام in عامي).
+  # (the names of the months count too; an Arabic word may carry a joined و, ف, ب, ل, ك or ال in front)
   year_context:
-    en: [in, since, during, between, until, year, years, before, after, throughout]
-    ar: [في, عام, سنة, سنوات, أعوام, منذ, حتى, بين, قبل, بعد, خلال]
+    en: [in, since, during, between, until, year, years, before, after, throughout, for, through, early, late, mid, fiscal, fy,
+         q1, q2, q3, q4, h1, h2, spring, summer, autumn, fall, winter]
+    ar: [في, عام, عامي, العامين, سنة, سنتي, السنتين, سنوات, أعوام, منذ, حتى, بين, قبل, بعد, خلال, نهاية, بداية, مطلع, حلول, أواخر, أوائل,
+         منتصف, صيف, شتاء, ربيع, خريف]
+  # "of" before a year is a date after one of these words ("the end of 2019", "as of 2019"), and a quantity after any
+  # other ("a total of 2019").
+  year_context_of: [end, start, beginning, close, as, half, quarter, months, spring, summer, autumn, winter]
   between_years:
     en: [to, and, or, until, through, till]
     ar: [و, إلى, الى, حتى, أو, او, ثم]
