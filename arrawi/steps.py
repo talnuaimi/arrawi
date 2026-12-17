@@ -107,7 +107,7 @@ def write(card):
                 documented.append(f"- {column}: {clip(described[str(column)], LONGEST_NOTE)}")
     message = (f"Question: {card.question}\nAnswer in: {LANGUAGE_NAMES[card.answer_in]}\n\nPlan:\n"
                + "\n".join(f"- {line}" for line in card.outline)
-               + f"\n\nQuery:\n{card.sql}\n\nResult ({len(card.result):,} rows"
+               + f"\n\nQuery:\n{card.sql}\n\nResult ({(card.facts.get('rows_before_cut') if card.facts.get('result_cut') else None) or len(card.result):,} rows"
                + (f", the first {half} and the last {half} shown" if long else "")
                + f"):\n{table_text}\n" + facts_for_writer(card)
                + ("\nWhat the result's columns mean:\n" + "\n".join(documented) + "\n" if documented else "")
@@ -263,19 +263,21 @@ def missing_numbers(text, card, more=(), more_percent=(), years=True, counts=Tru
     sent_only: as the model could know it (see _as_known).
 
     The rows kept of a longer result are not a count of the data: "covers 10,000 records" is wrong of 25,000. The
-    words may say how many are shown only beside the number there are ("10,000 of the 25,000 rows")."""
+    writer is not given that number (write), and the card's words may say it only where they also say how many
+    rows there are ("10,000 of the 25,000 rows")."""
     asked = [n for n in _asked_numbers(card) if not _like_a_year(n)]
     result, names = _measured(card, sent_only)
     known, cut = _as_known(card, sent_only), bool(card.facts.get("result_cut"))
     shown = []
     if cut and counts and card.facts.get("rows_before_cut") and any(
-            value == card.facts["rows_before_cut"] and not percent for _, value, _, percent in numbers_in(text or "")):
+            value == card.facts["rows_before_cut"] and not percent
+            for part in (text, card.title, card.subtitle, card.text) for _, value, _, percent in numbers_in(part or "")):
         shown = [card.facts.get("rows_kept", len(card.result))]
     return unsourced_numbers(text, result, extra_numbers(card, counts=counts, sent_only=sent_only) + asked + list(more) + shown, counts=asked,
                              totals=[card.facts.get("rows_in_table"), card.facts.get("rows_used"), _rows_with_data(card)] if counts else [],
                              percent_columns=percent_columns(card), percent_points=percent_points(card), extra_percent=more_percent,
                              percent_fractions=percent_fractions(card), years=covered_years(card, sent_only) if years else (),
-                             exact=names + exact_numbers(card, sent_only), sample=cut, dated=bool(known.get("dated")))
+                             exact=names + exact_numbers(card, sent_only), sample=cut, year_columns=_positions(card, known.get("year_columns")))
 
 
 def _like_a_year(number):
@@ -384,7 +386,7 @@ def sent_to(step, card, described=False):
 # file with another table (given for the next query) never has old numbers explained with the new table's words. A
 # file saved before this was kept has nothing to go by, and says nothing, in place of borrowing.
 def nothing_told():
-    return {"documentation": {}, "date_spans": {}, "years": {}, "dated": False, "name_columns": [], "key_columns": [], "shape_line": "", "rows_with_data": None, "kinds": {}, "chart": {}, "numbers": None}
+    return {"documentation": {}, "date_spans": {}, "years": {}, "year_columns": [], "name_columns": [], "key_columns": [], "shape_line": "", "rows_with_data": None, "kinds": {}, "chart": {}, "numbers": None}
 
 
 def told(card):
@@ -420,45 +422,39 @@ def told(card):
 
 
 def _years_and_names(card, table, kinds):
-    names, keys = _name_columns(card, table, kinds)
-    return {"years": _years_used(card, table, kinds), "dated": _dated(card, table, kinds), "name_columns": names, "key_columns": keys}
+    sources = _taken_as_is(card, table)
+    names, keys = _name_columns(card, table, kinds, sources)
+    years = [str(column) for column, source in zip(card.result.columns, sources) if source is not None and (kinds.get(source) or ("",))[0] == "year"]
+    return {"years": _years_used(card, table, kinds), "year_columns": years, "name_columns": names, "key_columns": keys}
 
 
-def _dated(card, table, kinds):
-    """The data has time in it: a column of years, or a column of dates. Then a year in the words is a year."""
-    if any(held and held[0] == "year" for held in (kinds or {}).values()):
-        return True
-    try:
-        if table.date_spans():
-            return True
-    except Exception:
-        pass
-    return any(pd.api.types.is_datetime64_any_dtype(card.result.iloc[:, position]) for position in range(card.result.shape[1]))
+def _positions(card, names):
+    """The places in the result of the columns named, for names the result has once."""
+    names = {str(name) for name in names} if isinstance(names, (list, tuple)) else set()
+    columns = [str(c) for c in card.result.columns] if card.result is not None else []
+    return {position for position, column in enumerate(columns) if column in names and columns.count(column) == 1}
 
 
-def _name_columns(card, table, kinds):
-    """(names, keys): the result's columns that are one of the table's identifier columns, taken as it is (id, or
-    id AS ref): names written in digits. A column the query works out is never one of them, whatever it is called:
-    COUNT(*) AS number is a count. Each column is followed from where it stands in the result, so two columns the
-    query gave one name (sales AS choice, id AS choice) are told apart; a column of SELECT * is found by its name.
-    names: every such column; no note under a number points at one. keys: those of them the documentation calls an
-    identifier, that are different on every row of the table, or that the query itself groups its rows by (the
-    result has one row for each value, or for each value with another column: customer by region). Only these are
-    kept out of the number check: a column that is an identifier by its name alone and repeats its values
-    (number, zip) may be a measurement, and a total of it stays a number of the data. A GROUP BY somewhere else in
-    the query (inside a filter) says nothing about the result's rows.
-    kinds: the table's kinds, read with or without its documentation (see _as_known)."""
+def _parsed(card):
     import sqlglot
-    from sqlglot import exp
-    from .lineage import trace
-    from .table import quote
     try:
-        tree = sqlglot.parse_one(str(card.sql).strip().rstrip(";"), read="duckdb") if card.sql else None
-        star = tree is not None and any(not isinstance(found.parent, exp.Func) for found in tree.find_all(exp.Star))   # SELECT * or t.*, never COUNT(*)
-        grouped = _grouped_by(tree, exp)
+        return sqlglot.parse_one(str(card.sql).strip().rstrip(";"), read="duckdb") if card.sql else None
     except Exception:
-        star, grouped = False, None
-    names, keys = [], []
+        return None
+
+
+def _a_star(tree):
+    """The query takes columns by a star (SELECT *, t.*). COUNT(*) takes none."""
+    from sqlglot import exp
+    return tree is not None and any(not isinstance(found.parent, exp.Func) for found in tree.find_all(exp.Star))
+
+
+def _taken_as_is(card, table):
+    """For each column of the result, the column of the table it is, taken as it is (id, or id AS ref), or None for
+    a column the query works out. Each is followed from where it stands in the result, so two columns the query
+    gave one name (sales AS choice, id AS choice) are told apart; a column of SELECT * is found by its name."""
+    from .lineage import trace
+    star, found = _a_star(_parsed(card)), []
     for position, column in enumerate(card.result.columns):
         try:
             if card.sql:
@@ -471,6 +467,28 @@ def _name_columns(card, table, kinds):
                 source = {str(c).lower(): c for c in table.columns}.get(str(column).lower())
         except Exception:
             source = None
+        found.append(source)
+    return found
+
+
+def _name_columns(card, table, kinds, sources):
+    """(names, keys): the result's columns that are one of the table's identifier columns, taken as it is (see
+    _taken_as_is): names written in digits. A column the query works out is never one of them, whatever it is
+    called: COUNT(*) AS number is a count.
+    names: every such column; no note under a number points at one. keys: those of them the documentation calls an
+    identifier, that are different on every row of the table, or that the rows of the result are grouped by (one
+    row for each value, or for each value with another column: customer by region). Only these are kept out of the
+    number check: a column that is an identifier by its name alone and repeats its values (number, zip) may be a
+    measurement, and a total of it stays a number of the data.
+    kinds: the table's kinds, read with or without its documentation (see _as_known)."""
+    from .table import quote
+    tree = _parsed(card)
+    try:
+        star, grouped = _a_star(tree), _grouped_by(tree)
+    except Exception:
+        star, grouped = False, None
+    names, keys = [], []
+    for position, (column, source) in enumerate(zip(card.result.columns, sources)):
         held = kinds.get(source) if source is not None else None
         if not held or held[0] != "identifier":
             continue
@@ -480,36 +498,58 @@ def _name_columns(card, table, kinds):
                 f"SELECT COUNT(DISTINCT {quote(source)}) = COUNT({quote(source)}) FROM {table.quoted_name}").fetchone()[0]
         except Exception:
             different = False
-        if different or (grouped is not None and (grouped["all"] or str(source).lower() in grouped["names"]
+        if different or (grouped is not None and (grouped["all"] or str(source).lower() in grouped["names"] or str(column).lower() in grouped["names"]
                                                   or (not star and position in grouped["positions"]))):
             keys.append(str(column))
     return names, keys
 
 
-def _grouped_by(tree, exp):
-    """What the query's own SELECT groups its rows by: {"all", "names", "positions"}, or None when it does not group.
-    names: the columns named in its GROUP BY, in small letters; positions: the places in the result of the columns it
-    names there, by their name, their place (GROUP BY 1) or the name the query gave them. Only the SELECT that
-    makes the result's rows: a GROUP BY inside a filter or another part of the query is not read."""
-    if not isinstance(tree, exp.Select) or tree.args.get("group") is None:
+def _grouped_by(tree):
+    """What the rows of the result are grouped by: {"all", "names", "positions"}, or None when they are not grouped.
+    names: the columns named in the GROUP BY (also inside ROLLUP), in small letters, and the names the query gives
+    them; positions: their places in the result. Read from the SELECT that makes the result's rows. When that
+    SELECT groups nothing itself, from the queries it takes its rows from (FROM a query, a WITH, the sides of a
+    JOIN): their groups are still what its rows are. A GROUP BY inside a filter (WHERE x IN (...)) says nothing
+    about the result's rows and is not read."""
+    from sqlglot import exp
+    if not isinstance(tree, exp.Select):
         return None
+
+    def part(node, name):                                    # the library names these parts "from" or "from_", by its version
+        return node.args.get(name) if node.args.get(name) is not None else node.args.get(name + "_")
+    if tree.args.get("group") is None:
+        named, holder = {}, tree
+        while holder is not None:                            # the WITH queries in reach
+            for cte in (part(holder, "with").expressions if part(holder, "with") is not None else ()):
+                named.setdefault(str(cte.alias).lower(), cte.this)
+            holder = holder.parent_select
+        taken = [part(tree, "from").this] if part(tree, "from") is not None else []
+        taken += [join.this for join in (tree.args.get("joins") or [])]
+        found = None
+        for source in taken:
+            inner = source.this if isinstance(source, exp.Subquery) else named.get(str(source.name).lower()) if isinstance(source, exp.Table) else None
+            below = _grouped_by(inner) if isinstance(inner, exp.Select) else None
+            if below is not None:
+                found = found or {"all": False, "names": set(), "positions": set()}
+                found["names"] |= below["names"]             # by name only: the places are those of the query below
+        return found
     group, selected = tree.args["group"], list(tree.expressions)
     found = {"all": bool(group.args.get("all")), "names": set(), "positions": set()}
     given = {str(e.alias).lower(): place for place, e in enumerate(selected) if isinstance(e, exp.Alias)}
     for key in group.expressions:
         if isinstance(key, exp.Literal) and key.is_int and 1 <= int(key.this) <= len(selected):
-            place = int(key.this) - 1
-            found["positions"].add(place)
-            taken = selected[place].unalias()
-            if isinstance(taken, exp.Column):
-                found["names"].add(str(taken.name).lower())
-        elif isinstance(key, exp.Column):
-            name = str(key.name).lower()
-            found["names"].add(name)
-            if name in given:
-                found["positions"].add(given[name])
-            found["positions"] |= {place for place, e in enumerate(selected)
-                                   if isinstance(e.unalias(), exp.Column) and str(e.unalias().name).lower() == name}
+            found["positions"].add(int(key.this) - 1)
+    for key in group.find_all(exp.Column):
+        name = str(key.name).lower()
+        found["names"].add(name)
+        if name in given:
+            found["positions"].add(given[name])
+        found["positions"] |= {place for place, e in enumerate(selected)
+                               if isinstance(e.unalias(), exp.Column) and str(e.unalias().name).lower() == name}
+    for place in sorted(found["positions"]):                 # and under the name the query gives it
+        found["names"].add(str(selected[place].alias_or_name).lower())
+    if found["all"]:                                         # GROUP BY ALL: every column taken as it is
+        found["names"] |= {str(e.alias_or_name).lower() for e in selected if isinstance(e.unalias(), exp.Column)}
     return found
 
 
@@ -610,10 +650,10 @@ def facts_for_writer(card):
         line += (f" Rows that passed the query's filters: {facts['rows_used']:,} (counted before any grouping or LIMIT,"
                  " so not what the result's rows cover).")
     if facts.get("result_cut") and facts.get("whole_result") is not None:   # counted, even with no number column
-        line += (f" The result had {facts['rows_before_cut']:,} rows; the rows you see are {facts['rows_kept']:,} of them, picked at random."
+        line += (f" The result had {facts['rows_before_cut']:,} rows; the rows you see are some of them, picked at random."
                  " Take every total, count and average from the summary of the whole result, never by adding up the rows you see.")
     elif facts.get("result_cut"):
-        line += (f" The result had {facts['rows_before_cut']:,} rows or more; the rows you see are {facts.get('rows_kept', len(card.result)):,} of them, picked at random."
+        line += (f" The result had {facts['rows_before_cut']:,} rows or more; the rows you see are some of them, picked at random."
                  " Give no total and no count of rows from it.")
     return line + quantity.for_writer(card) + "\n"
 
@@ -624,8 +664,8 @@ def extra_numbers(card, counts=True, sent_only=False):
     exactly (exact_numbers). Nor are the rows kept of a longer result (see missing_numbers)."""
     cut = bool(card.facts.get("result_cut"))
     extra = [card.facts.get("rows_in_table"), card.facts.get("rows_used")] + ([] if cut else [card.facts.get("rows_in_result")]) if counts else []
-    names = {str(card.result.columns[position]) for position in name_positions(card, sent_only)} if card.result is not None else set()
-    if card.sql:                                               # numbers in the query and the table's name: ..._summer2025, WHERE price > 2000000
+    names = {str(card.result.columns[position]) for position in name_positions(card, sent_only=True)} if card.result is not None else set()
+    if card.sql:                                               # (the summary as the writer was given it, see _summary_of)                                               # numbers in the query and the table's name: ..._summer2025, WHERE price > 2000000
         extra += [n for n in (int(n) for n in re.findall(r"\d{1,9}", card.sql)) if not _like_a_year(n)]
     if card.result is not None:
         if len(card.result) > ROWS_TO_WRITER:

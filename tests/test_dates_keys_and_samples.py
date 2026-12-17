@@ -239,3 +239,90 @@ def test_a_saved_card_keeps_both_readings(tmp_path):
     again = arrawi.Card.load(str(tmp_path / "card.json"))
     assert again.told.get("sent") == card.told.get("sent") and again.told["key_columns"] == ["shop"]
     assert "1,020" in flagged(again.reword(text="Shops total 1,020."))
+
+
+# ---- found by the readers of this round
+
+SALES = {"day": pd.to_datetime(["2019-03-01", "2019-06-01", "2019-09-01", "2019-12-01"]), "region": ["a", "b", "a", "b"], "units": [400, 600, 450, 548]}
+
+
+@pytest.mark.parametrize("sql,text", [
+    ("SELECT region, SUM(units) AS units FROM t GROUP BY region ORDER BY 1", "Region a sold 850 and b 1,148, for 1998 units overall."),
+    ("SELECT SUM(units) AS total FROM t", "They account for 2000 units in total."),
+    ("SELECT year(day) AS y, SUM(units) AS units FROM t GROUP BY 1", "Sales came to 1998, or about 2000 overall, in 2019."),
+    ("SELECT day, units FROM t ORDER BY day", "After 2000 units, or 1998 to be exact, the year closed."),
+    ("SELECT day, units FROM t ORDER BY day LIMIT 2", "The two rows brought in 1000 together.")])
+def test_a_total_in_data_that_has_dates_is_still_a_total(sql, text):
+    assert flagged(ask(SALES, sql, text)) == []
+
+
+def test_a_total_beside_a_column_of_years_is_still_a_total():
+    frame = {"year": [2017, 2018], "units": [1200, 800]}
+    for sql in ("SELECT * FROM t", "SELECT * FROM t LIMIT 2", "SELECT year, units FROM t ORDER BY year"):
+        assert flagged(ask(frame, sql, "The two years brought in 2000 together.")) == [], sql
+
+
+@pytest.mark.parametrize("text", ["Between 2017 and 2020 units rose from 18 to 24.", "From 2017 to 2020 units rose from 18 to 24.",
+                                  "Units were 21 and 24 in 2019 and 2020.", "By 2020 units had reached 24.", "Units reached 24, up from 2020.",
+                                  "Units reached 24 (2020).", "ارتفعت الوحدات من 18 إلى 24 من 2017 إلى 2020."])
+@pytest.mark.parametrize("sql", ["SELECT year, units FROM t ORDER BY year", "SELECT * FROM t ORDER BY year LIMIT 3",
+                                 "WITH a AS (SELECT * FROM t) SELECT year, units FROM a ORDER BY year"])
+def test_a_year_is_never_a_rounded_year_in_any_wording(text, sql):
+    arabic = text[0] > "z"
+    card = ask(YEARS, sql, text, answer_in="ar" if arabic else "en", title="النتائج" if arabic else "Results")
+    assert "2020" in flagged(card), card.checks
+
+
+def test_a_date_kept_as_text_is_a_date():
+    frame = {"day": ["2019-01-05", "2019-08-09"], "units": [18, 24]}
+    assert "2020" in flagged(ask(frame, "SELECT day, units FROM t", "In 2020, units reached 24."))
+    assert flagged(ask(frame, "SELECT day, units FROM t", "In 2019, units reached 24.")) == []
+
+
+ORDERS = {"customer_id": [101, 101, 205, 205, 309, 309], "region": list("ababab"), "amount": [10, 20, 30, 40, 50, 60]}
+
+
+@pytest.mark.parametrize("sql", [
+    "WITH totals AS (SELECT customer_id, SUM(amount) AS total FROM t GROUP BY customer_id) SELECT customer_id, total FROM totals ORDER BY total DESC LIMIT 2",
+    "WITH totals AS (SELECT customer_id, SUM(amount) AS total FROM t GROUP BY customer_id) SELECT * FROM totals ORDER BY total DESC LIMIT 2",
+    "SELECT customer_id, total FROM (SELECT customer_id, SUM(amount) AS total FROM t GROUP BY customer_id) AS s ORDER BY total DESC LIMIT 2",
+    "SELECT a.customer_id, a.total FROM (SELECT customer_id, SUM(amount) AS total FROM t GROUP BY customer_id) AS a "
+    "JOIN (SELECT customer_id, COUNT(*) AS n FROM t GROUP BY customer_id) AS b ON a.customer_id = b.customer_id ORDER BY a.total DESC LIMIT 2",
+    "SELECT customer_id, SUM(amount) AS total FROM t GROUP BY ROLLUP(customer_id) HAVING customer_id IS NOT NULL ORDER BY total DESC LIMIT 2",
+    "SELECT customer_id, SUM(amount) AS total FROM t GROUP BY customer_id ORDER BY total DESC LIMIT 2"])
+def test_rows_taken_from_a_grouped_query_are_still_grouped(sql):
+    card = ask(ORDERS, sql, "Together their ids come to 514, an average of 257.")
+    assert card.told["key_columns"] == ["customer_id"] and set(flagged(card)) == {"514", "257"}, (card.result, card.told, card.checks)
+    assert flagged(ask(ORDERS, sql, "Customer 309 leads with 110, ahead of customer 205 with 70.")) == []
+
+
+@pytest.mark.parametrize("cell,right,wrong", [("1,204 units", "about 1,200 units", "about 1,300 units"), ("$1,204.50", "about $1,205", "about $1,250"),
+                                              ("310.26", "310.3", "311.3"), ("pack of 12.5 kg", "13 kg", "14 kg"), ("1.5M", "1.5 million", "1.7 million")])
+def test_an_amount_kept_as_text_is_a_number_like_any_other(cell, right, wrong):
+    frame = {"item": ["first", "second"], "size": [cell, "none"]}
+    assert flagged(ask(frame, "SELECT item, size FROM t", f"The first item is {right}.")) == []
+    assert flagged(ask(frame, "SELECT item, size FROM t", f"The first item is {wrong}.")), wrong
+
+
+def test_the_rows_shown_may_be_said_wherever_the_card_says_how_many_there_are():
+    for title, text in (("10,000 rows shown", "There are 25,000 rows."), ("All 25,000 orders", "Shown are 10,000 rows.")):
+        assert flagged(ask(ROWS, "SELECT grp, v FROM t", text, title=title)) == [], (title, text)
+
+
+def test_the_writer_is_not_given_the_number_of_rows_kept():
+    card = ask(ROWS, "SELECT grp, v FROM t", "All 25,000 rows have a value of 2.")
+    message = next(record["message"] for record in card.log if record["step"] == "writer")
+    assert "25,000" in message and "10,000" not in message and "10000" not in message, message[-900:]
+
+
+def test_what_the_writer_was_given_of_a_hidden_identifier_is_not_refused_afterwards():
+    frame = {"shop": [i % 50 + 100 for i in range(300)], "v": list(range(300))}
+    for text, documentation in (("The average shop is 124.5.", False), ("The shops run from 100 to 149.", False), ("The shops run from 100 to 149.", True)):
+        seen = []
+
+        def model(system, message, form, step=None):
+            seen.append(message)
+            return {"title": "Results", "subtitle": "", "text": text, "unit": ""}
+        table = arrawi.Table(pd.DataFrame(frame), name="t", documentation={"shop": {"dataType": "identifier"}})
+        card = table.ask("What happened?", sql="SELECT shop, v FROM t", chart_type="table", answer_in="en", model=model, documentation=documentation)
+        assert flagged(card) == [] and len(seen) == 1, (text, documentation, card.checks)
