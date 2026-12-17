@@ -182,6 +182,26 @@ def _like_a_year(number):
     return written_like_a_year(number["digits"], percent=number["percent"]) and number["written"] == number["digits"]
 
 
+def _held_values(result):
+    """The numbers the result itself holds: its cells, the parts of its dates and the numbers inside its names."""
+    found = set()
+    for column in range(result.shape[1]):
+        series = result.iloc[:, column]
+        if pd.api.types.is_bool_dtype(series):
+            continue
+        if pd.api.types.is_numeric_dtype(series):
+            found.update(float(v) for v in series.dropna() if math.isfinite(float(v)))
+        elif pd.api.types.is_datetime64_any_dtype(series):
+            found.update(float(stamp.year) for stamp in series.dropna())
+        else:
+            for item in series.dropna().astype(str).head(500):
+                found.update(float(v) for _, v, _, _ in numbers_in(item))
+                stamp = pd.to_datetime(item, errors="coerce") if re.match(r"^\d{4}-\d{2}", item) else None
+                if stamp is not None and not pd.isna(stamp):
+                    found.add(float(stamp.year))
+    return found
+
+
 def _years_said(numbers, years):
     """The positions, in numbers (from _numbers_at), of the numbers that are years the data covers and are said as
     dates. years: the years themselves, as whole numbers. Such a number is written as a year is written (four digits,
@@ -345,10 +365,11 @@ def sources(result, extra=(), asked=(), totals=(), percent_columns=None, percent
             for stamp in (series.dropna() if dates else ()):
                 values.extend([stamp.year, stamp.month, stamp.day])
         else:
+            code = words.column_says(str(result.columns[column]), "identifier")
             for item in series.dropna().astype(str).head(TEXT_ROWS_READ):
-                for number in _numbers_at(item):             # an amount kept as text ("1,204 units", "$310.26", "1.5M") is a
-                    if _an_amount(number):                   # number of the data; a bare whole number ("Route 66", a code) is
-                        values.append(number["value"])       # part of a name, said as it is (_in_text_values)
+                for number in _numbers_at(item):             # a number kept as text ("1,204 units", a label the query builds) is
+                    if not code or _an_amount(number):       # a number of the data; the digits of a code kept as text are a
+                        values.append(number["value"])       # name, said as they are (_in_text_values)
                 stamp = pd.to_datetime(item, errors="coerce") if dates and _DATE_TEXT.match(item) else None
                 if stamp is not None and not pd.isna(stamp):
                     values.extend([stamp.year, stamp.month, stamp.day])
@@ -432,11 +453,12 @@ def _whole_and_big(value):
 
 
 def _in_text_values(result):
-    """The numbers written inside the result's text values, each as it is."""
+    """The whole numbers written in the text values of a column named as an identifier (id, code, ref), each as it is."""
     found = set()
     for column in range(result.shape[1]):
         series = result.iloc[:, column]
-        if pd.api.types.is_numeric_dtype(series) or pd.api.types.is_bool_dtype(series) or pd.api.types.is_datetime64_any_dtype(series):
+        if (pd.api.types.is_numeric_dtype(series) or pd.api.types.is_bool_dtype(series) or pd.api.types.is_datetime64_any_dtype(series)
+                or not words.column_says(str(result.columns[column]), "identifier")):
             continue
         for item in series.dropna().astype(str).head(TEXT_ROWS_READ):
             found.update(number["value"] for number in _numbers_at(item) if not _an_amount(number))
@@ -520,9 +542,12 @@ def unsourced_numbers(text, result, extra=(), counts=(), totals=(), percent_colu
     never a rounded value of a column of years or dates: it is one of that column's values exactly, or a number the
     rest of the result accounts for. 2020 is not 2019 said loosely, in any wording, whether or not the years the
     rows cover could be worked out; and "brought in 2000 together" is still a total of the other columns.
-    A year of the rows (years) said as a date passes as that.
-    A bare whole number inside a text value ("Route 66", a code kept as text) is part of a name: said as it is,
-    never rounded. An amount kept as text ("1,204 units") is a number like any other.
+    Where the years the rows cover are known (years), a number said as a date ("in 2020") is stricter still: a
+    year of the rows, a value the result holds or a number given, exactly, and never a worked-out number: a total
+    of 2,019 is not "in 2020".
+    The digits of a code kept as text (a text column named as an identifier: id, code, ref) are a name: said as
+    they are, never rounded. Any other number kept as text ("1,204 units", a label the query builds) is a number
+    like any other.
     counts: small whole numbers the question or the query asked for ("top 5"), allowed as counts.
     totals: row counts the writer was told (rows in the table); a short result may be written as a share of them.
     percent_columns: the result columns whose numbers may be written with a % sign (see sources).
@@ -531,7 +556,7 @@ def unsourced_numbers(text, result, extra=(), counts=(), totals=(), percent_colu
     above zero in the result, unless its sentence says in words that it is a fall, a loss or a gap: "fell by 120"
     and "a loss of 120" may be written for -120; "Profit was 120" may not.
     Very large whole numbers (2**53 and beyond) written in full are compared digit for digit."""
-    lists = whole_numbers = time = timeless = None
+    lists = whole_numbers = held = time = timeless = None
     missing = []
     in_names = _in_text_values(result)
     free = {float(n) for n in range(1, min(FREE_NUMBERS, len(result)) + 1)} | {float(c) for c in counts if 0 < c <= FREE_NUMBERS}
@@ -546,6 +571,12 @@ def unsourced_numbers(text, result, extra=(), counts=(), totals=(), percent_colu
         whole = number["digits"].replace(",", "").lstrip("-")
         big = whole.isdigit() and int(whole) >= BIG and not number["scale"]
         if position in dates or (not is_percent and (int(whole) in exact_whole if big else value in exact_values)):
+            continue
+        if years and not is_percent and not number["scale"] and _like_a_year(number) and _said_as_a_date(number["before"]):
+            if held is None:
+                held = _held_values(result) | {float(n) for n in list(extra) + list(counts) if isinstance(n, (int, float)) and not isinstance(n, bool)}
+            if value not in held:
+                missing.append(written)
             continue
         minus = written.lstrip().startswith("-")
         down = minus or bool(_DOWN_WORDS.search(number["sentence"]))

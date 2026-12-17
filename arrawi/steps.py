@@ -91,12 +91,13 @@ def write(card):
     table_text = shown.to_csv(index=False, float_format=number_for_model).replace("\r\n", "\n")   # one line ending on every system
     if long:
         lines = table_text.splitlines()
-        table_text = "\n".join(lines[:half + 1] + [f"... {total - 2 * half:,} more rows, not shown to you here (never mention this to the reader) ..."]
+        more = "many" if card.facts.get("result_cut") else f"{total - 2 * half:,}"
+        table_text = "\n".join(lines[:half + 1] + [f"... {more} more rows, not shown to you here (never mention this to the reader) ..."]
                                + lines[half + 1:])
         summary = _summary_of(card)
         if summary:
             whole = card.facts.get("rows_before_cut") if card.facts.get("whole_result") else None
-            table_text += ("\n\nSummary of all " + f"{whole or total:,} rows"
+            table_text += ("\n\nSummary of " + (f"all {whole or total:,} rows" if whole or not card.facts.get("result_cut") else "some of the rows, picked at random")
                            + (" of the whole result, worked out over every row (use these for totals, counts, averages, spread, lowest and highest):\n"
                               if whole else " (use these for spread, typical values, lowest and highest):\n") + summary)
     documented = []
@@ -108,6 +109,7 @@ def write(card):
     message = (f"Question: {card.question}\nAnswer in: {LANGUAGE_NAMES[card.answer_in]}\n\nPlan:\n"
                + "\n".join(f"- {line}" for line in card.outline)
                + f"\n\nQuery:\n{card.sql}\n\nResult ({(card.facts.get('rows_before_cut') if card.facts.get('result_cut') else None) or len(card.result):,} rows"
+               + (" or more" if card.facts.get("result_cut") and card.facts.get("whole_result") is None else "")
                + (f", the first {half} and the last {half} shown" if long else "")
                + f"):\n{table_text}\n" + facts_for_writer(card)
                + ("\nWhat the result's columns mean:\n" + "\n".join(documented) + "\n" if documented else "")
@@ -295,7 +297,7 @@ def exact_numbers(card, sent_only=False):
     for column in (card.result.columns if card.result is not None else ()):
         if _is_text(card.result[column]):
             for value in card.result[column].dropna().astype(str).head(5000):
-                found += [int(n) for n in re.findall(r"\d{1,18}", value)]
+                found += [int(n) for n in re.findall(r"\d{1,40}", value)]
     names = {str(card.result.columns[position]) for position in name_positions(card, sent_only)} if card.result is not None else set()
     for column, facts in ((card.facts.get("whole_result") or {}).items() if card.facts.get("result_cut") else ()):
         if str(column) in names and isinstance(facts, dict):
@@ -498,19 +500,32 @@ def _name_columns(card, table, kinds, sources):
                 f"SELECT COUNT(DISTINCT {quote(source)}) = COUNT({quote(source)}) FROM {table.quoted_name}").fetchone()[0]
         except Exception:
             different = False
+        taken = tree.expressions[position].unalias() if grouped is not None and not star and position < len(tree.expressions) else None
+        side = grouped["sources"].get(str(taken.table).lower()) if taken is not None and getattr(taken, "table", "") else None
         if different or (grouped is not None and (grouped["all"] or str(source).lower() in grouped["names"] or str(column).lower() in grouped["names"]
-                                                  or (not star and position in grouped["positions"]))):
+                                                  or (not star and position in grouped["positions"])
+                                                  or (side is not None and str(taken.name).lower() in side))):
             keys.append(str(column))
     return names, keys
 
 
-def _grouped_by(tree):
+MOST_QUERIES_DEEP = 20     # queries inside queries that are followed for their grouping
+
+
+def _holders(node):
+    while node is not None:
+        yield node
+        node = node.parent
+
+
+def _grouped_by(tree, depth=0):
     """What the rows of the result are grouped by: {"all", "names", "positions"}, or None when they are not grouped.
     names: the columns named in the GROUP BY (also inside ROLLUP), in small letters, and the names the query gives
     them; positions: their places in the result. Read from the SELECT that makes the result's rows. When that
-    SELECT groups nothing itself, from the queries it takes its rows from (FROM a query, a WITH, the sides of a
-    JOIN): their groups are still what its rows are. A GROUP BY inside a filter (WHERE x IN (...)) says nothing
-    about the result's rows and is not read."""
+    SELECT groups nothing itself, from the query it takes its rows from (FROM a query, a WITH): its groups are
+    still what the rows are. With a JOIN, the groups of each side are kept by that side's name (sources), and only
+    a column the query takes from a grouped side by that name (a.customer_id) is grouped: the other side's rows
+    are not. A GROUP BY inside a filter (WHERE x IN (...)) says nothing about the result's rows and is not read."""
     from sqlglot import exp
     if not isinstance(tree, exp.Select):
         return None
@@ -528,13 +543,17 @@ def _grouped_by(tree):
         found = None
         for source in taken:
             inner = source.this if isinstance(source, exp.Subquery) else named.get(str(source.name).lower()) if isinstance(source, exp.Table) else None
-            below = _grouped_by(inner) if isinstance(inner, exp.Select) else None
-            if below is not None:
-                found = found or {"all": False, "names": set(), "positions": set()}
-                found["names"] |= below["names"]             # by name only: the places are those of the query below
-        return found
+            if isinstance(source, exp.Table) and inner is not None and any(inner is holder for holder in _holders(source)):
+                inner = None                                 # a WITH query that reads the table of its own name
+            below = _grouped_by(inner, depth + 1) if isinstance(inner, exp.Select) and depth < MOST_QUERIES_DEEP else None
+            if below is not None:                            # by name only: the places are those of the query below.
+                found = found or {"all": False, "names": set(), "positions": set(), "sources": {}}
+                if len(taken) == 1:
+                    found["names"] |= below["names"]
+                found["sources"][str(source.alias_or_name).lower()] = below["names"]   # beside another source (a JOIN): only a
+        return found                                                                    # column the query takes from this one
     group, selected = tree.args["group"], list(tree.expressions)
-    found = {"all": bool(group.args.get("all")), "names": set(), "positions": set()}
+    found = {"all": bool(group.args.get("all")), "names": set(), "positions": set(), "sources": {}}
     given = {str(e.alias).lower(): place for place, e in enumerate(selected) if isinstance(e, exp.Alias)}
     for key in group.expressions:
         if isinstance(key, exp.Literal) and key.is_int and 1 <= int(key.this) <= len(selected):
@@ -621,9 +640,12 @@ def _summary_of(card):
     lowest and the highest: no total and no average of names written in digits."""
     lines = []
     names = {str(card.result.columns[position]) for position in name_positions(card, sent_only=True)}
+    uncounted = card.facts.get("result_cut") and card.facts.get("whole_result") is None
     for column, facts in _summary_numbers(card.result, card.facts).items():
         if str(column) in names:
             facts = {name: value for name, value in facts.items() if name in ("count", "lowest", "highest")}
+        if uncounted:                                       # the rows kept of a result nobody counted: no count of them
+            facts = {name: value for name, value in facts.items() if name != "count"}
         lines.append(f"- {column}: " + ", ".join(f"{name} {number_for_model(value)}" for name, value in facts.items()))
     return "\n".join(lines)
 
@@ -663,15 +685,20 @@ def extra_numbers(card, counts=True, sent_only=False):
     query names, the years of the date columns and the numbers inside text values are not here: they are said
     exactly (exact_numbers). Nor are the rows kept of a longer result (see missing_numbers)."""
     cut = bool(card.facts.get("result_cut"))
+    uncounted = cut and card.facts.get("whole_result") is None   # some rows of a result nobody counted: how many were kept says nothing
     extra = [card.facts.get("rows_in_table"), card.facts.get("rows_used")] + ([] if cut else [card.facts.get("rows_in_result")]) if counts else []
-    names = {str(card.result.columns[position]) for position in name_positions(card, sent_only=True)} if card.result is not None else set()
-    if card.sql:                                               # (the summary as the writer was given it, see _summary_of)                                               # numbers in the query and the table's name: ..._summer2025, WHERE price > 2000000
+    names = {str(card.result.columns[position]) for position in name_positions(card, sent_only)} if card.result is not None else set()
+    if card.sql:                                               # numbers in the query and the table's name: ..._summer2025, WHERE price > 2000000
         extra += [n for n in (int(n) for n in re.findall(r"\d{1,9}", card.sql)) if not _like_a_year(n)]
     if card.result is not None:
+        for column in card.result.columns:                     # numbers inside text values: "summer 2025", "2025/26" (the digits
+            if _is_text(card.result[column]) and not words.column_says(str(column), "identifier"):   # of a code are said exactly)
+                for value in card.result[column].dropna().astype(str).head(5000):
+                    extra += [n for n in (int(n) for n in re.findall(r"\d{1,9}", value)) if not _like_a_year(n)]
         if len(card.result) > ROWS_TO_WRITER:
             for column, facts in _summary_numbers(card.result, card.facts).items():
                 if str(column) not in names:                   # no total or average of identifiers
-                    extra += [v if isinstance(v, int) else float(v) for v in facts.values() if v is not None]
+                    extra += [v if isinstance(v, int) else float(v) for name, v in facts.items() if v is not None and (name != "count" or not uncounted)]
             extra += [card.facts.get("rows_before_cut")] if counts else []
     extra += [_rows_with_data(card)] if counts else []
     for first, last in told(card)["date_spans"].values():

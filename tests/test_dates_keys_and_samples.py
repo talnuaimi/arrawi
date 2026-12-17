@@ -191,10 +191,10 @@ def test_a_very_large_identifier_is_compared_as_a_whole_number(written, wrong, s
 
 @pytest.mark.parametrize("frame,right,wrong", [
     ({"id": ["12345", "67890"], "sales": [900, 780]}, "The first branch code is 12345.", "The first branch code is 12,300."),
-    ({"road": ["Route 66", "Route 101"], "sales": [900, 780]}, "Route 66 sold 900.", "About 70 roads sold 900."),
+    ({"branch_ref": ["12345", "67890"], "sales": [900, 780]}, "The first branch is 12345.", "The first branch is about 12,300."),
     ({"season": ["summer 2025", "winter 2024"], "sales": [900, 780]}, "Sales were 900 in summer 2025.", "Sales were 900 in summer 2026."),
     ({"code": ["A-4410", "B-4490"], "sales": [900, 780]}, "Code 4410 sold 900.", "About 4,400 codes sold 900.")])
-def test_a_number_inside_a_text_value_is_a_name_said_as_it_is(frame, right, wrong):
+def test_the_digits_of_a_code_kept_as_text_are_a_name_said_as_it_is(frame, right, wrong):
     sql = "SELECT * FROM t"
     assert flagged(ask(frame, sql, right)) == []
     assert flagged(ask(frame, sql, wrong)), wrong
@@ -258,7 +258,7 @@ def test_a_total_in_data_that_has_dates_is_still_a_total(sql, text):
 
 def test_a_total_beside_a_column_of_years_is_still_a_total():
     frame = {"year": [2017, 2018], "units": [1200, 800]}
-    for sql in ("SELECT * FROM t", "SELECT * FROM t LIMIT 2", "SELECT year, units FROM t ORDER BY year"):
+    for sql in ("SELECT * FROM t", "SELECT * FROM t LIMIT 2", "WITH a AS (SELECT * FROM t) SELECT year, units FROM a"):
         assert flagged(ask(frame, sql, "The two years brought in 2000 together.")) == [], sql
 
 
@@ -297,7 +297,8 @@ def test_rows_taken_from_a_grouped_query_are_still_grouped(sql):
 
 
 @pytest.mark.parametrize("cell,right,wrong", [("1,204 units", "about 1,200 units", "about 1,300 units"), ("$1,204.50", "about $1,205", "about $1,250"),
-                                              ("310.26", "310.3", "311.3"), ("pack of 12.5 kg", "13 kg", "14 kg"), ("1.5M", "1.5 million", "1.7 million")])
+                                              ("310.26", "310.3", "311.3"), ("pack of 12.5 kg", "13 kg", "14 kg"), ("1.5M", "1.5 million", "1.7 million"),
+                                              ("1204 units", "about 1,200 units", "about 1,300 units"), ("1204", "1.2 thousand", "1.4 thousand")])
 def test_an_amount_kept_as_text_is_a_number_like_any_other(cell, right, wrong):
     frame = {"item": ["first", "second"], "size": [cell, "none"]}
     assert flagged(ask(frame, "SELECT item, size FROM t", f"The first item is {right}.")) == []
@@ -315,14 +316,72 @@ def test_the_writer_is_not_given_the_number_of_rows_kept():
     assert "25,000" in message and "10,000" not in message and "10000" not in message, message[-900:]
 
 
-def test_what_the_writer_was_given_of_a_hidden_identifier_is_not_refused_afterwards():
-    frame = {"shop": [i % 50 + 100 for i in range(300)], "v": list(range(300))}
-    for text, documentation in (("The average shop is 124.5.", False), ("The shops run from 100 to 149.", False), ("The shops run from 100 to 149.", True)):
-        seen = []
+def test_the_authors_check_knows_a_hidden_identifier_in_a_long_result_too():
+    frame = {"shop": [i % 50 + 1100 for i in range(600)], "v": list(range(600))}
+    for rows in (600, 25000):
+        frame = {"shop": [i % 300 + 1100 for i in range(rows)], "v": [i % 7 for i in range(rows)]}
+        _, card = writer_calls(frame, "SELECT shop, v FROM t", "The average shop is 1,249.5.", {"shop": {"dataType": "identifier"}})
+        assert "1,249.5" in flagged(card), (rows, card.checks)
+        _, card = writer_calls(frame, "SELECT shop, v FROM t", "The shops run from 1100 to 1399.", {"shop": {"dataType": "identifier"}})
+        assert flagged(card) == [], (rows, card.checks)
 
-        def model(system, message, form, step=None):
-            seen.append(message)
-            return {"title": "Results", "subtitle": "", "text": text, "unit": ""}
-        table = arrawi.Table(pd.DataFrame(frame), name="t", documentation={"shop": {"dataType": "identifier"}})
-        card = table.ask("What happened?", sql="SELECT shop, v FROM t", chart_type="table", answer_in="en", model=model, documentation=documentation)
-        assert flagged(card) == [] and len(seen) == 1, (text, documentation, card.checks)
+
+@pytest.mark.parametrize("text", ["In 2020 the average was 673.", "في عام 2020 بلغ المتوسط 673.", "In 2020 sales were strong."])
+@pytest.mark.parametrize("sql", ["SELECT year, units FROM t", "SELECT SUM(units) AS total FROM t", "SELECT AVG(units) AS average, SUM(units) AS total FROM t"])
+def test_a_total_near_a_year_is_not_that_year(text, sql):
+    arabic = text[0] > "z"
+    card = ask({"year": [2017, 2018, 2019], "units": [673, 673, 673]}, sql, text, answer_in="ar" if arabic else "en", title="النتائج" if arabic else "Results")
+    assert "2020" in flagged(card), card.checks
+
+
+@pytest.mark.parametrize("cell", [2040, 1960, 2012, 2019.4])
+def test_a_cell_near_a_year_is_not_that_year(cell):
+    said = {2040: 2000, 1960: 2000, 2012: 2010, 2019.4: 2019}[cell]
+    card = ask({"year": [2001, 2002, 2003], "units": [cell, 5, 7]}, "SELECT year, units FROM t", f"In {said} units were high.")
+    assert str(said) in flagged(card), card.checks
+
+
+LABELS = {"region": ["a", "b"], "units": [1204, 310]}
+
+
+@pytest.mark.parametrize("sql", ["SELECT region, CAST(units AS VARCHAR) AS units FROM t", "SELECT region || ' (' || units || ')' AS label FROM t",
+                                 "SELECT region, units || ' units' AS sold FROM t", "SELECT string_agg(region || ': ' || units, '; ') AS all_of_them FROM t"])
+def test_a_number_the_query_writes_into_a_label_is_still_a_number(sql):
+    assert flagged(ask(LABELS, sql, "Region a sold about 1,200.")) == []
+    assert flagged(ask(LABELS, sql, "Region a sold about 1,300.")) == ["1,300"]
+
+
+def test_a_long_identifier_kept_as_text_is_said_digit_for_digit():
+    frame = {"id": ["12345678901234567890", "123456789012345678901234"], "sales": [900, 780]}
+    assert flagged(ask(frame, "SELECT id, sales FROM t", "Account 12345678901234567890 sold 900 and 123456789012345678901234 sold 780.")) == []
+    assert flagged(ask(frame, "SELECT id, sales FROM t", "Account 12345678901234567891 sold 900.")) == ["12345678901234567891"]
+
+
+NUMBERS = {"number": [120, 130, 120, 150, 170, 130], "code": [1, 1, 2, 2, 3, 3], "sales": [5, 6, 7, 8, 9, 10]}
+
+
+@pytest.mark.parametrize("sql", [
+    "WITH g AS (SELECT number, COUNT(*) AS c FROM t GROUP BY number) SELECT t.number, t.sales FROM t JOIN g ON t.number = g.number",
+    "SELECT t.number, t.sales FROM t JOIN (SELECT code AS number, COUNT(*) AS c FROM t GROUP BY code) AS q ON t.code = q.number",
+    "SELECT b.number, b.sales FROM (SELECT number FROM t GROUP BY number) AS a JOIN t AS b ON a.number = b.number",
+    "WITH plain AS (SELECT number, sales FROM t), g AS (SELECT code FROM t GROUP BY code) SELECT plain.number, plain.sales FROM plain JOIN g ON TRUE WHERE g.code = 1"])
+def test_a_column_taken_from_the_ungrouped_side_of_a_join_is_not_grouped(sql):
+    card = ask(NUMBERS, sql, "The numbers add up to 820.")
+    assert card.told["key_columns"] == [] and flagged(card) == [], (card.result, card.told, card.checks)
+
+
+@pytest.mark.parametrize("sql", ["WITH t AS (SELECT number, sales FROM t) SELECT number, sales FROM t",
+                                 "WITH a AS (SELECT number, sales FROM t), b AS (SELECT * FROM a), c AS (SELECT * FROM b) SELECT number, sales FROM c"])
+def test_a_query_that_reuses_a_name_is_read_without_going_round(sql):
+    from arrawi import steps
+    import sqlglot
+    assert steps._grouped_by(sqlglot.parse_one(sql, read="duckdb")) is None
+    assert flagged(ask(NUMBERS, sql, "The numbers add up to 820.")) == []
+
+
+def test_a_result_too_long_to_count_gives_the_writer_no_count_of_the_rows_kept():
+    card = ask({"units": [2] * 25000}, "SELECT units, units FROM t", "There are 10,000 rows.")
+    message = next(record["message"] for record in card.log if record["step"] == "writer")
+    assert card.facts.get("result_cut") and not card.facts.get("whole_result")
+    assert "10,000" not in message and "10000" not in message and "9,940" not in message and "25,000 rows or more" in message, message[-1200:]
+    assert "10,000" in flagged(card), card.checks
