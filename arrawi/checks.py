@@ -541,7 +541,7 @@ def unsourced_numbers(text, result, extra=(), counts=(), totals=(), percent_colu
     year_columns: the positions of the result's columns of years. A number written as a year is written (2020) is
     never a rounded value of a column of years or dates: it is one of that column's values exactly, or a number the
     rest of the result accounts for. 2020 is not 2019 said loosely, in any wording, whether or not the years the
-    rows cover could be worked out; and "brought in 2000 together" is still a total of the other columns.
+    rows cover could be worked out. A total of the other columns may still be 2000 ("came to 2000 overall").
     Where the years the rows cover are known (years), a number said as a date ("in 2020") is stricter still: a
     year of the rows, a value the result holds or a number given, exactly, and never a worked-out number: a total
     of 2,019 is not "in 2020".

@@ -105,10 +105,10 @@ Changed
   and whatever the query (a LIMIT, `SELECT *`, `WITH`): "in 2020" and "by 2020" are not 2019 said loosely. A total of
   the other columns may still be 2000, except where the years of the rows are known and it is said as a date. "In late 2018", "in the first quarter of 2018", "حتى 2019" and "الربع الأول من
   2018" are read as dates.
-- An identifier is a key when the rows of the result are grouped by it, also beside another column (customer by
-  region) and when the grouping is in the query the rows are taken from (a `WITH`, a query in `FROM`; with a `JOIN`,
-  only a column taken from the grouped side). A `GROUP BY` inside a filter says nothing about the result's rows. Two columns given one name are told apart whatever else the
-  query counts.
+- An identifier is a key when the query's own `GROUP BY` names it, also beside another column (customer by region),
+  or when it is different on every row of a result whose rows come from a grouped query (also a `WITH`, a query in
+  `FROM`, a side of a `JOIN`). A `GROUP BY` inside a filter says nothing about the result's rows. Two columns given
+  one name are told apart whatever else the query counts.
 - Of an identifier in a result of more than 10,000 rows the writer is given only how many there are, the lowest and the
   highest, and the words may say those two.
 - The rows kept of a result of more than 10,000 rows are not a count of the data: the writer is not given that number,

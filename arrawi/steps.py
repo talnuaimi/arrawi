@@ -477,18 +477,21 @@ def _name_columns(card, table, kinds, sources):
     """(names, keys): the result's columns that are one of the table's identifier columns, taken as it is (see
     _taken_as_is): names written in digits. A column the query works out is never one of them, whatever it is
     called: COUNT(*) AS number is a count.
-    names: every such column; no note under a number points at one. keys: those of them the documentation calls an
-    identifier, that are different on every row of the table, or that the rows of the result are grouped by (one
-    row for each value, or for each value with another column: customer by region). Only these are kept out of the
-    number check: a column that is an identifier by its name alone and repeats its values (number, zip) may be a
-    measurement, and a total of it stays a number of the data.
+    names: every such column; no note under a number points at one. keys: those of them that are an identifier
+    for certain. Only keys are kept out of the number check: a column that is an identifier by its name alone and
+    repeats its values (number, zip) may be a measurement, and a total of it stays a number of the data. A key is:
+    - a column the documentation calls an identifier, or one that is different on every row of the table;
+    - a column the query's own GROUP BY names, also beside another column (customer by region);
+    - a column with a different value on every row of a result whose rows come from a grouped query (the query's
+      own GROUP BY, or that of a query it takes its rows from: FROM a query, a WITH, a side of a JOIN). A GROUP BY
+      inside a filter (WHERE x IN (...)) says nothing about the result's rows, and makes no key.
     kinds: the table's kinds, read with or without its documentation (see _as_known)."""
     from .table import quote
     tree = _parsed(card)
     try:
-        star, grouped = _a_star(tree), _grouped_by(tree)
+        star, grouped, from_groups = _a_star(tree), _grouped_by(tree), _rows_from_groups(tree)
     except Exception:
-        star, grouped = False, None
+        star, grouped, from_groups = False, None, False
     names, keys = [], []
     for position, (column, source) in enumerate(zip(card.result.columns, sources)):
         held = kinds.get(source) if source is not None else None
@@ -500,11 +503,10 @@ def _name_columns(card, table, kinds, sources):
                 f"SELECT COUNT(DISTINCT {quote(source)}) = COUNT({quote(source)}) FROM {table.quoted_name}").fetchone()[0]
         except Exception:
             different = False
-        taken = tree.expressions[position].unalias() if grouped is not None and not star and position < len(tree.expressions) else None
-        side = grouped["sources"].get(str(taken.table).lower()) if taken is not None and getattr(taken, "table", "") else None
-        if different or (grouped is not None and (grouped["all"] or str(source).lower() in grouped["names"] or str(column).lower() in grouped["names"]
-                                                  or (not star and position in grouped["positions"])
-                                                  or (side is not None and str(taken.name).lower() in side))):
+        values = card.result.iloc[:, position].dropna()
+        if (different or (grouped is not None and (grouped["all"] or str(source).lower() in grouped["names"] or str(column).lower() in grouped["names"]
+                                                   or (not star and position in grouped["positions"])))
+                or (from_groups and len(values) > 1 and not values.duplicated().any())):
             keys.append(str(column))
     return names, keys
 
@@ -512,48 +514,45 @@ def _name_columns(card, table, kinds, sources):
 MOST_QUERIES_DEEP = 20     # queries inside queries that are followed for their grouping
 
 
-def _holders(node):
-    while node is not None:
-        yield node
-        node = node.parent
+def _part(node, name):
+    """A part of a query by its name. The library calls some of them "from" or "from_", by its version."""
+    return node.args.get(name) if node.args.get(name) is not None else node.args.get(name + "_")
 
 
-def _grouped_by(tree, depth=0):
-    """What the rows of the result are grouped by: {"all", "names", "positions"}, or None when they are not grouped.
-    names: the columns named in the GROUP BY (also inside ROLLUP), in small letters, and the names the query gives
-    them; positions: their places in the result. Read from the SELECT that makes the result's rows. When that
-    SELECT groups nothing itself, from the query it takes its rows from (FROM a query, a WITH): its groups are
-    still what the rows are. With a JOIN, the groups of each side are kept by that side's name (sources), and only
-    a column the query takes from a grouped side by that name (a.customer_id) is grouped: the other side's rows
-    are not. A GROUP BY inside a filter (WHERE x IN (...)) says nothing about the result's rows and is not read."""
+def _rows_from_groups(tree, depth=0):
+    """The rows of this query come from a grouped query: it has a GROUP BY itself, or a query it takes its rows
+    from has one (FROM a query, a WITH it reads, a side of a JOIN), however deep. Never a query inside a filter."""
     from sqlglot import exp
-    if not isinstance(tree, exp.Select):
-        return None
+    if not isinstance(tree, exp.Select) or depth > MOST_QUERIES_DEEP:
+        return False
+    if tree.args.get("group") is not None:
+        return True
+    named, holder = {}, tree
+    while holder is not None:                                # the WITH queries in reach
+        for cte in (_part(holder, "with").expressions if _part(holder, "with") is not None else ()):
+            named.setdefault(str(cte.alias).lower(), cte.this)
+        holder = holder.parent_select
+    taken = [_part(tree, "from").this] if _part(tree, "from") is not None else []
+    taken += [join.this for join in (tree.args.get("joins") or [])]
+    for source in taken:
+        inner = source.this if isinstance(source, exp.Subquery) else named.get(str(source.name).lower()) if isinstance(source, exp.Table) else None
+        node, inside = source, False
+        while node is not None and not inside:               # a WITH query that reads the table of its own name
+            inside, node = node is inner, node.parent
+        if not inside and _rows_from_groups(inner, depth + 1):
+            return True
+    return False
 
-    def part(node, name):                                    # the library names these parts "from" or "from_", by its version
-        return node.args.get(name) if node.args.get(name) is not None else node.args.get(name + "_")
-    if tree.args.get("group") is None:
-        named, holder = {}, tree
-        while holder is not None:                            # the WITH queries in reach
-            for cte in (part(holder, "with").expressions if part(holder, "with") is not None else ()):
-                named.setdefault(str(cte.alias).lower(), cte.this)
-            holder = holder.parent_select
-        taken = [part(tree, "from").this] if part(tree, "from") is not None else []
-        taken += [join.this for join in (tree.args.get("joins") or [])]
-        found = None
-        for source in taken:
-            inner = source.this if isinstance(source, exp.Subquery) else named.get(str(source.name).lower()) if isinstance(source, exp.Table) else None
-            if isinstance(source, exp.Table) and inner is not None and any(inner is holder for holder in _holders(source)):
-                inner = None                                 # a WITH query that reads the table of its own name
-            below = _grouped_by(inner, depth + 1) if isinstance(inner, exp.Select) and depth < MOST_QUERIES_DEEP else None
-            if below is not None:                            # by name only: the places are those of the query below.
-                found = found or {"all": False, "names": set(), "positions": set(), "sources": {}}
-                if len(taken) == 1:
-                    found["names"] |= below["names"]
-                found["sources"][str(source.alias_or_name).lower()] = below["names"]   # beside another source (a JOIN): only a
-        return found                                                                    # column the query takes from this one
+
+def _grouped_by(tree):
+    """What the query's own GROUP BY names: {"all", "names", "positions"}, or None when it has none. names: the
+    columns named there (also inside ROLLUP), in small letters, and the names the query gives them; positions:
+    their places in the result."""
+    from sqlglot import exp
+    if not isinstance(tree, exp.Select) or tree.args.get("group") is None:
+        return None
     group, selected = tree.args["group"], list(tree.expressions)
-    found = {"all": bool(group.args.get("all")), "names": set(), "positions": set(), "sources": {}}
+    found = {"all": bool(group.args.get("all")), "names": set(), "positions": set()}
     given = {str(e.alias).lower(): place for place, e in enumerate(selected) if isinstance(e, exp.Alias)}
     for key in group.expressions:
         if isinstance(key, exp.Literal) and key.is_int and 1 <= int(key.this) <= len(selected):

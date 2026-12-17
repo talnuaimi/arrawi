@@ -289,6 +289,12 @@ ORDERS = {"customer_id": [101, 101, 205, 205, 309, 309], "region": list("ababab"
     "SELECT a.customer_id, a.total FROM (SELECT customer_id, SUM(amount) AS total FROM t GROUP BY customer_id) AS a "
     "JOIN (SELECT customer_id, COUNT(*) AS n FROM t GROUP BY customer_id) AS b ON a.customer_id = b.customer_id ORDER BY a.total DESC LIMIT 2",
     "SELECT customer_id, SUM(amount) AS total FROM t GROUP BY ROLLUP(customer_id) HAVING customer_id IS NOT NULL ORDER BY total DESC LIMIT 2",
+    "SELECT a.* FROM (SELECT customer_id, SUM(amount) AS total FROM t GROUP BY customer_id) AS a JOIN t AS b ON a.customer_id = b.customer_id AND b.region = 'a' "
+    "ORDER BY total DESC LIMIT 2",
+    "SELECT customer_id, total FROM (SELECT a.customer_id, a.total FROM (SELECT customer_id, SUM(amount) AS total FROM t GROUP BY customer_id) AS a "
+    "JOIN t AS b ON a.customer_id = b.customer_id AND b.region = 'a') AS z ORDER BY total DESC LIMIT 2",
+    "SELECT customer_id, total FROM (SELECT customer_id, SUM(amount) AS total FROM t GROUP BY customer_id) AS a "
+    "JOIN (SELECT region, COUNT(*) AS n FROM t GROUP BY region) AS b ON b.region = 'a' ORDER BY total DESC LIMIT 2",
     "SELECT customer_id, SUM(amount) AS total FROM t GROUP BY customer_id ORDER BY total DESC LIMIT 2"])
 def test_rows_taken_from_a_grouped_query_are_still_grouped(sql):
     card = ask(ORDERS, sql, "Together their ids come to 514, an average of 257.")
@@ -364,18 +370,21 @@ NUMBERS = {"number": [120, 130, 120, 150, 170, 130], "code": [1, 1, 2, 2, 3, 3],
     "WITH g AS (SELECT number, COUNT(*) AS c FROM t GROUP BY number) SELECT t.number, t.sales FROM t JOIN g ON t.number = g.number",
     "SELECT t.number, t.sales FROM t JOIN (SELECT code AS number, COUNT(*) AS c FROM t GROUP BY code) AS q ON t.code = q.number",
     "SELECT b.number, b.sales FROM (SELECT number FROM t GROUP BY number) AS a JOIN t AS b ON a.number = b.number",
+    "SELECT a.number, b.sales FROM (SELECT number FROM t GROUP BY number) AS a JOIN t AS b ON a.number = b.number",
     "WITH plain AS (SELECT number, sales FROM t), g AS (SELECT code FROM t GROUP BY code) SELECT plain.number, plain.sales FROM plain JOIN g ON TRUE WHERE g.code = 1"])
-def test_a_column_taken_from_the_ungrouped_side_of_a_join_is_not_grouped(sql):
+def test_a_column_that_repeats_after_a_join_with_a_grouped_query_is_no_key(sql):
     card = ask(NUMBERS, sql, "The numbers add up to 820.")
     assert card.told["key_columns"] == [] and flagged(card) == [], (card.result, card.told, card.checks)
 
 
-@pytest.mark.parametrize("sql", ["WITH t AS (SELECT number, sales FROM t) SELECT number, sales FROM t",
-                                 "WITH a AS (SELECT number, sales FROM t), b AS (SELECT * FROM a), c AS (SELECT * FROM b) SELECT number, sales FROM c"])
-def test_a_query_that_reuses_a_name_is_read_without_going_round(sql):
+def test_a_query_that_reuses_a_name_is_read_without_going_round():
     from arrawi import steps
     import sqlglot
-    assert steps._grouped_by(sqlglot.parse_one(sql, read="duckdb")) is None
+    for sql in ("WITH t AS (SELECT number, sales FROM t) SELECT number, sales FROM t", "WITH a AS (SELECT * FROM b), b AS (SELECT * FROM a) SELECT * FROM a",
+                "WITH t AS (SELECT number FROM t GROUP BY number) SELECT number FROM t"):
+        steps._rows_from_groups(sqlglot.parse_one(sql, read="duckdb"))        # it comes back
+    sql = "WITH a AS (SELECT number, sales FROM t), b AS (SELECT * FROM a), c AS (SELECT * FROM b) SELECT number, sales FROM c"
+    assert steps._rows_from_groups(sqlglot.parse_one(sql, read="duckdb")) is False
     assert flagged(ask(NUMBERS, sql, "The numbers add up to 820.")) == []
 
 
