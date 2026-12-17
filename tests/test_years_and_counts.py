@@ -435,10 +435,57 @@ def test_the_sum_of_the_rows_kept_of_a_long_result_is_not_a_total():
     assert not flagged(ask(frame, "SELECT g, v FROM t", "The values total 50,000 over 25,000 rows."))
 
 
-def test_an_identifier_of_a_long_result_may_be_said_though_its_row_is_not_kept():
-    frame = {"id": list(range(1, 25001)), "units": [3] * 25000}
-    card = ask(frame, "SELECT id, units FROM t", "Sale 24999 is one of 25,000; none is numbered 26000.")
-    assert flagged(card) == ["26000"]
+@pytest.mark.parametrize("text, wrong", [("The values add up to 17333.", "17333"), ("Only 23456 sales were above the median.", "23456")])
+def test_a_number_between_two_identifiers_of_a_long_result_is_not_let_through(text, wrong):
+    frame = {"id": list(range(1, 25001)), "v": [(i * 37) % 1000 + 1 for i in range(1, 25001)]}
+    assert wrong in flagged(ask(frame, "SELECT id, v FROM t", text))
+
+
+def test_a_limit_is_judged_against_the_rows_the_query_gave_not_the_rows_kept():
+    frame = {"k": list(range(100000, 125000)), "year": [2018] * 20000 + [2031] * 5000, "v": [1] * 25000}
+    card = ask(frame, "SELECT k, v FROM t ORDER BY k LIMIT 20000", "These rows were recorded in 2031.")
+    assert steps.covered_years(card) == set() and "2031" in flagged(card)
+
+
+@pytest.mark.parametrize("frame, text", [({"g": ["a", "b"], "v": [1200, 800]}, "The two groups brought in 2000 together."),
+                                         ({"g": ["a", "b"], "v": [1900, 2100]}, "On average each group brought in 2000."),
+                                         ({"g": ["a", "b"], "v": [5000, 3000]}, "Group a is ahead, after 2000 more than b: 5000 against 3000."),
+                                         ({"g": ["a", "b"], "v": [1200, 800]}, "بلغ مجموع المجموعتين في 2000 وحدة.")])
+def test_with_no_years_to_speak_of_a_number_after_a_date_word_is_checked_as_any_number(frame, text):
+    arabic = text[0] > "z"
+    assert not flagged(ask(frame, "SELECT g, v FROM t", text, answer_in="ar" if arabic else "en", title="النتائج" if arabic else "Results"))
+
+
+@pytest.mark.parametrize("text", ["Units did not fall 2018 times; the average was 21.", "Deliveries ran late 2019 times; the average was 21.",
+                                  "Half of 2018 orders were late; the average was 21.", "After months of 2017 complaints the average was 21."])
+def test_words_that_are_seldom_dates_do_not_make_a_number_one(text):
+    assert flagged(ask(YEARS, AVERAGE, text))
+
+
+@pytest.mark.parametrize("frame, sql, text, wrong", [
+    ({"id": [120, 340, None, 560], "sales": [900, 780, 5, 100]}, "SELECT id, sales FROM t", "Branch 120 sold 900; the ids add up to 1,020.", ["1,020"]),
+    ({"customer_id": [120, 340, 120, 560], "sales": [900, 780, 5, 100]}, "SELECT customer_id, SUM(sales) AS sales FROM t GROUP BY 1 ORDER BY 1",
+     "Customer 340 is 220 above customer 120; ids add up to 1,020.", ["220", "1,020"])])
+def test_an_identifier_with_an_empty_cell_or_one_the_query_groups_by_is_still_one(frame, sql, text, wrong):
+    assert flagged(ask(frame, sql, text)) == wrong
+
+
+@pytest.mark.parametrize("word", ["للعام", "للسنة", "وللعام", "فى", "فِي", "منذُ"])
+def test_arabic_date_words_in_their_other_spellings(word):
+    card = ask(YEARS, AVERAGE, f"بلغ المتوسط 21 {word} 2018.", answer_in="ar", title="النتائج")
+    assert not flagged(card), card.checks
+
+
+@pytest.mark.parametrize("sql, text", [("SELECT SUM(units) / COUNT(DISTINCT year) AS per_year FROM t", "Between 2017 and 2019 units averaged 21 a year."),
+                                       ("SELECT units, units - LAG(units) OVER (ORDER BY year) AS d FROM t", "Units rose by 3 in 2018.")])
+def test_the_years_counted_inside_a_sum_or_used_to_order_a_window_are_claimed(sql, text):
+    assert not flagged(ask(YEARS, sql, text))
+
+
+def test_distinct_on_claims_no_years():
+    frame = {"year": [2017, 2018, 2019, 2019], "units": [18, 21, 24, 30], "region": ["N", "S", "N", "S"]}
+    card = ask(frame, "SELECT DISTINCT ON (region) region, units FROM t ORDER BY region, year", "N recorded 18 and S 21, both in 2019.")
+    assert steps.covered_years(card) == set() and "2019" in flagged(card)
 
 
 def test_an_ask_without_the_documentation_asks_the_model_for_nothing_it_was_not_told():

@@ -138,15 +138,15 @@ _JOINS_YEARS = re.compile(r"^\s*(?:[-–—,،/]|(?:[,،]\s*)?(?:" + "|".join(so
 
 def _said_as_a_date(before):
     """The words just before a number make it a date: "in 2018", "in March 2018", "the end of 2018", "خلال عام 2018"."""
-    found = _LAST_WORD.search(before)
-    if not found:
+    found = _LAST_WORD.search(re.sub(r"[\u064B-\u0652\u0640]", "", before).replace("ى", "ي"))   # Arabic with no vowel marks, and
+    if not found:                                                                              # one spelling of its last letter
         return False
     earlier, word = (found.group(1) or "").lower(), found.group(2).lower()
     if word in _DATE_WORDS["en"] or (word == "of" and earlier in words.YEAR_CONTEXT_OF):
         return True
     first = re.sub(r"^[وف]", "", word)                       # an Arabic word as it is, or without what is joined in front
-    forms = {word, first, re.sub(r"^[بلك]", "", first)}      # of it: وفي, لعام, بالعام. Never a word that only holds the
-    forms |= {re.sub(r"^ال", "", form) for form in forms}    # letters of one: كافي is not في
+    forms = {word, first, re.sub(r"^[بلك]", "", first)}      # of it: وفي, لعام, بالعام, للعام. Never a word that only holds
+    forms |= {re.sub(r"^ال", "", form) for form in forms} | {re.sub(r"^لل", "", form) for form in forms}   # the letters of one: كافي is not في
     return bool(forms & _DATE_WORDS["ar"])
 
 
@@ -453,19 +453,18 @@ def _near(allowed, value, tolerance):
 
 
 def unsourced_numbers(text, result, extra=(), counts=(), totals=(), percent_columns=None, percent_points=(), extra_percent=(), percent_fractions=(),
-                      years=(), exact=(), ranges=(), sample=False):
+                      years=(), exact=(), sample=False):
     """The numbers in the text that do not come from the result, as written.
 
     extra: other numbers the text may use (row counts of the table, numbers the query writes).
     years: the years the rows of the answer cover; only a number said as a date may be one of them (_years_said).
     exact: numbers the text may repeat as they are and in no rounded form: a year the query names, an identifier.
-    ranges: (lowest, highest) pairs: a whole number written in full inside one may be said as it is (the identifiers
-    of a result too long to keep whole).
     sample: the result is some rows of a longer one, so nothing added up or averaged over its rows is a number of
     the data (the figures of the whole result are in extra).
 
-    A number said as a date ("in 2020") is a year, so it is never a rounded or worked-out number: it must be a value
-    the result holds, a year of the rows, or a number given, exactly. 2020 is not 2019 said loosely.
+    Where the rows have years to speak of (years is not empty), a number said as a date ("in 2020") is a year, so it
+    is never a rounded or worked-out number: it must be a value the result holds, a year of the rows, or a number
+    given, exactly. 2020 is not 2019 said loosely. With no years known, "brought in 2000 together" may be a total.
     counts: small whole numbers the question or the query asked for ("top 5"), allowed as counts.
     totals: row counts the writer was told (rows in the table); a short result may be written as a share of them.
     percent_columns: the result columns whose numbers may be written with a % sign (see sources).
@@ -486,10 +485,7 @@ def unsourced_numbers(text, result, extra=(), counts=(), totals=(), percent_colu
             continue
         if position in dates or (not is_percent and value in exact_values):
             continue
-        if not is_percent and not number["scale"] and number["written"] == number["digits"] and float(value).is_integer() \
-                and any(low <= value <= high for low, high in ranges):
-            continue
-        if not is_percent and not number["scale"] and _like_a_year(number) and _said_as_a_date(number["before"]):
+        if years and not is_percent and not number["scale"] and _like_a_year(number) and _said_as_a_date(number["before"]):
             if held is None:
                 held = _held_values(result) | {float(n) for n in list(extra) + list(counts) if isinstance(n, (int, float)) and not isinstance(n, bool)}
             if value not in held:

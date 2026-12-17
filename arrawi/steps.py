@@ -258,12 +258,12 @@ def missing_numbers(text, card, more=(), more_percent=(), years=True, counts=Tru
     years=False: without the years the rows cover, to see which numbers pass only as such a year.
     counts=False: without the counts of rows, to see which numbers pass only as such a count."""
     asked = [n for n in _asked_numbers(card) if not _like_a_year(n)]
-    result, names, ranges = _measured(card)
+    result, names = _measured(card)
     return unsourced_numbers(text, result, extra_numbers(card, counts=counts) + asked + list(more), counts=asked,
                              totals=[card.facts.get("rows_in_table"), card.facts.get("rows_used"), _rows_with_data(card)] if counts else [],
                              percent_columns=percent_columns(card), percent_points=percent_points(card), extra_percent=more_percent,
                              percent_fractions=percent_fractions(card), years=covered_years(card) if years else (),
-                             exact=names + exact_years(card), ranges=ranges, sample=bool(card.facts.get("result_cut")))
+                             exact=names + exact_years(card), sample=bool(card.facts.get("result_cut")))
 
 
 def _like_a_year(number):
@@ -402,9 +402,9 @@ def _name_columns(card, table):
     COUNT(*) AS number is a count. Each column is followed from where it stands in the result, so two columns the
     query gave one name (sales AS choice, id AS choice) are told apart; a column of SELECT * is found by its name.
     names: every such column; no note under a number points at one. keys: those of them the documentation calls an
-    identifier, or that are different on every row of the table. Only these are kept out of the number check: a
-    column that is an identifier by its name alone and repeats its values (number, zip) may be a measurement, and a
-    total of it stays a number of the data.
+    identifier, that are different on every row of the table, or that the query groups by (one row for each value).
+    Only these are kept out of the number check: a column that is an identifier by its name alone and repeats its
+    values (number, zip) may be a measurement, and a total of it stays a number of the data.
     An ask made without the documentation reads the table without it here too, so the check asks the model for
     nothing the model was not told."""
     import sqlglot
@@ -413,9 +413,10 @@ def _name_columns(card, table):
     from .table import quote
     kinds = table.kinds if card.context.get("documentation", True) else table._kinds_alone()
     try:
-        star = bool(card.sql) and sqlglot.parse_one(str(card.sql).strip().rstrip(";"), read="duckdb").find(exp.Star) is not None
+        tree = sqlglot.parse_one(str(card.sql).strip().rstrip(";"), read="duckdb") if card.sql else None
+        star, grouped = tree is not None and tree.find(exp.Star) is not None, tree is not None and tree.find(exp.Group) is not None
     except Exception:
-        star = False
+        star = grouped = False
     names, keys = [], []
     for position, column in enumerate(card.result.columns):
         try:
@@ -435,10 +436,11 @@ def _name_columns(card, table):
         names.append(str(column))
         try:
             different = held[1] == "documentation" or table.connection.execute(
-                f"SELECT COUNT(DISTINCT {quote(source)}) = COUNT(*) FROM {table.quoted_name}").fetchone()[0]
+                f"SELECT COUNT(DISTINCT {quote(source)}) = COUNT({quote(source)}) FROM {table.quoted_name}").fetchone()[0]
         except Exception:
             different = False
-        if different:
+        values = card.result.iloc[:, position].dropna()
+        if different or (grouped and len(values) > 1 and not values.duplicated().any()):
             keys.append(str(column))
     return names, keys
 
@@ -456,7 +458,8 @@ def _years_used(card, table):
     for column, held in (getattr(table, "kinds", None) or {}).items():
         if not held or held[0] != "year" or table.kind(column) != "number":
             continue
-        asking = distinct_values_query(card.sql, table.name, column, rows=len(card.result) if card.result is not None else None)
+        rows = None if card.result is None or card.facts.get("result_cut") else len(card.result)   # all the rows the query gave,
+        asking = distinct_values_query(card.sql, table.name, column, rows=rows)                    # never the rows kept of a long result
         if not asking:
             continue
         try:
@@ -587,25 +590,19 @@ def name_positions(card):
 
 
 def _measured(card):
-    """(the result with its identifier columns emptied, the identifiers themselves, the ranges they run over in a
-    result too long to keep whole). An identifier is a name written
+    """(the result with its identifier columns emptied, the identifiers themselves). An identifier is a name written
     in digits: the words may say it as it is ("branch 120"), and nothing may be worked out from it. No total of
     identifiers, no difference between two of them and no growth from one to the next is a number of the data."""
     names = name_positions(card)
     if not names:
-        return card.result, [], []
-    result, said, ranges = card.result.copy(), [], []
-    whole = card.facts.get("whole_result") if card.facts.get("result_cut") else None
+        return card.result, []
+    result, said = card.result.copy(), []
     for position in names:
-        figures = whole.get(str(card.result.columns[position])) if isinstance(whole, dict) else None
-        if isinstance(figures, dict) and all(isinstance(figures.get(k), (int, float)) for k in ("lowest", "highest")):
-            ranges.append((figures["lowest"], figures["highest"]))     # the rows kept are not all of them: any identifier
-                                                                        # between the first and the last may be said
         for value in card.result.iloc[:, position].dropna().head(guard.MOST_ROWS).tolist():
             if isinstance(value, (int, float)) and not isinstance(value, bool) and value == value and float(value).is_integer():
                 said.append(int(value))
         result.isetitem(position, pd.Series([None] * len(result), index=result.index, dtype=object))
-    return result, said, ranges
+    return result, said
 
 
 def _rows_with_data(card):

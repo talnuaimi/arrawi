@@ -544,11 +544,19 @@ def distinct_values_query(sql, table_name, column, rows=None):
             counted = parent                                 # COUNT(DISTINCT year), MIN(year), MAX(year): a figure about the
             if isinstance(counted, exp.Distinct):            # years themselves, over every row taken
                 counted = counted.parent
-            alone = alone or (isinstance(counted, (exp.Count, exp.Min, exp.Max)) and isinstance(counted.parent, (exp.Select, exp.Alias, exp.Sub))
-                              and counted.find_ancestor(exp.Filter, exp.Window) is None)
+            if isinstance(counted, (exp.Count, exp.Min, exp.Max)) and counted.find_ancestor(exp.Filter, exp.Window) is None:
+                above = counted.parent                       # also inside a sum: SUM(units) / COUNT(DISTINCT year)
+                while isinstance(above, (exp.Div, exp.Mul, exp.Add, exp.Sub, exp.Paren, exp.Cast)):
+                    above = above.parent
+                alone = alone or isinstance(above, (exp.Select, exp.Alias))
+            if isinstance(parent, exp.Ordered) and isinstance(parent.parent, exp.Order) and isinstance(parent.parent.parent, exp.Window) \
+                    and not parent.parent.parent.args.get("partition_by") and parent.parent.parent.find_ancestor(exp.Filter) is None:
+                alone = True                                 # LAG(units) OVER (ORDER BY year): an order, no row left out
             where = used.find_ancestor(exp.Where)            # the query's own WHERE, never the one of a FILTER
             if not alone and (where is None or where.parent is not tree):
                 return None
+        if isinstance(tree, exp.Select) and tree.args.get("distinct") is not None and tree.args["distinct"].args.get("on") is not None:
+            return None                                      # DISTINCT ON keeps one row of each group and drops the rest
         if not isinstance(tree, exp.Select) or len(list(tree.find_all(exp.Select))) != 1 or tree.find(exp.Subquery) is not None:
             return None
         if any(value for key, value in tree.args.items() if key not in _PLAIN_PARTS):
