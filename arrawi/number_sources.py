@@ -99,7 +99,7 @@ def _numeric(result):
     return out
 
 
-def _ties(result, value, tolerance, percent, words, shares=(), points=(), fractions=(), counts=None, names=()):
+def _ties(result, value, tolerance, percent, words, shares=(), points=(), fractions=(), counts=None, names=(), size=..., whole=None):
     """[(words, [(row, column position), ...])] for one number: the plainest source found, in this order: one cell,
     the row count of the result, a total, a share of a total, a change or a difference between rows the card's check
     compares, and last a count of rows the card knows of.
@@ -111,8 +111,11 @@ def _ties(result, value, tolerance, percent, words, shares=(), points=(), fracti
     is). Such a column holds no measurement, so no number is said to come from it, as a cell, a total or a
     difference: "20,000 rows" is not "the cell 19,603 of id". A number that is one of its identifiers ("order 1042")
     is left as checked, with no calculation looked for.
-    counts: {a count of rows: its words}: the rows of a long result before it was cut for drawing, and of the table.
-    A number nothing in the result accounts for, and that is one of them, is said to be that count."""
+    size: the number of rows of the whole result (not len(result) when a long result was cut for drawing), or None
+    when no count is to be claimed: a cut result that could not be counted, a number a name in the result holds. whole: for a cut result, {column: its total over every row} or None: the
+    kept rows are a sample, so no total and no share is worked out from them.
+    counts: {a count of rows: its words}: the last resort, given only for a number that the card's check accepts
+    as a count of rows and as nothing else (see _row_counts)."""
     everything = _numeric(result)
     columns = [entry for entry in everything if entry[0] not in names]
     count = None if percent or value != round(value) else (counts or {}).get(int(value))
@@ -134,20 +137,24 @@ def _ties(result, value, tolerance, percent, words, shares=(), points=(), fracti
             found.append((words["cell"].format(row=row + 1, column=_name(name)), [(int(row), position)]))
     if found:
         return found
-    if not percent and len(result) == value and value == round(value):
+    size = len(result) if size is ... else size
+    if not percent and size is not None and size == value:
         return [(words["rows"], [])]
+    if not percent and any((numbers.to_numpy() == value).any() for position, _, numbers in everything if position in names):
+        return []                                               # the identifier itself, said in the words ("order 1042"): no sum to look for
     for position, name, numbers in columns:
-        total = float(numbers.sum())
-        if not percent and len(result) > 1 and abs(total - value) <= tolerance:
-            return [(words["total"].format(column=_name(name), rows=len(result)), [(r, position) for r in range(len(result))])]
+        total = float(numbers.sum()) if whole is None else whole.get(name)
+        if total is None:                                       # a sample of a long result: its sum is no total
+            continue
+        if not percent and (size or 0) > 1 and abs(total - value) <= tolerance:
+            return [(words["total"].format(column=_name(name), rows=f"{size:,}"),
+                     [(r, position) for r in range(len(result))] if whole is None else [])]
         if percent and total:
             for row in np.flatnonzero(np.abs(numbers.to_numpy() / total * 100 - value) <= tolerance)[:3]:
                 found.append((words["share"].format(**dict(zip(("a", "total"), _plain_numbers(float(numbers.iloc[row]), total))),
                                                     column=_name(name)), [(int(row), position)]))
     if found:
         return found
-    if not percent and count is None and any((numbers.to_numpy() == value).any() for position, _, numbers in everything if position in names):
-        return []                                               # the identifier itself, said in the words ("order 1042"): no sum to look for
     rows = list(range(len(result))) if len(result) <= PAIRED_ROWS else list(range(PAIRED_ROWS)) + list(range(len(result) - 3, len(result)))
     for position, name, numbers in columns:
         values = numbers.to_numpy()
@@ -170,25 +177,43 @@ def _ties(result, value, tolerance, percent, words, shares=(), points=(), fracti
     return found
 
 
-def _row_counts(card, words):
-    """{a count of rows: the words for it}: the rows of the result (all of them, when a long result was cut for
-    drawing and every row was counted) and the rows of the table. The result's own count is said first when the two
-    are the same number. A number the query itself writes, or a name in the result holds, is left out."""
+def _whole_size(card):
+    """(the number of rows of the whole result, {column: its total over every row} or None). A long result is cut
+    for drawing: its count and totals are those the database worked out over every row (a count with no totals when
+    it has no number column), and None with no totals when it could not be counted."""
     facts = getattr(card, "facts", None) or {}
-    found = {}
-    for number, say in ((len(card.result), "rows"),
-                        (facts.get("rows_before_cut") if facts.get("result_cut") and facts.get("whole_result") else None, "rows"),
-                        (facts.get("rows_in_result"), "rows"), (facts.get("rows_in_table"), "table_rows")):
-        if isinstance(number, (int, np.integer)) and not isinstance(number, bool) and number > 0:
-            found.setdefault(int(number), words[say])
-    for number in _written_elsewhere(card):                     # "more than 100 units" over WHERE units > 100, or "Route 66":
-        found.pop(number, None)                                 # the number has another reading, so no count is claimed
-    return found
+    if not facts.get("result_cut"):
+        return len(card.result), None
+    whole, rows = facts.get("whole_result"), facts.get("rows_before_cut")
+    if not isinstance(whole, dict) or not isinstance(rows, int) or isinstance(rows, bool):
+        return None, {}
+    return rows, {str(column): float(figures["total"]) for column, figures in whole.items()
+                  if isinstance(figures, dict) and isinstance(figures.get("total"), (int, float))}
 
 
-def _written_elsewhere(card):
-    """The whole numbers written in the card's query and inside the text values of its result."""
-    found = {int(n) for n in re.findall(r"\d{1,15}", str(getattr(card, "sql", None) or ""))}
+def _row_counts(card, words, numbers):
+    """{a count of rows: the words for it}, the last resort for a number nothing in the result accounts for: the rows
+    of the table. Only for a number that the card's own check accepts as a count of rows and as nothing else: "the
+    top two averaged 100" in a table of 100 rows is an average, so it is left as checked."""
+    facts = getattr(card, "facts", None) or {}
+    number = facts.get("rows_in_table")
+    if not isinstance(number, (int, np.integer)) or isinstance(number, bool) or number <= 0 or number in _written_in_query(card):
+        return {}
+    try:
+        from .steps import missing_numbers
+        only = any(value == number and missing_numbers(written, card, counts=False) for written, value, _, percent in numbers if not percent)
+    except Exception:
+        only = False
+    return {int(number): words["table_rows"]} if only else {}
+
+
+def _written_in_query(card):
+    return {int(n) for n in re.findall(r"\d{1,15}", str(getattr(card, "sql", None) or ""))}
+
+
+def _written_in_names(card):
+    """The whole numbers written inside the text values of the card's result ("Route 66")."""
+    found = set()
     for position in range(card.result.shape[1]):
         series = card.result.iloc[:, position]
         if series.dtype == object or pd.api.types.is_string_dtype(series):
@@ -235,9 +260,11 @@ def sources(card):
         shares, points, fractions = percent_columns(card), percent_points(card), percent_fractions(card)
     except Exception:                                       # a card with no query to read: as the check does then, by name
         shares, points, fractions = {c for c in range(result.shape[1]) if _named_share(result.columns[c])}, set(), set()
-    counts, names = _row_counts(card, words), _name_columns(card, result)
+    numbers = numbers_in(card.text)
+    counts, names, in_names = _row_counts(card, words, numbers), _name_columns(card, result), _written_in_names(card)
+    size, whole = _whole_size(card)
     out = []
-    for written, value, tolerance, percent in numbers_in(card.text):
+    for written, value, tolerance, percent in numbers:
         if written in unchecked:
             out.append({"written": written, "kind": "not_checked", "say": words["not_checked"].format(n=f"{LTR}{written}{END}"), "cells": []})
             continue
@@ -245,7 +272,8 @@ def sources(card):
             out.append({"written": written, "kind": "free", "say": "", "cells": []})
             continue
         try:
-            ties = _ties(result, value, tolerance, percent, words, shares, points, fractions, counts, names)
+            ties = _ties(result, value, tolerance, percent, words, shares, points, fractions, counts, names,
+                         None if value in in_names else size, whole)
         except Exception:                                   # the marks are a help for the reader: they never stop a card showing
             ties = []
         if _is_year(written, value, percent):               # a year is marked only when it is a value in the result;
@@ -405,8 +433,8 @@ def result_table(card, key):
             return str(value)[:10] if str(value).endswith("00:00:00") else str(value)
         return str(value)
     rows = "".join("<tr><td class='ar-r'>" + str(r + 1) + "</td>" + "".join(
-        f"<td data-cell='{key}|{r}|{c}'>{html.escape(cell(v, c))}</td>" for c, v in enumerate(row.tolist())) + "</tr>"
-        for r, row in shown.iterrows())
+        f"<td data-cell='{key}|{r}|{c}'>{html.escape(cell(v, c))}</td>" for c, v in enumerate(row)) + "</tr>"
+        for r, row in enumerate(shown.itertuples(index=False, name=None)))   # column by column: a whole number stays whole
     more = f"<p class='ar-note'>{words['first_rows'].format(shown=ROWS_SHOWN, total=f'{len(result):,}')}</p>" if len(result) > ROWS_SHOWN else ""
     from .steps import percent_fractions                    # a fraction under words that give a percentage: say how one is the other
     for position in sorted(percent_fractions(card)) if hasattr(card, "source") else ():

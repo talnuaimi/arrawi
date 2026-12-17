@@ -233,7 +233,7 @@ class Table:
         self.rows = int(self.connection.execute(f'SELECT COUNT(*) FROM "{self.name}"').fetchone()[0])
         if self.rows == 0:
             raise ArrawiProblem(f"{self.source} has no rows of data, so there is nothing to ask about.")
-        self._values, self._summary, self._shape, self._kinds = {}, None, None, None
+        self._values, self._summary, self._shape, self._kinds, self._kinds_plain = {}, None, None, None, None
         self.documentation, self.documentation_status = {}, "none"
         if documentation is not None:
             self.document(documentation)
@@ -395,17 +395,13 @@ class Table:
                 spans[column] = (str(facts["min"])[:10], str(facts["max"])[:10])
         return spans
 
-    def year_spans(self):
-        """{year column: (first, last)} as whole numbers, for the columns read as a year (table.kinds)."""
-        spans = {}
-        for column, facts in self._stats().items():
-            held = self.kinds.get(column)
-            if not held or held[0] != "year" or self.kind(column) != "number":
-                continue
-            first, last = _as_number(facts.get("min")), _as_number(facts.get("max"))
-            if first is not None and last is not None and float(first).is_integer() and float(last).is_integer():
-                spans[column] = (int(first), int(last))
-        return spans
+    def _kinds_alone(self):
+        """What each column holds, worked out as if the table had no documentation: what a model that is not sent
+        the documentation is told, so that nothing of it reaches the model by another way."""
+        if getattr(self, "_kinds_plain", None) is None:
+            from .kinds import of_table
+            self._kinds_plain = of_table(self, documentation=False)
+        return self._kinds_plain
 
     def describe(self, documentation=True, stats=True):
         """What a model is told about the table: the columns and their kinds, with documentation and summary if asked. No rows."""
@@ -416,7 +412,7 @@ class Table:
             lines += describe_lines(self)
         for column in self.columns:
             kind = self.kind(column)
-            held = self.kinds.get(column) if stats or documentation else None
+            held = (self.kinds if documentation else self._kinds_alone()).get(column) if stats or documentation else None
             line = (f"- {column} ({kind}" + (f", {_KIND_WORDS[held[0]]}" if held and held[1] != "data" else "")
                     + (f", written in the data as {self.units[column].format('N')}" if column in self.units else "") + ")")
             entry = self.documentation.get(column, {}) if documentation else {}

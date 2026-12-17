@@ -94,7 +94,7 @@ def test_an_almost_unique_number_column_says_how_many_values_repeat():
     numbers = [f"T{i}" for i in range(300)] + ["T1", "T2"]
     frame = pd.DataFrame({"transaction_number": numbers, "price": np.arange(302) * 10.5})
     table = arrawi.Table(frame)
-    assert shape(table)["near_key"] == {"column": "transaction_number", "repeated": 2}
+    assert shape(table)["near_key"] == {"column": "transaction_number", "repeated": 2, "values": 2}
     assert "2 of its values appear on more than one row" in table.describe()
 
 

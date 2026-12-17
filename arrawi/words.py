@@ -79,6 +79,9 @@ SCALE = "|".join(re.escape(w) for w in sorted(SCALES, key=len, reverse=True))
 CODE = "|".join(CURRENCY_CODES)                              # AED|EUR|...: a code may sit against a number (AED1,200)
 ABOUT_EN = _alternatives(WORDS["numbers"]["about_before_a_number"]["en"])
 ABOUT_AR = _alternatives(WORDS["numbers"]["about_before_a_number"]["ar"])
+YEAR_CONTEXT = {lang: [str(w).lower() for w in listed] for lang, listed in WORDS["numbers"]["year_context"].items()}
+BETWEEN_YEARS = {str(w).lower() for listed in WORDS["numbers"]["between_years"].values() for w in listed}
+IDENTIFIER_TYPES = {str(w).lower() for w in WORDS["numbers"]["identifier_types"]}
 BEFORE_A_YEAR = {str(w).lower() for words in WORDS["numbers"]["before_a_year"].values() for w in words}
 
 

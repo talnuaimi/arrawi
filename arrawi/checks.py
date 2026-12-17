@@ -129,15 +129,42 @@ def sentences(text):
     return [part.strip() for part in parts if part.strip()]
 
 
-def _a_year_of(number, years):
-    """A number written as a year is written (four digits, no separator, no % and no scale word) that is one of the
-    years the data covers. years: (first, last) pairs. It is that year exactly: 2020 is never a rounded 2,019, and
-    "2,005 units" is a quantity, not the year 2005."""
-    from .kinds import written_like_a_year
-    if number["scale"] or not written_like_a_year(number["written"], percent=number["percent"]):
+_LAST_WORD = re.compile(r"([^\W\d_]+)[\s:(]*$")
+_JOINS_YEARS = re.compile(r"^\s*(?:[-–—,،/]|(?:[,،]\s*)?(?:" + "|".join(sorted((re.escape(w) for w in words.BETWEEN_YEARS), key=len, reverse=True))
+                          + r"))\s*$", re.I)
+
+
+def _said_as_a_date(before):
+    """The words just before a number make it a date: "in 2018", "during the year 2018", "خلال عام 2018"."""
+    found = _LAST_WORD.search(before)
+    if not found:
         return False
-    year = int(number["written"])
-    return any(first <= year <= last for first, last in years)
+    word = found.group(1).lower()
+    return word in words.YEAR_CONTEXT["en"] or any(listed in word for listed in words.YEAR_CONTEXT["ar"])
+
+
+def _years_said(numbers, years):
+    """The positions, in numbers (from _numbers_at), of the numbers that are years the data covers and are said as
+    dates. years: the years themselves, as whole numbers. Such a number is written as a year is written (four digits,
+    no separator, no % and no scale word), is one of the years exactly (2020 is never a rounded 2,019), and either
+    follows a date word ("in 2018") or is joined to another such year: a later one ("2017 to 2019", "2017, 2018 and
+    2019"), or one that is itself said as a date ("in 2019 and 2017").
+    "AED 2018", "2018 units" and "2,018" are quantities and are checked as quantities."""
+    from .kinds import written_like_a_year
+    could = [not n["scale"] and written_like_a_year(n["digits"], percent=n["percent"]) and n["written"] == n["digits"]
+             and int(n["digits"]) in years for n in numbers]
+    said = {i for i, n in enumerate(numbers) if could[i] and _said_as_a_date(n["before"])}
+    for i in range(1, len(numbers)):                         # a period needs no word before it: "by group, 2017 to 2019"
+        if could[i] and could[i - 1] and numbers[i]["joined"] and int(numbers[i - 1]["digits"]) < int(numbers[i]["digits"]):
+            said |= {i, i - 1}
+    changed = True
+    while changed:                                           # a year joined to a year said as a date, in either direction
+        changed = False
+        for i in range(1, len(numbers)):
+            if could[i] and could[i - 1] and numbers[i]["joined"] and (i in said) != (i - 1 in said):
+                said |= {i, i - 1}
+                changed = True
+    return said
 
 
 def _numbers_at(text):
@@ -150,7 +177,8 @@ def _numbers_at(text):
         begin = max((m.end() for m in _SENTENCE_END.finditer(text, 0, match.start())), default=0)
         close = _SENTENCE_END.search(text, match.end())
         entry = {"written": match.group(0).strip(), "digits": written, "percent": bool(percent), "scale": scale,
-                 "sentence": text[begin:close.end() if close else len(text)]}
+                 "sentence": text[begin:close.end() if close else len(text)], "before": text[begin:match.start(1)],
+                 "joined": bool(found) and _JOINS_YEARS.match(text[found[-1]["end"]:match.start(1)]) is not None, "end": match.end()}
         value = float(written.replace(",", ""))
         factor = words.SCALES.get((scale or "").lower(), 1)
         if "e" in written.lower():                           # 1.2e9: right to the digits that are written
@@ -393,11 +421,12 @@ def _near(allowed, value, tolerance):
 
 
 def unsourced_numbers(text, result, extra=(), counts=(), totals=(), percent_columns=None, percent_points=(), extra_percent=(), percent_fractions=(),
-                      years=()):
+                      years=(), exact=()):
     """The numbers in the text that do not come from the result, as written.
 
     extra: other numbers the text may use (row counts of the table, the years the data covers).
-    years: (first, last) pairs of years the data covers; only a number written as a year may be one of them.
+    years: the years the rows of the answer cover; only a number said as a date may be one of them (_years_said).
+    exact: numbers the text may repeat as they are and in no rounded form: a year the query names, an identifier.
     counts: small whole numbers the question or the query asked for ("top 5"), allowed as counts.
     totals: row counts the writer was told (rows in the table); a short result may be written as a share of them.
     percent_columns: the result columns whose numbers may be written with a % sign (see sources).
@@ -406,14 +435,17 @@ def unsourced_numbers(text, result, extra=(), counts=(), totals=(), percent_colu
     above zero in the result, unless its sentence says in words that it is a fall, a loss or a gap: "fell by 120"
     and "a loss of 120" may be written for -120; "Profit was 120" may not.
     Very large whole numbers (2**53 and beyond) written in full are compared digit for digit."""
-    lists = exact = None
+    lists = whole_numbers = None
     missing = []
     free = {float(n) for n in range(1, min(FREE_NUMBERS, len(result)) + 1)} | {float(c) for c in counts if 0 < c <= FREE_NUMBERS}
-    for number in _numbers_at(text):
+    numbers = _numbers_at(text)
+    dates = _years_said(numbers, set(years)) if years else set()
+    exact_values = set(exact)
+    for position, number in enumerate(numbers):
         written, value, tolerance, is_percent = number["written"], number["value"], number["tolerance"], number["percent"]
         if value in free and not is_percent and "." not in written:
             continue
-        if years and _a_year_of(number, years):
+        if position in dates or (not is_percent and not number["scale"] and value in exact_values):
             continue
         minus = written.lstrip().startswith("-")
         down = minus or bool(_DOWN_WORDS.search(number["sentence"]))
@@ -422,10 +454,10 @@ def unsourced_numbers(text, result, extra=(), counts=(), totals=(), percent_colu
             missing.append(written)
             continue
         if digits.isdigit() and int(digits) >= BIG and not digits.endswith("0") and not is_percent and not number["scale"]:
-            if exact is None:
-                exact = _exact_whole(result, list(extra) + list(counts))
+            if whole_numbers is None:
+                whole_numbers = _exact_whole(result, list(extra) + list(counts) + list(exact_values))
             whole = int(digits)
-            if not (-whole in exact if minus else whole in exact or (down and -whole in exact)):
+            if not (-whole in whole_numbers if minus else whole in whole_numbers or (down and -whole in whole_numbers)):
                 missing.append(written)
             continue
         if lists is None:

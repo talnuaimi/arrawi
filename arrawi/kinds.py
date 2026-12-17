@@ -47,15 +47,19 @@ def _text_kind(name):
     return None
 
 
-def of_table(table):
+def of_table(table, documentation=True):
     """{column: (kind, where it came from)} for the columns of a table that are more than a plain number, text or date.
-    Where it came from is "documentation", "data" or "guess"."""
+    Where it came from is "documentation", "data" or "guess". documentation=False: as if the table had none, for a
+    model that is not sent it."""
     found = {}
     stats = table._stats()
     for column in table.columns:
         base = table.kind(column)
-        entry = table.documentation.get(column) or {}
+        entry = (table.documentation.get(column) or {}) if documentation else {}
         said = words.data_type(entry.get("dataType")) if isinstance(entry, dict) else None
+        if isinstance(entry, dict) and str(entry.get("dataType") or "").strip().lower() in words.IDENTIFIER_TYPES:
+            found[column] = ("identifier", "documentation")  # the author says so, whatever the column is called
+            continue                                         # and however the file keeps it (digits or text)
         if said in KINDS:
             found[column] = (said, "documentation")
             continue

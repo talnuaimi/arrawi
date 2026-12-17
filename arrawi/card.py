@@ -290,9 +290,12 @@ class Card:
         card.highlight = card.unit = None
         card.percentages = card.currencies = card.currencies_sent = None    # the new result is read from the table it came from
         card.told = None
-        card._data_now()
+        card.facts, card.context["sent"] = {}, {}            # the row counts and what the models were sent belong to the
+        card._data_now()                                     # old attempt: the new card holds only its own
         if prompt is not None:
-            card._analyse(correction=prompt)
+            card._analyse(correction=prompt)                 # (the analyst is shown the old plan and query to correct)
+            if card.status == "cannot answer":               # no new query was written: the old one is not this card's
+                card.sql, card.task, card.asked_chart = None, None, None
         else:
             card._run_own_query(sql)
         if card.status == "answered":

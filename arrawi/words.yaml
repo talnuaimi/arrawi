@@ -70,6 +70,18 @@ numbers:
     en: [in, since, from, to, until, year, years, of, during, by, between, and, or, before, after]
     ar: [في, عام, سنة, منذ, حتى, بين, إلى, الى, من, و, قبل, بعد, العام]
 
+  # A four-digit number is checked as a year of the data only after one of these ("in 2018", "خلال عام 2018") or
+  # when it is joined to another such year ("2017 to 2019"). "AED 2018" and "2018 units" are quantities.
+  # An Arabic word is found inside longer words (عام in عامي).
+  year_context:
+    en: [in, since, during, between, until, year, years, before, after, throughout]
+    ar: [في, عام, سنة, سنوات, أعوام, منذ, حتى, بين, قبل, بعد, خلال]
+  between_years:
+    en: [to, and, or, until, through, till]
+    ar: [و, إلى, الى, حتى, أو, او, ثم]
+  # A documentation dataType that says a column of numbers is a name written in digits.
+  identifier_types: [id, identifier, code, key, معرف, معرّف, رمز]
+
 # ----------------------------------------------------------------------------------------------------------------------
 # Words that say a number is the size of a fall, a loss or a gap: "fell by 120" may be written for -120.
 # In English a * stands for any ending (drop* is drop, drops, dropped). An Arabic word is found inside longer words.

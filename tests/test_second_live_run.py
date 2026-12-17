@@ -6,8 +6,8 @@
   drawing, of the table), is said to be that count;
 - everything else is tied as before: a cell near a rounded number, a total and a difference all come before a count
   of rows of the table, and a column the query works out is a measurement whatever it is called;
-- the years of a column of years that the query did not use are years the data covers, for a number written as a
-  year and for nothing else: "2,005 units" is not the year 2005, and a query that filters by year says its own years;
+- the years of the rows a plain query takes are years the answer covers, for a number said as a date and for nothing
+  else: "2,005 units" is not the year 2005 (the rules for which years these are: tests/test_years_and_counts.py);
 - a title that says "fell 6.7%" over a text that says "a change of -6.7%" has not left its number to the title;
 - the writer and the narrator are told to keep a name in the letters the result writes it in.
 The model step is a stand-in, so these tests need no key."""
@@ -166,10 +166,10 @@ def test_a_long_result_that_was_not_counted_to_its_end_gives_no_count_of_rows():
 
 def test_a_card_saved_before_this_was_kept_is_tied_as_it_was(tmp_path):
     card = ask(readings(300), "SELECT id, m FROM readings WHERE id BETWEEN 40 AND 70 ORDER BY id", "Reading 51 holds 100.")
-    card.told = {key: value for key, value in card.told.items() if key not in ("name_columns", "year_spans")}
+    card.told = {key: value for key, value in card.told.items() if key not in ("name_columns", "years")}
     card.save(str(tmp_path / "card.json"))
     again = arrawi.Card.load(str(tmp_path / "card.json"))
-    assert again.told["name_columns"] == [] and again.told["year_spans"] == {}
+    assert again.told["name_columns"] == [] and again.told["years"] == {}
     assert notes(again)["51"]["cells"]
 
 
@@ -194,11 +194,9 @@ BY_GENDER = "SELECT gender, AVG(rate) AS average_rate FROM rates GROUP BY gender
 
 @pytest.mark.parametrize("period", ["2017 to 2019", "2017, 2018 and 2019", "between 2018 and 2019"])
 def test_the_years_of_a_year_column_are_years_the_data_covers(period):
-    table = rates()
-    assert table.year_spans() == {"year": (2017, 2019)}
-    card = ask(table, BY_GENDER, f"Females had the highest average rate, about 1.43, over {period}.", subtitle=f"Average rate, {period}")
+    card = ask(rates(), BY_GENDER, f"Females had the highest average rate, about 1.43, over {period}.", subtitle=f"Average rate, {period}")
     assert "numbers" not in codes(card)
-    assert card.told["year_spans"] == {"year": [2017, 2019]}
+    assert card.told["years"] == {"year": [2017, 2018, 2019]}
 
 
 @pytest.mark.parametrize("year", ["2015", "2016", "2020", "2031"])
@@ -212,7 +210,7 @@ def test_a_card_keeps_its_years_when_saved_and_opened_with_no_table(tmp_path):
     card = ask(rates(), BY_GENDER, "Females had the highest average rate, about 1.43, over 2017 to 2019.")
     card.save(str(tmp_path / "card.json"))
     again = arrawi.Card.load(str(tmp_path / "card.json"))
-    assert again.told["year_spans"] == {"year": [2017, 2019]}
+    assert again.told["years"] == {"year": [2017, 2018, 2019]}
     reworded = again.reword(text="Females led with about 1.43 across 2017 to 2019.")
     assert "numbers" not in codes(reworded)
 
@@ -246,22 +244,13 @@ def test_a_query_that_may_use_the_year_column_without_naming_it_gets_no_years(sq
     if card.result is None:                                  # an older parser cannot read "#2", and the query is refused outright
         assert card.status != "answered"
         return
-    assert covered_years(card) == []
+    assert covered_years(card) == set()
     assert "1995" in [str(item) for check in card.checks if code_of(check) == "numbers" for item in check.items]
 
 
-def test_a_query_that_cannot_be_read_gets_no_years():
-    from arrawi.steps import covered_years
-    card = ask(years_and_sales(), "SELECT region, AVG(sales) AS a FROM s GROUP BY region", "x")
-    assert covered_years(card) == [(1990, 2020)]
-    card.sql = "SELECT region, sales FROM s WHERE"
-    assert covered_years(card) == []
-
-
 @pytest.mark.parametrize("sql", ["SELECT region, COUNT(*) AS n, AVG(sales) AS a FROM s GROUP BY region",
-                                 "SELECT region, 100.0 * COUNT(*) FILTER (WHERE sales > 2530) / COUNT(*) AS share FROM s GROUP BY region",
-                                 "WITH a AS (SELECT region, sales FROM s) SELECT region, SUM(sales) AS total FROM a GROUP BY region"])
-def test_a_query_that_names_its_columns_and_leaves_the_years_alone_covers_all_of_them(sql):
+                                 "SELECT region, 100.0 * COUNT(*) FILTER (WHERE sales > 2530) / COUNT(*) AS share FROM s GROUP BY region"])
+def test_a_plain_query_that_leaves_the_years_alone_covers_all_of_them(sql):
     card = ask(years_and_sales(), sql, "From 1990 to 2020 the two regions were close.")
     assert "numbers" not in codes(card)
 
@@ -282,14 +271,14 @@ def test_a_documented_year_column_with_odd_values_lets_no_other_number_through()
     assert [str(item) for check in card.checks if code_of(check) == "numbers" for item in check.items] == ["777", "4321", "8,500"]
 
 
-@pytest.mark.parametrize("spans", [{"year": ["2017", "2019"]}, {"year": [2017.5, 2019]}, {"year": [2019]}, {"year": None}, [2017, 2019],
-                                   {"year": [1, 10 ** 12]}, {"year": [2019, 2017]}, {"year": [True, 2019]}, None])
+@pytest.mark.parametrize("spans", [{"year": ["2017", "2019"]}, {"year": [2017.5, 777.0]}, {"year": None}, [2017, 777],
+                                   {"year": [1, 777, 10 ** 12]}, {"year": [True, 777]}, {"year": list(range(1, 3000))}, None, 777])
 def test_a_saved_file_with_a_broken_record_of_years_is_read_without_it(tmp_path, spans):
     import json
     card = ask(rates(), BY_GENDER, "Females had the highest average rate, about 1.43.")
     card.save(str(tmp_path / "card.json"))
     saved = json.load(open(tmp_path / "card.json", encoding="utf-8"))
-    saved["told"]["year_spans"] = spans
+    saved["told"]["years"] = spans
     json.dump(saved, open(tmp_path / "card.json", "w", encoding="utf-8"))
     again = arrawi.Card.load(str(tmp_path / "card.json"))
     reworded = again.reword(text="Females averaged about 1.43, and 777 elsewhere.")
@@ -298,7 +287,6 @@ def test_a_saved_file_with_a_broken_record_of_years_is_read_without_it(tmp_path,
 
 def test_a_number_column_that_is_not_a_year_gives_no_years():
     table = arrawi.Table(pd.DataFrame({"area": list("abc"), "sales": [2017, 2018, 2019]}), name="t")
-    assert table.year_spans() == {}
     card = ask(table, "SELECT area, sales FROM t WHERE area = 'a'", "Area a sold 2,017, as it did in 2018.")
     assert "numbers" in codes(card)
 

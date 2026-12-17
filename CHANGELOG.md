@@ -90,6 +90,20 @@ Changed
 For developers
 - Tests run on every push: Python 3.10 to 3.13, the lowest library versions, and the built package installed alone.
 - `CONTRIBUTING.md`, this file, and a rule for saved files.
+- A year in the words is let through only when it is a year of the rows the query takes (one plain query from the
+  table) and is said as a date ("in 2018", "2017 to 2019"). "2018 units" and "AED 2018" are checked as quantities, and
+  a narrative may not use a card's year as another number.
+- An identifier is never measured from: no total, difference or growth of its values accounts for a number, also for a
+  column the documentation calls an identifier and for a column the query gives another name.
+- The note under a number says "the number of rows" only for a count of rows: of the whole result (also a long result
+  of text only), and of the table only when nothing else accounts for the number.
+- Documentation that is not sent to the model (`documentation=False`) no longer changes what the model is told.
+- `requery` that fails keeps no row counts, query or model record of the earlier card.
+- A narrative keeps the digits of an identifier or a year that the query gave another name, takes a minus sign for a
+  fall, and holds its opening and closing to the percentage-points rule.
+- A long whole number beside a decimal keeps every digit in a table; `top=` keeps the highest values; the summary
+  counts a repeated value once; a name in the last rows of a result may be said in its own letters.
+
 
 ## 0.1.3 (11 December 2026)
 

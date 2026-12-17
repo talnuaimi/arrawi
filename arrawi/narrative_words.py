@@ -19,7 +19,7 @@ import pandas as pd
 
 from . import card_chart, markup
 from .card import Card
-from .checks import WORD_CODES, Check, code_of, currencies_in, language_of, numbers_in, quantities, sentences, unsourced_currencies
+from .checks import WORD_CODES, Check, code_of, currencies_in, language_of, numbers_in, quantities, _DOWN_WORDS, _numbers_at, sentences, unsourced_currencies
 from .dashboard import TextCard
 from .model import ArrawiProblem, call
 from .prompts import LANGUAGE_NAMES
@@ -195,13 +195,26 @@ def _leaning(title, text):
     with no count. Returns the title's numbers when the text holds none of them (years apart: a text need not
     repeat its period); a text that holds one of them has said the finding. A title may round what the text gives
     in full: "13.24 billion" over 13,243,845,628, or 49% over 49.2%, is the same number said twice."""
-    said = numbers_in(text or "")
-    numbers = [(written, value, tolerance) for written, value, tolerance, percent in numbers_in(title or "")
-               if not written_like_a_year(written, value, percent)]
-    if not numbers or any(abs(abs(value) - abs(other)) <= max(tolerance, other_tolerance)    # "fell 6.7%" over "a change of -6.7%"
-                          for _, value, tolerance in numbers for _, other, other_tolerance, _ in said):
+    said = [(n["value"], n["tolerance"], _falls(n)) for n in _numbers_at(text or "")]
+    numbers = [(n["written"], n["value"], n["tolerance"], _falls(n)) for n in _numbers_at(title or "")
+               if not written_like_a_year(n["written"], n["value"], n["percent"])]
+    if not numbers or any(_same_size(value, falls, other, other_falls, max(tolerance, other_tolerance))
+                          for _, value, tolerance, falls in numbers for other, other_tolerance, other_falls in said):
         return []
-    return list(dict.fromkeys(written for written, _, _ in numbers))
+    return list(dict.fromkeys(written for written, _, _, _ in numbers))
+
+
+def _falls(number):
+    """A number written without a minus sign whose sentence says in words that it is a fall, a loss or a gap."""
+    return number["value"] > 0 and bool(_DOWN_WORDS.search(number["sentence"]))
+
+
+def _same_size(value, falls, other, other_falls, tolerance):
+    """The same number said twice. "fell 6.7%" over "a change of -6.7%" is one number: a minus sign on one side is
+    matched by a word for a fall on the other. "-120" over "120" with no such word is a loss and a gain."""
+    if abs(value - other) <= tolerance:
+        return True
+    return abs(abs(value) - abs(other)) <= tolerance and ((value < 0 and other_falls) or (other < 0 and falls))
 
 
 def _numbers_of(card, unchecked=False):
@@ -210,8 +223,12 @@ def _numbers_of(card, unchecked=False):
     those through as well, for the same words in another language, where the caller marks them again."""
     from .number_sources import not_checked
     left_out = set() if unchecked else set(not_checked(card))
-    return [(value, percent) for part in (card.title, card.subtitle, card.text) for written, value, _, percent in numbers_in(part or "")
-            if written not in left_out]
+    found = []
+    for part in (card.title, card.subtitle, card.text):
+        dates = set(missing_numbers(part or "", card, years=False)) - set(missing_numbers(part or "", card))
+        found += [(value, percent) for written, value, _, percent in numbers_in(part or "")
+                  if written not in left_out and written not in dates]      # a year the rows cover is a date, said again only as
+    return found                                                             # a date: the card's own check passes it, never as a quantity
 
 
 def _missing(text, card, unchecked=False, own=()):
@@ -255,18 +272,28 @@ def _checked_frame(text, cards, most, lang, name, own=()):
     problems = []
     if not text.strip():
         return problems
-    nowhere, mixed = [], []
+    nowhere, mixed, points = [], [], []
     for sentence in sentences(text):
         if not numbers_in(sentence):
             continue
         misses = [_missing(sentence, card, own=own) for card in cards]
-        if any(not miss for miss in misses):
+        if all(misses):
+            in_no_card = set(misses[0]).intersection(*misses[1:])
+            if in_no_card:
+                nowhere += [n for n in misses[0] if n in in_no_card]
+            else:
+                mixed.append(sentence)
             continue
-        in_no_card = set(misses[0]).intersection(*misses[1:])
-        if in_no_card:
-            nowhere += [n for n in misses[0] if n in in_no_card]
-        else:
-            mixed.append(sentence)
+        lines = []                                          # the card's own rule holds here too: a change in percentage
+        for card, miss in zip(cards, misses):               # points is not given with a % sign. Said when every card the
+            if not miss:                                    # sentence can be read from says so
+                trial = copy.copy(card)
+                trial.title, trial.subtitle, trial.text = "", "", sentence
+                lines.append([str(line) for line in point_problems(trial).values() if line is not None])
+        if all(lines):
+            points += lines[0]
+    if points:
+        problems.append(f"{name}: " + " ".join(dict.fromkeys(points)))
     if nowhere:
         problems.append(f"{name}: numbers not found in any card: {', '.join(dict.fromkeys(nowhere))}.")
     if mixed:
@@ -308,12 +335,14 @@ def _same_money(before, after, name):
     return [f"{name}: the currency changed when it was put into another language ({', '.join(changed)} was not in it). Keep the currency as it was."]
 
 
-def _clean(text, result=None, cards=(), lang="en", english="", model_words=True, terms=()):
+def _clean(text, card=None, cards=(), lang="en", english="", model_words=True, terms=()):
     """The model's words made regular by code, before they are checked: no highlight marks, separators in the
-    result's numbers, the known Arabic terms steadied, no "about" before a number given in full (the model's own words only)."""
+    result's numbers, the known Arabic terms steadied, no "about" before a number given in full (the model's own words only).
+    Each card's numbers are read with what the card knows its columns are: an identifier or a year the query gave
+    another name (id AS label) gets no separators, here as in the card's own words."""
     text = _unmarked(str(text or "").strip())
-    for frame, kinds in ([(result, None)] if result is not None else [(card.result, of_result(card)) for card in cards]):
-        text = _with_separators(text, frame, (), kinds)
+    for one in ([card] if card is not None else cards):
+        text = _with_separators(text, one.result, (), of_result(one))
     if lang == "ar":
         text = steady(text, english, terms)
     return _without_about(text) if model_words else text
@@ -339,7 +368,7 @@ def reword(narrative, prompt=None, answer_in=None, file=None):
     names = [name for card in cards for name in _names_in(card.result)]
 
     def card_words(entry, item):
-        return tuple(_clean(entry.get(k), item.result, lang=lang, english=english, terms=terms) for k in ("title", "subtitle", "text"))
+        return tuple(_clean(entry.get(k), item, lang=lang, english=english, terms=terms) for k in ("title", "subtitle", "text"))
 
     def frame(name):
         return _clean(reply.get(name), cards=cards, lang=lang, english=english, terms=terms)

@@ -71,7 +71,9 @@ def _key(table, con, rows, with_data, found):
             if words.column_says(c, "identifier") and filled == with_data and with_data * 0.99 <= distinct < with_data]
     if near:
         column = near[0]
-        found["near_key"] = {"column": column, "repeated": with_data - candidates[column][0]}
+        values = con.execute(f"SELECT COUNT(*) FROM (SELECT {_q(column)} FROM {rows} GROUP BY 1 HAVING COUNT(*) > 1)").fetchone()[0]
+        found["near_key"] = {"column": column, "repeated": with_data - candidates[column][0],    # rows more than different values,
+                             "values": int(values)}                                              # and the values written more than once
         return
     tried = sorted((c for c, (distinct, filled) in candidates.items() if 1 < distinct < with_data and filled == with_data
                     and (table.kind(c) != "number" or words.column_says(c, "identifier") or distinct <= 100)),
@@ -124,7 +126,8 @@ def describe_lines(table):
         lines.append(f"One row is one {found['key'][0]}: it is different on every row.")
     elif found["near_key"]:
         near = found["near_key"]
-        lines.append(f"{near['column']} is different on almost every row, but {near['repeated']:,} of its values appear on more than "
+        values = near.get("values", near["repeated"])
+        lines.append(f"{near['column']} is different on almost every row, but {values:,} of its values appear{'s' if values == 1 else ''} on more than "
                      f"one row. Count different {near['column']} values (COUNT(DISTINCT ...)) when you count them.")
     return lines
 

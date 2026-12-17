@@ -142,7 +142,9 @@ def prepare(plan, table, kinds, canvas):
             plan.notes.append(words["top"].format(shown=keep, total=total).replace("Top", "Last") if canvas.lang != "ar"
                               else f"يظهر آخر {keep} من {total}.")
         else:
-            biggest = sorted(names, key=lambda n: (-abs(totals[n]), language.plain(n)))[:keep]
+            size = (lambda n: -totals[n]) if plan.top is not None else (lambda n: -abs(totals[n]))   # top=3 is the three
+            biggest = sorted(names, key=lambda n: (size(n), language.plain(n)))[:keep]           # highest; a card too small
+                                                                                                 # keeps the longest bars
             kept = [n for n in order if n in biggest]
             if plan.other:
                 check_other_is_honest(plan, number)

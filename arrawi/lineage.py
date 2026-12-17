@@ -511,3 +511,33 @@ def names_every_column(sql):
         if isinstance(node, exp.Anonymous) and str(node.name).lower() == "columns":      # how an older parser reads COLUMNS(...)
             return False
     return True
+
+
+_PLAIN_PARTS = {"expressions", "from", "from_", "where", "group", "order", "distinct", "kind", "hint"}
+
+
+def distinct_values_query(sql, table_name, column):
+    """A query for the different values of one column of the table among the rows a query takes, or None when that
+    cannot be said for certain. It can be said for one plain SELECT from the table itself, with or without WHERE and
+    GROUP BY, that writes every column it uses by name. Anything that chooses rows in another way (HAVING, LIMIT,
+    QUALIFY, a join, an inner query, WITH, a sample, columns renamed in FROM) gives None: nothing is claimed."""
+    if not sql or not names_every_column(sql):
+        return None
+    try:
+        tree = sqlglot.parse_one(str(sql).strip().rstrip(";"), read="duckdb")
+        if not isinstance(tree, exp.Select) or len(list(tree.find_all(exp.Select))) != 1 or tree.find(exp.Subquery) is not None:
+            return None
+        if any(value for key, value in tree.args.items() if key not in _PLAIN_PARTS):
+            return None
+        source = tree.args.get("from") or tree.args.get("from_")
+        table = source.this if source is not None else None
+        if not isinstance(table, exp.Table) or str(table.name).lower() != str(table_name).lower():
+            return None
+        alias = table.args.get("alias")
+        if any(value for key, value in table.args.items() if key not in ("this", "alias")) or (alias is not None and alias.args.get("columns")):
+            return None
+        name = exp.to_identifier(str(column), quoted=True).sql(dialect="duckdb")
+        where = tree.args.get("where")
+        return f"SELECT DISTINCT {name} FROM {source.this.sql(dialect='duckdb')}" + (f" {where.sql(dialect='duckdb')}" if where is not None else "")
+    except Exception:
+        return None

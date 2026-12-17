@@ -174,10 +174,9 @@ def _table(plan, table, canvas):
     grains = {c: grain_of(as_dates(c, table[c])) for c in table.columns if kinds.get(c) == "T"}
     first = table.columns[0]
     body, marks = [], []
-    for _, row in shown.iterrows():
-        cells = []
-        for column in table.columns:
-            value = row[column]
+    for row in shown.itertuples(index=False, name=None):   # each value as its own column keeps it: a row read as one
+        cells = []                                          # series turns a long identifier beside a price into a float
+        for column, value in zip(table.columns, row):
             if column in formats:
                 cells.append(formats[column].text(value))
             elif column in grains:
@@ -185,5 +184,5 @@ def _table(plan, table, canvas):
             else:
                 cells.append(label_text(value) or "–")
         body.append(cells)
-        marks.append(plan.highlight is not None and str(label_text(row[first])) == str(plan.highlight))
+        marks.append(plan.highlight is not None and str(label_text(row[0])) == str(plan.highlight))
     return {"kind": "table", "head": [(str(c).replace("_", " "), c in formats) for c in table.columns], "rows": body, "marked": marks}
