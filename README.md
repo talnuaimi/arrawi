@@ -243,7 +243,7 @@ repeat), so a query can name any of them as it is written in the data. The limit
 it is yours to set where you load the table; a column with more gets its 5 most common values, and 0 lists none in full:
 
 ```python
-table = arrawi.Table("sales.csv", max_values=500)
+table = arrawi.Table("sales.csv", max_unique_values=500)
 ```
 
 A column counts as categories when each of its values is on two rows or more, on average, or when it has 40 values

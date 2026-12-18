@@ -6,7 +6,7 @@ The newest version is first. A version ending in `.dev0` is a working copy and i
 
 Added
 - With `stats` on, a model is told every different value of a column of categories, each with its count, up to
-  `Table(..., max_values=200)` different values a column (before: the 10 most common). A column with more gets its 5
+  `Table(..., max_unique_values=200)` different values a column (before: the 10 most common). A column with more gets its 5
   most common; 0 lists none in full.
 - What one row of a table stands for is yours to say: the documentation entry named `(table)`, such as
   "Each row is one sale (sale_id)". Arrawi checks the columns in brackets against the data and tells you when they are

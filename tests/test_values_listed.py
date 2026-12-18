@@ -47,21 +47,21 @@ def test_a_column_with_more_values_than_the_limit_gets_its_most_common_only():
 
 @pytest.mark.parametrize("limit, listed", [(0, False), (10, False), (24, False), (25, True), (500, True)])
 def test_the_limit_is_the_authors_to_set(limit, listed):
-    line = line_of(arrawi.Table(frame(areas=25), name="t", max_values=limit), "area")
+    line = line_of(arrawi.Table(frame(areas=25), name="t", max_unique_values=limit), "area")
     assert ("values: " in line and line.count("'Area ") == 25) is listed
     if not listed:
         assert line.count("'Area ") == 5
 
 
 def test_zero_lists_no_column_in_full_even_a_small_one():
-    table = arrawi.Table(frame(), name="t", max_values=0)
+    table = arrawi.Table(frame(), name="t", max_unique_values=0)
     assert table.listed_values() == {} and "values: " not in table.describe()
 
 
 @pytest.mark.parametrize("wrong", [-1, 2.5, "200", None, True])
 def test_a_limit_that_is_not_a_whole_number_is_refused_in_plain_words(wrong):
-    with pytest.raises(arrawi.ArrawiProblem, match="max_values is a whole number"):
-        arrawi.Table(frame(), name="t", max_values=wrong)
+    with pytest.raises(arrawi.ArrawiProblem, match="max_unique_values is a whole number"):
+        arrawi.Table(frame(), name="t", max_unique_values=wrong)
 
 
 def test_a_column_different_on_nearly_every_row_is_not_a_list_of_categories():
@@ -106,7 +106,7 @@ def test_a_value_that_runs_over_a_line_keeps_its_column_out_of_the_whole_list():
 
 def test_the_limit_may_come_as_a_numpy_whole_number():
     import numpy as np
-    assert arrawi.Table(frame(), name="t", max_values=np.int64(30)).max_values == 30
+    assert arrawi.Table(frame(), name="t", max_unique_values=np.int64(30)).max_unique_values == 30
 
 
 def test_the_model_call_that_writes_the_query_is_told_which_lists_are_whole():
@@ -127,7 +127,7 @@ def test_all_the_listed_columns_together_stay_within_the_tables_share_and_the_sh
     table = arrawi.Table(data, name="t")
     listed = table.listed_values()
     assert "small" in listed
-    assert sum(len(v) for v in listed.values()) <= table.max_values * table_module.VALUES_IN_ALL
+    assert sum(len(v) for v in listed.values()) <= table.max_unique_values * table_module.VALUES_IN_ALL
     assert len(listed) == 1 + 6                                   # 2 + 6 x 150 fit in 1,000; a seventh would not
     left = [c for c in data.columns if c not in listed]
     for column in left:
