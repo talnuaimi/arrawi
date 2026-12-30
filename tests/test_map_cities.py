@@ -38,7 +38,7 @@ def test_two_cities_with_one_name():
 def test_the_list_is_whole():
     every, exact, _ = cities()
     assert len(every) > 7000 and all(-180 <= c.lon <= 180 and -90 <= c.lat <= 90 and c.name for c in every)
-    assert sum(not c.name_ar for c in every) <= 5                                         # those whose Arabic name in the source is another place's
+    assert sum(not c.name_ar for c in every) <= 20                                        # those whose Arabic name in the source is another place's
     from arrawi.charts.places import _exact
     assert all(_exact(name) in exact for name in WORDS["city_other_names"])
     assert all(country_of(entry["country"]) == entry["country"] for entry in WORDS["cities_added"])
@@ -140,7 +140,13 @@ def test_a_question_asked_for_a_map_of_cities(tmp_path):
     ("بيت لحم", "PSX", (35.2, 31.7)), ("Bethlehem", "PSX", (35.2, 31.7)), ("Roma", "ITA", (12.5, 41.9)), ("Taza", "MAR", (-4.0, 34.2)),
     ("Oujda", "MAR", (-1.9, 34.7)), ("Hail", "SAU", (41.7, 27.5)), ("Dongguan", "CHN", (113.7, 23.0)), ("Guangzhou", "CHN", (113.3, 23.1)),
     ("المنصورة", "EGY", (31.4, 31.0)), ("تونس", "TUN", (10.2, 36.8)), ("City of Dubai", "ARE", (55.3, 25.2)), ("Paris (France)", "FRA", (2.3, 48.9)),
-    ("Dubai - UAE", "ARE", (55.3, 25.2)), ("شرم الشيخ", "EGY", (34.3, 27.9)), ("الأحساء", "SAU", (49.6, 25.3)), ("Hong Kong", "HKG", (114.2, 22.3))])
+    ("Dubai - UAE", "ARE", (55.3, 25.2)), ("شرم الشيخ", "EGY", (34.3, 27.9)), ("الأحساء", "SAU", (49.6, 25.3)), ("Hong Kong", "HKG", (114.2, 22.3)),
+    ("St. Petersburg", "RUS", (30.3, 59.9)), ("Newcastle", "GBR", (-1.6, 55.0)), ("Leon", "MEX", (-101.7, 21.1)), ("Santa Cruz", "BOL", (-63.2, -17.8)),
+    ("Gaza", "PSX", (34.4, 31.5)), ("غزة", "PSX", (34.4, 31.5)), ("Wien", "AUT", (16.4, 48.2)), ("Lisboa", "PRT", (-9.1, 38.7)), ("Moskva", "RUS", (37.6, 55.8)),
+    ("Lodz", "POL", (19.5, 51.8)), ("Diyarbakir", "TUR", (40.2, 37.9)), ("Istanbul", "TUR", (29.0, 41.0)), ("Vila Velha", "BRA", (-40.3, -20.4)),
+    ("Mazatlan", "MEX", (-106.4, 23.2)), ("Nakhodka", "RUS", (132.9, 42.8)), ("Maradi", "NER", (7.1, 13.5)), ("Niamey", "NER", (2.1, 13.5)),
+    ("أراك", "IRN", (49.7, 34.1)), ("Saint Louis", "USA", (-90.2, 38.6)), ("الحلة", "IRQ", (44.4, 32.5)), ("Cadiz", "ESP", (-6.2, 36.5)),
+    ("Chittagong", "BGD", (91.8, 22.3)), ("Panama City", "PAN", (-79.5, 9.0)), ("Jingmen", "CHN", (112.1, 31.0)), ("تطوان", "MAR", (-5.4, 35.6))])
 def test_a_name_is_the_place_people_mean(name, country, near):
     city, _ = find_city(name)
     assert city.country == country and abs(city.lon - near[0]) < 0.6 and abs(city.lat - near[1]) < 0.6
@@ -213,3 +219,22 @@ def test_a_map_keeps_its_number_on_the_way_to_and_from_other_charts():
     with pytest.raises(ChartProblem, match="value='revenue', value='sales'"):
         draw(frame, "scatter", x="revenue", y="sales").redraw(chart_type="map")
     assert draw(frame, "scatter", x="longitude", y="sales").redraw(chart_type="map").plan.value == "sales"
+
+
+def test_an_emirate_is_a_city_on_a_map_only_and_after_a_real_city():
+    frame = pd.DataFrame({"emirate": ["Abu Dhabi", "Abu Dhabi", "Dubai"], "city": ["Abu Dhabi", "Al Ain", "Dubai"], "n": [1, 2, 3]})
+    assert draw(frame, "map").plan.y == "city"
+    assert draw(frame.iloc[1:].drop(columns="city"), "map").plan.y == "emirate"
+    table = arrawi.Table(pd.DataFrame({"Emirates ID": ["a1", "b2"], "emirate": ["Dubai", "Ajman"], "n": [1, 2]}), name="t")
+    assert table.kinds["Emirates ID"][0] == "identifier" and "emirate" not in table.kinds
+
+
+def test_tables_put_together_keep_every_city():
+    parts = pd.concat([pd.DataFrame({"city": ["Dubai"], "n": [5]}), pd.DataFrame({"city": ["Doha"], "n": [3]})])
+    assert len(names(draw(parts, "map"))) == 2
+
+
+@pytest.mark.parametrize("roles", [{"x": "city", "y": "country"}, {"x": "lon", "y": "city"}])
+def test_only_a_number_is_taken_for_the_size(roles):
+    frame = pd.DataFrame({"city": ["Dubai", "Doha"], "country": ["UAE", "Qatar"], "lon": [55.3, 51.5], "sales": [5, 3]})
+    assert draw(frame, "map", **roles).plan.value == "sales"

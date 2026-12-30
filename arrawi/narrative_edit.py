@@ -21,8 +21,9 @@ import textwrap
 
 from . import markup
 from .card import Card
-from .checks import Check, _numbers_at, code_of, currencies_in, normalise_digits, sentences, unsourced_currencies
+from .checks import Check, _numbers_at, _years_said, code_of, currencies_in, normalise_digits, sentences, unsourced_currencies
 from .dashboard import TextCard, page_file
+from .kinds import FIRST_YEAR, LAST_YEAR
 from .model import ArrawiProblem
 from .steps import data_says, missing_numbers, told
 
@@ -125,12 +126,19 @@ def _loose_sentences(story):
 
 
 def _stands_in(item, text):
-    """The item is in the text by itself: 5 is not in "15" or "5.2"."""
+    """The item is in the text, and a number is there by itself: 5 is not in "15" or "5.2"."""
+    if not re.search(r"\d", item):
+        return item in text
     return re.search(rf"(?<![\d.,]){re.escape(item)}(?!\d|[.,]\d)", text) is not None
 
 
-def _bare_year(number):
-    return re.fullmatch(r"(19|20)\d\d", str(number["written"])) is not None
+def _holds_years(card):
+    """Whether a result has anything written like a year, in a number, a date or a text."""
+    known = told(card) or {}
+    if any(known.get(key) for key in ("years", "year_columns", "date_spans")):
+        return True
+    return any(re.search(r"(?<!\d)(19|20)\d\d(?!\d)", str(value)) for column in card.result.columns
+               for value in [column, *card.result[column].dropna().unique()[:2000]])
 
 
 def _card_sentences(story):
@@ -178,8 +186,10 @@ def check_sentence(sentence, cards):
     holds, and a number written with a currency that no card holding that number names."""
     numbers = _numbers_at(sentence)
     missing = [set(missing_numbers(sentence, card)) for card in cards]
-    dated = any((told(card) or {}).get(key) for card in cards for key in ("years", "year_columns", "date_spans"))
-    nowhere = list(dict.fromkeys(n["written"] for n in numbers if not (_bare_year(n) and not dated and not currencies_in(sentence)) and all(n["written"] in misses for misses in missing)))
+    dates = set()                                            # "August to October 2026" over results that hold no years at all: nothing to check with
+    if not any(_holds_years(card) for card in cards):
+        dates = {numbers[i]["written"] for i in _years_said(numbers, set(range(FIRST_YEAR, LAST_YEAR + 1)))}
+    nowhere = list(dict.fromkeys(n["written"] for n in numbers if n["written"] not in dates and all(n["written"] in misses for misses in missing)))
     says = [data_says(card) for card in cards]
     named = [set().union(*currencies_in(text).values()) for text in says]
     wrong, _ = unsourced_currencies(sentence, " ".join(says))

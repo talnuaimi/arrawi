@@ -35,7 +35,10 @@ def test_an_old_opening_about_a_card_that_is_gone_does_not_stay():
     assert "a reached 70 at first." in kept.body and any("the earlier one stays" in line for line in kept.changes[-1]["checks"])
     texts.pop(0)
     gone = framed.edit(cards=[item for item in framed.cards if item is not framed.cards[1]])
-    assert "a took 70." not in gone.body and "a reached 70" not in gone.reword(model=model).body
+    after = gone.reword(model=model)
+    assert "a took 70." not in gone.body and "a reached 70" not in after.body
+    opening[0] = ""
+    assert any("no longer agrees" in line for line in gone.reword(model=model).changes[-1]["checks"])
 
 
 def test_a_warning_about_the_chart_goes_only_with_new_words_in_the_text():
@@ -73,6 +76,25 @@ def test_a_year_in_a_heading_is_not_questioned_when_the_results_hold_no_dates():
     assert story.edit(subtitle="2,026 flats").checks and story.edit(subtitle="AED 2026").checks and story.edit(subtitle="999 flats").checks
 
 
+@pytest.mark.parametrize("text", ["It sold 1950 flats.", "a sold 1950.", "The total was 2050 units."])
+def test_an_amount_that_looks_like_a_year_is_still_questioned(text):
+    assert arrawi.Narrative(cards=[card()]).edit(subtitle=text).checks
+
+
+@pytest.mark.parametrize("values", [["2019", "2020"], [2019, 2020], ["2019-01", "2020-01"], ["Jan 2019", "FY2020"]])
+def test_a_wrong_year_is_questioned_when_the_result_holds_any(values):
+    made = arrawi.Table(pd.DataFrame({"season": values, "n": [70, 30]}), name="t").ask("which?", sql="SELECT season, n FROM t", model=lambda system, message, form, step=None: {
+        "title": "", "subtitle": "", "text": "It sold 70.", "unit": "", "highlight": ""})
+    assert arrawi.Narrative(cards=[made]).edit(subtitle="Sales in 2026 were good").checks
+
+
+@pytest.mark.parametrize("written", ["$70", "70$", "£70", "70€", "GBP70"])
+def test_a_currency_sign_that_touches_its_number_keeps_its_warning(written):
+    made = card(f"It sold {written} there.")
+    made.checks = [Check("currency", "Review the currency.", [written.replace("70", "")])]
+    assert arrawi.Narrative(cards=[made]).edit(body=f"It sold {written} there.\n\nThanks.").checks
+
+
 def test_a_story_with_no_answers_has_no_workings_to_lose():
     assert arrawi.Narrative(cards=["Only words"], workings=True, show_sources=True).edit(body="New").body == "New"
     with pytest.raises(ArrawiProblem, match="workings"):
@@ -95,6 +117,8 @@ def test_what_the_system_refuses_is_one_sentence(tmp_path, monkeypatch):
             page.save(tmp_path / name)
     page.save(tmp_path / "p.html")
     before = (tmp_path / "p.html").read_bytes()
+    with pytest.raises(ArrawiProblem, match="broken character"):
+        page.edit(title="a\ud800b").save(tmp_path / "p.html")
 
     def refuse(*_):
         raise PermissionError(13, "Permission denied")

@@ -17,13 +17,13 @@ import unicodedata
 from .. import words
 
 HERE = os.path.dirname(__file__)
-FAR_LARGER = 50
+PLAIN_LETTERS = str.maketrans("ıłøđİŁØĐ", "ilodILOD")          # letters that no accent can be taken off
 City = collections.namedtuple("City", "name name_ar country lon lat people")
 
 
 def plain(name):
     """A name as it is compared: no capitals, accents, dots or "the"; the Arabic alef written one way."""
-    text = unicodedata.normalize("NFKD", str(name)).lower()
+    text = unicodedata.normalize("NFKD", str(name).translate(PLAIN_LETTERS)).lower()
     text = "".join(letter for letter in text if not unicodedata.combining(letter))
     for letter in "أإآ":
         text = text.replace(letter, "ا")
@@ -64,7 +64,7 @@ def country_name(code, lang="en"):
 
 
 def _exact(name):
-    return plain(name).replace("ة", "ه").replace("ى", "ي")
+    return re.sub(r"\bst\b", "saint", plain(name)).replace("ة", "ه").replace("ى", "ي")
 
 
 def _loose(name, city_word=False):
@@ -110,16 +110,10 @@ def cities():
     return every, exact, loose
 
 
-def _best(found, key, read):
-    """(the city a name means, how many different cities have the name). A city that has it as its first name comes before
-    one that has it as another name (Dongguan is not Guangzhou), unless that one is many times larger: Roma is Rome, not the
-    small town of Roma in Australia."""
+def _best(found):
+    """(the largest of the cities, how many different cities they are): one city can be listed for two countries."""
     largest = max(found, key=lambda city: city.people)
-    own = [city for city in found if key in (read(city.name), read(city.name_ar))]
-    if own and largest.people < FAR_LARGER * max(1, max(city.people for city in own)):
-        found, largest = own, max(own, key=lambda city: city.people)
-    others = [city for city in found if abs(city.lon - largest.lon) > 1 or abs(city.lat - largest.lat) > 1]
-    return largest, 1 + len(others)
+    return largest, 1 + sum(abs(city.lon - largest.lon) > 1 or abs(city.lat - largest.lat) > 1 for city in found)
 
 
 def find_city(name, country=None):
@@ -130,10 +124,10 @@ def find_city(name, country=None):
     if len(parts) > 1 and country_of(parts[-1]):             # "London, Canada"
         name, country = ", ".join(parts[:-1]), country_of(parts[-1])
     _, exact, loose = cities()
-    for index, key, read in ((exact, _exact(name), _exact), (loose, _loose(name), _loose), (loose, _loose(name, city_word=True), _loose)):
+    for index, key in ((exact, _exact(name)), (loose, _loose(name)), (loose, _loose(name, city_word=True))):
         found = [city for city in index.get(key, []) if country is None or city.country == country]
         if found:
-            return _best(found, key, read)
+            return _best(found)
     return None, 0
 
 

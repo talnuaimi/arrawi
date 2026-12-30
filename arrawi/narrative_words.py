@@ -555,6 +555,8 @@ def reword(narrative, prompt=None, answer_in=None, file=None):
         if found:
             kept.append(Check("left_out", f"The {'new ' if piece is not None else ''}{name} was left out"
                                           f"{', and the earlier one stays' if piece is not None else ''}: " + " ".join(found)))
+        elif piece is None and earlier is not None:
+            kept.append(Check("left_out", f"The earlier {name} was taken away: it no longer agrees with the cards."))
         if piece is not None:
             pieces.insert(0 if name == "opening" else len(pieces), piece)
 

@@ -24,6 +24,12 @@ def _spare(folder, name):
 def write(path, content):
     """Write text or bytes to path, all or nothing. Returns path. What the system refuses (no permission, a full disk, a
     file held open by another program) is said in one sentence."""
+    if isinstance(content, str):
+        try:
+            content = content.encode("utf-8")
+        except UnicodeEncodeError as problem:
+            raise ArrawiProblem(f"could not write {os.fspath(path)!r}: the text has a broken character ({problem.object[problem.start:problem.end]!r}). "
+                                "Nothing was changed. Type that part again.") from problem
     try:
         return _write(path, content)
     except (OSError, ValueError) as problem:                 # ValueError: a name with a character no file name can have

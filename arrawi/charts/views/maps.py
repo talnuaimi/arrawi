@@ -53,15 +53,13 @@ def _find(plan, table, kinds, canvas):
     and Austin is not a column of cities. Any column of names can be given with y=.
     Returns "dots", "cities" or "countries", and the column of countries: it says which city is meant."""
     held = {column: _held(canvas, table, column) for column in table.columns}
-    if kinds.get(plan.x) == "C":                             # the column of places was given as x
-        plan.x, plan.y, other = None, plan.x, plan.y
-        if other is not None and plan.value is None:
+    if "C" in (kinds.get(plan.x), kinds.get(plan.y)) and plan.x is not None:       # the column of places given as x, or a number beside it
+        plan.y, other = (plan.x, plan.y) if kinds.get(plan.x) == "C" else (plan.y, plan.x)
+        plan.x = None
+        if plan.value is None and kinds.get(other) == "N" and held.get(other) not in ("latitude", "longitude"):
             plan.value = other
-    elif kinds.get(plan.y) == "C" and plan.x is not None:
-        plan.x, other = None, plan.x
-        if plan.value is None:
-            plan.value = other
-    city = next((c for c in table.columns if held[c] == "city" and kinds[c] == "C"), None)
+    city = next((c for c in table.columns if held[c] == "city" and kinds[c] == "C"), None) or next(
+        (c for c in table.columns if held[c] is None and kinds[c] == "C" and words.column_says(c, "emirate")), None)
     country = next((c for c in table.columns if held[c] == "country" and kinds[c] == "C"), None)
     chosen = plan.y is not None
     if plan.x is None and plan.y is None:
@@ -98,6 +96,7 @@ def prepare(plan, table, kinds, canvas):
         need_kind(table, kinds, plan.value, "value", ("N",), "numbers")
     if kind == "countries":
         return _countries(plan, table, kinds, canvas)
+    table = table.reset_index(drop=True)                     # tables put together can have two rows of one number
     return _dots(plan, table, kinds, canvas) if kind == "dots" else _cities(plan, table, kinds, canvas, country)
 
 
