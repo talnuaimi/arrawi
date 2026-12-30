@@ -297,19 +297,19 @@ def test_narrative_in_reading_order(table, tmp_path):
     top, villas = table.ask(Q_TOP), table.ask("How many villas were sold?")
     story = arrawi.Narrative(title="Flats <now>", subtitle="Three months", source="Made-up sales",
                              cards=["**Start** ==here==", top, arrawi.TextCard("<script>x</script>"), villas],
-                             file=str(tmp_path / "story.html"), charts=True)
+                             file=str(tmp_path / "story.html"), workings=True)
     written = open(tmp_path / "story.html", encoding="utf-8").read()
     assert story.lang == "en" and len(story.cards) == 4 and story.changes == []
-    assert written.index("Start") < written.index(top.title) < written.index("&lt;script&gt;") < written.index(villas.title)
+    assert written.index("Start") < written.index(top.text) < written.index("&lt;script&gt;") < written.index(villas.text)
     assert "<script>x" not in written and "Flats &lt;now&gt;" in written and "<mark class='ar-mark'>first" not in written
     assert "<mark class='ar-mark'>here</mark>" in written and "ar-grid" not in story.html()        # no boxes, no grid
-    assert "<div class='ar-beside'>" in written and written.count("<details class='ar-workings'") == 2           # the number sits beside its words
+    assert written.count("<details class='ar-workings'") == 2
     assert top.chart.plan.size == (2, 1) and top.chart.title == top.title                          # the card itself is not changed
     assert "<details" not in arrawi.Narrative(cards=[top], workings=False, file=None).html()
 
 
 def test_arabic_narrative_runs_right_to_left(table):
-    story = arrawi.Narrative(title="الشقق", cards=["مقدمة قصيرة", table.ask(Q_AR)], file=None, charts=True)
+    story = arrawi.Narrative(title="الشقق", cards=["مقدمة قصيرة", table.ask(Q_AR)], file=None, workings=True)
     page = story.html()
     assert story.lang == "ar" and page.startswith("<article class='ar-page ar-story' dir='rtl' lang='ar'>")
     assert "كيف حُسبت الإجابة" in page
@@ -641,8 +641,8 @@ def test_colours_on_a_card_a_dashboard_and_a_narrative(table, tmp_path):
     assert card.chart.plan.highlight_colour is None                                # the cards themselves are left as they were
     own = arrawi.Dashboard(title="T", layout="A A A", cards={"A": teal}, file=str(tmp_path / "own.html"), highlight_colour="navy")
     assert "#008080" in own.html()                                                 # a card's own colour wins over the page's
-    story = arrawi.Narrative(title="T", cards=[card, months], file=str(tmp_path / "n.html"), highlight_colour="#0072B2", charts=True)
-    assert "#0072B2" in open(story.file, encoding="utf-8").read()
+    story = arrawi.Narrative(title="T", cards=["==Look=="], file=str(tmp_path / "n.html"), highlight_colour="#000080")
+    assert open(story.file, encoding="utf-8").read() != arrawi.Narrative(title="T", cards=["==Look=="])._page()
     with pytest.raises(arrawi.ArrawiProblem, match='Did you mean "navy"'):
         arrawi.Dashboard(title="T", layout="A A A", cards={"A": card}, file=None, highlight_colour="nvy")
 

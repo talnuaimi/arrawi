@@ -157,9 +157,9 @@ class Reviewed:
                        if isinstance(line, dict) and line.get("code")]
         self.name = name
 
-    def review(self, say=False, workings=False):
+    def review(self, say=False):
         from .. import card_page
-        note = card_page.review_note([(self.name, self)], workings=False)
+        note = card_page.review_note([(self.name, self)])
         if say and note:
             print(note)
         return note
@@ -511,7 +511,7 @@ class Chart:
         card's note about numbers to look at is printed, as it is when the card itself is saved."""
         card = getattr(self, "words_of", None)
         if hasattr(card, "review") and (self.title or self.subtitle):
-            card.review(say=True, workings=False)
+            card.review(say=True)
 
     @classmethod
     def load(cls, path, style=None):

@@ -31,7 +31,7 @@ WORDS = {"title": 12, "subtitle": 15, "text": 40}
 SAVED_FORM = 3            # the form of a saved card: 2 keeps every number in full and each column's kind; 3 saves lengths of time whole
 
 
-def _language(value):
+def _language(value, name="answer_in"):
     if value is None:
         return None
     text = str(value).strip().lower()
@@ -39,7 +39,7 @@ def _language(value):
         return "ar"
     if text in ("en", "english"):
         return "en"
-    raise ArrawiProblem(f"answer_in={value!r} is not a language Arrawi writes. Use \"en\" or \"ar\".")
+    raise ArrawiProblem(f"{name}={value!r} is not a language Arrawi writes. Use \"en\" or \"ar\".")
 
 
 # What each part of a saved card must be, so a file that was changed by hand is refused with the part named,
@@ -254,7 +254,8 @@ class Card:
         return card_page.facts_line(self)
 
     def workings_html(self):
-        """The workings, one click away: question, plan, query, row counts, checks, chart code and changes."""
+        """The workings as a reader's page shows them: question, plan, query, row counts and chart code. The review notes
+        and the changes made along the way are in the notebook view of the card, never in a page."""
         return card_page.workings_html(self)
 
     def _style(self):
@@ -380,8 +381,9 @@ class Card:
         if own:
             for name, value in own.items():
                 setattr(card, name, str(value))
-            card.checks = [c for c in card.checks if code_of(c) not in ("numbers", "percent_unread", "percentage_points", "length", "chart_measure")]
-            card.checks += [p for p in card._word_problems() if code_of(p) in ("numbers", "percent_unread", "percentage_points")]
+            found = ("numbers", "percent_unread", "percentage_points", "currency")      # worked out again from the words as they are now
+            card.checks = [c for c in card.checks if code_of(c) not in found + ("length", "chart_measure")]
+            card.checks += [p for p in card._word_problems() if code_of(p) in found]
             if card.status == "failed" and card.failed_step == "words" and "text" in own and markup.plain(card.text).strip():
                 card.status, card.failed_step, card.reason = "answered", None, ""     # the model's words failed; your text completes the card
                 if card.chart is None:
@@ -437,7 +439,8 @@ class Card:
 
     def save(self, path):
         """Save the card: .png or .svg (a picture of the card: title, words, colour key and chart, on white),
-        .html (the card and its workings) or .json (everything, to load again). The chart alone: card.chart.save("chart.png")."""
+        .html (the card and its workings, for a reader: no earlier drafts, no review notes) or .json (your working copy:
+        everything, drafts and requests to the model included, to load again). The chart alone: card.chart.save("chart.png")."""
         extension = os.path.splitext(str(path))[1].lower()
         if extension not in (".png", ".svg", ".json", ".html", ".htm"):
             raise ArrawiProblem(f"a card is saved as .html, .json, .png or .svg, not {extension or 'a file with no ending'}.")
@@ -447,7 +450,7 @@ class Card:
         if extension in (".png", ".svg"):
             from . import picture
             written = files.write(path, picture.card_png(self) if extension == ".png" else picture.card_svg(self).encode("utf-8"))
-            self.review(say=True, workings=False)
+            self.review(say=True)
             return written
         if extension == ".json":
             return files.write(path, json.dumps(self.to_dict(), ensure_ascii=False, indent=1, default=str))
@@ -458,7 +461,7 @@ class Card:
                 f"body {{ margin: 0 16px; background: #F7F8F7; }}{chart_css(style)}{card_css(style)}</style></head><body>"
                 f"<div class='ar-page'><div class='ar-grid'>{card_page.card_html(self, with_result=True)}</div>{self.workings_html()}</div></body></html>")
         written = files.write(path, page)
-        self.review(say=True, workings=True)
+        self.review(say=True)
         return written
 
     @property
@@ -472,10 +475,10 @@ class Card:
         other = {name: kind for name, kind in steps.told(self)["kinds"].items() if kind != "percentage"}   # a year, a place, a code
         return {**found, **other}
 
-    def review(self, say=False, workings=True):
+    def review(self, say=False):
         """What to look at before this card is shared: its own review lines about its numbers, as one note ("" when
-        there are none). workings: whether the page it is saved as shows them (the .html page does, a picture does not)."""
-        note = card_page.review_note([(f"\"{markup.plain(self.title)}\"" if self.title else "this card", self)], workings=workings)
+        there are none). A saved page or picture never shows them."""
+        note = card_page.review_note([(f"\"{markup.plain(self.title)}\"" if self.title else "this card", self)])
         if say and note:
             print(note)
         return note

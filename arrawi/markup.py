@@ -70,5 +70,14 @@ def plain(text):
     return re.sub(r"==|\*\*|(?<![\w*])\*|\*(?![\w*])", "", text)
 
 
+def shown(text, lines=False):
+    """The words as a page shows them, without the marks that inline() turns into formatting, and with every other
+    star, equals sign and bracket left where it is: "2 * 3 = 6" stays. lines: also the # of a heading (see blocks)."""
+    text = re.sub(r"\[([^\]]+)\]\((https?://[^\s)]+)\)", r"\1", str(text))
+    for mark in (r"==(\S(?:.*?\S)?)==", r"\*\*(\S(?:.*?\S)?)\*\*", r"(?<![\w*])\*(\S(?:.*?\S)?)\*(?![\w*])"):
+        text = re.sub(mark, r"\1", text)
+    return re.sub(r"(?m)^[ \t]*#{1,3}[ \t]+", "", text) if lines else text
+
+
 def word_count(text):
     return len(plain(text).split())

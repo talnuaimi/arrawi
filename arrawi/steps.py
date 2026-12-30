@@ -321,7 +321,7 @@ def money_problems(texts, card):
     if not wrong:
         return []
     says = f"The data says {', '.join(sorted(known))}." if known else "The data names no currency: leave the currency out."
-    return [Check("currency", "Currency not in the data: " + ", ".join(dict.fromkeys(wrong)) + ". " + says)]
+    return [Check("currency", "Currency not in the data: " + ", ".join(dict.fromkeys(wrong)) + ". " + says, list(dict.fromkeys(wrong)))]
 
 
 def for_model(problems, card):

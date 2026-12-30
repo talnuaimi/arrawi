@@ -69,7 +69,8 @@ def test_reword_smooths_the_words_and_keeps_the_charts(narrative, tmp_path):
     assert after.cards[1].changes[-1] == {"narrative": {"prompt": "shorter, for a busy reader", "answer_in": None}}
     assert narrative.cards[0].title != after.cards[1].title and len(narrative.cards) == 4     # the narrative it came from stays
     assert after.changes == [{"reword": {"prompt": "shorter, for a busy reader"}, "checks": []}]
-    assert os.path.exists(tmp_path / "flats-reworded.html") and "words by reword" in repr(after)
+    assert os.listdir(tmp_path) == ["flats.html"] and after.file is None         # looked at first: nothing is saved unless you say so
+    assert "words by reword" in repr(after)
 
 
 def test_a_card_whose_new_words_use_a_number_not_in_its_result_keeps_its_own(narrative):
@@ -146,6 +147,7 @@ def test_a_number_the_card_could_not_check_stays_not_checked_after_reword(tmp_pa
     table = arrawi.Table(sales(), name="sales", documentation=DOCUMENTATION)
     odd = table.ask("How did the number of sales change from month to month?").reword(
         text="Sales fell from 793 in August to 704 in September, then rose to 874 in October, with 3,100 sales in all.")
+    odd.changes = []                                        # as if the model had written it: words typed by hand are never reworded
     assert number_sources.not_checked(odd) == ["3,100"]
     made = arrawi.Narrative(title="Sales", cards=[odd], file=None)
     reply = {"title": "", "subtitle": "", "opening": "", "closing": "",

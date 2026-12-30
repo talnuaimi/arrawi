@@ -523,8 +523,6 @@ def test_a_page_can_set_compact_for_every_chart_and_a_card_keeps_its_own(tmp_pat
     page = arrawi.Dashboard(title="Page", layout="A B", cards={"A": card, "B": full}, file=str(tmp_path / "page.html"), compact=True)
     assert labels_of(page.cards["A"].chart) == ["19.6K", "8.2K"] and labels_of(page.cards["B"].chart) == ["19,551", "8,200"]
     assert labels_of(card.chart) == ["19,551", "8,200"]                             # the card itself is not changed
-    story = arrawi.Narrative(title="Story", cards=[card], file=str(tmp_path / "story.html"), compact=True)
-    assert labels_of(story.cards[0].chart) == ["19.6K", "8.2K"]
     with pytest.raises(arrawi.ArrawiProblem, match="compact= takes True"):
         arrawi.Dashboard(title="Page", layout="A", cards={"A": card}, file=None, compact="yes")
     saved = arrawi.Card.load(card.redraw(compact=True).save(str(tmp_path / "card.json")))

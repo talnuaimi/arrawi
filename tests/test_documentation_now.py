@@ -18,8 +18,8 @@ def asked():
     def model(system, message, form, step=None):
         messages.append((step, system + message))
         if step == "analyst":
-            return {"status": "answer", "can_answer": True, "sql": "SELECT area, fee FROM t ORDER BY fee DESC", "outline": ["a"], "task": "", "reason": "",
-                    "missing_columns": [], "nearest_columns": [], "chart_type": "", "unit": "", "highlight": ""}
+            return {"possible": True, "chart": "", "sql": "SELECT area, fee FROM t ORDER BY fee DESC", "outline": ["a"], "task": "", "reason": "",
+                    "missing_columns": [], "nearest_columns": []}
         return {"title": "b is highest", "subtitle": "Fee by area", "text": "b has 9.", "unit": "", "highlight": ""}
     arrawi.use(model=model)
     return messages
@@ -41,7 +41,7 @@ def test_documentation_given_later_reaches_the_correction(asked, correction):
     data.document({"fee": MEANS})
     asked.clear()
     again = card.requery(**correction)
-    assert sent(asked) and again.context["documentation"] is True
+    assert sent(asked) and again.status == "answered" and again.context["documentation"] is True
     assert card.context["documentation"] is False                              # the earlier card stays as it was
 
 

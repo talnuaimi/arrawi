@@ -27,18 +27,17 @@ LABELS = {
 # ---------------------------------------------------------------------------------------------------------------------
 # What to review before a page is shared. One function works it out, from the cards that are on the page at the moment
 # it is saved, for every kind of page: a card, a dashboard, a narrative, and a chart that carries a card's words. The
-# note is for the person making the page. What it says about the page is true of that page: whether the page shows
-# the notes in its workings or leaves them out is said as it is, and nothing is promised about who can see what.
+# note is for the person making the page. A page never shows it: a reader's file holds no review notes (see workings_html).
 OMITTED = "Author review notes are omitted from this reader layout; see each card in the notebook or its card.checks."
-INCLUDED = "Calculation details and review notes are included in the workings."
 
 
-LABELLED = {"chart_measure": "the chart shows another number than the words"}      # how the note names a line that lists no number
+LABELLED = {"currency": "a currency the data does not name", "chart_measure": "the chart shows another number than the words"}      # how the note names a line that lists no number
 
 
-def to_review(named):
+def to_review(named, without=()):
     """[(what the card is called, [its review lines])] for the cards with something about their numbers to look at.
-    named: [(name, item)], where an item is a card, or a chart made for a card and showing its words."""
+    named: [(name, item)], where an item is a card, or a chart made for a card and showing its words.
+    without: codes that say nothing about this page (a page of words has no chart to look at)."""
     found = []
     for name, item in named:
         card = item if hasattr(item, "checks") else None
@@ -46,15 +45,15 @@ def to_review(named):
             card = getattr(item, "words_of", None)          # a card's chart, put on a page or saved on its own
             if not hasattr(card, "checks") or not (getattr(item, "title", "") or getattr(item, "subtitle", "")):
                 continue
-        lines = [check for check in card.checks or [] if code_of(check) in number_sources.REVIEW_CODES]
+        lines = [check for check in card.checks or [] if code_of(check) in number_sources.REVIEW_CODES and code_of(check) not in without]
         if lines:
             found.append((name, lines))
     return found
 
 
-def review_note(named, workings=False):
+def review_note(named, without=()):
     """The one line printed when a page is saved, or "" when no card on it has anything to review."""
-    found = to_review(named)
+    found = to_review(named, without)
     if not found:
         return ""
 
@@ -63,15 +62,12 @@ def review_note(named, workings=False):
         for line in lines:
             listed = getattr(line, "items", None) or []
             code = code_of(line)
-            said += ([str(n) for n in listed] if code in ("numbers", "percent_unread") else [str(listed[0])] if code == "percentage_points" and listed
+            said += ([str(n) for n in listed] if code in ("numbers", "percent_unread", "currency") and listed else [str(listed[0])] if code == "percentage_points" and listed
                      else [LABELLED.get(code, "averaging rule")])
         return ", ".join(dict.fromkeys(said))
     count = len(found)
-    reviewed = {name for name, _ in found}                  # a chart put on a page alone brings no workings with it, so the
-    if any(name in reviewed and not hasattr(item, "checks") for name, item in named):   # page cannot be said to include them
-        workings = False
     return (f"Review before sharing: {count} card{'s' if count > 1 else ''} on this page {'have' if count > 1 else 'has'} numbers to look at: "
-            + "; ".join(f"{name} ({short(lines)})" for name, lines in found) + ". " + (INCLUDED if workings else OMITTED))
+            + "; ".join(f"{name} ({short(lines)})" for name, lines in found) + ". " + OMITTED)
 
 
 def card_html(card, size=None, chart=None, with_result=False, author=False, show_sources=True):
@@ -79,8 +75,8 @@ def card_html(card, size=None, chart=None, with_result=False, author=False, show
     with_result: the result under the words, closed, so a number pointed at can mark its cells (a card on its own;
     on a dashboard's grid the words still say the row and column).
     author: the notebook view for the person making the card, which also names any number that could not be traced
-    to the result. A published page (saved card, dashboard, narrative, picture) shows only the traced numbers; the
-    untraced ones are listed in its folded workings, and card.checks keeps them all.
+    to the result. A published page (saved card, dashboard, narrative, picture) shows only the traced numbers, and
+    says nothing about the others; card.checks keeps them all.
     show_sources: False leaves the words plain, with no dotted line under the traced numbers."""
     size = card_size(size or card.size)
     labels = LABELS[card.lang]
@@ -147,8 +143,14 @@ def page_source(cards, lang):
     return names.pop() + (f", {LABELS[lang]['as_of']} {dates[-1]}" if dates else "")
 
 
-def workings_html(card):
-    """The workings, one click away: question, plan, query, row counts, checks, chart code and changes."""
+def workings_html(card, author=False, chart=True):
+    """The workings, one click away.
+
+    A page that is given to a reader holds what explains the answer, and only what is listed here: the question, the
+    plan, the query, the row counts, the chart rule and settings, what kinds of information were sent to the model, the
+    source and date of the data, and the model's name. How the card came to be stays with its author: earlier drafts,
+    what was asked of the model along the way, and the review notes. author: the notebook view, which adds those.
+    chart: False for a page that has no charts."""
     labels = LABELS[card.lang]
     parts = [f"<p><strong>{labels['question']}:</strong> {html.escape(card.question)}</p>"]
     if card.outline:
@@ -157,13 +159,13 @@ def workings_html(card):
         parts.append(f"<p><strong>{labels['query']}:</strong></p><pre dir='ltr'>{html.escape(card.sql)}</pre>")
     if card.facts:
         parts.append(f"<p>{html.escape(facts_line(card))}</p>")
-    if card.task:
+    if card.task and chart:
         parts.append(f"<p><strong>{labels['task']}:</strong> <bdi>{html.escape(card.task)}</bdi></p>")
-    if card.checks:
+    if author and card.checks:
         parts.append(f"<p><strong>{labels['checks']}:</strong></p><ul>" + "".join(f"<li dir='ltr'>{html.escape(c)}</li>" for c in card.checks) + "</ul>")
-    if card.chart is not None:
+    if chart and card.chart is not None:
         parts.append(f"<p><strong>{labels['chart']}:</strong></p><pre dir='ltr'>{html.escape(card.chart.code)}</pre>")
-    if card.changes:
+    if author and card.changes:
         parts.append(f"<p><strong>{labels['changes']}:</strong></p><ol dir='ltr'>" +
                      "".join(f"<li><code>{html.escape(json.dumps(c, ensure_ascii=False, default=str))}</code></li>" for c in card.changes) + "</ol>")
     sent = (card.context or {}).get("sent") or {}
@@ -207,7 +209,7 @@ def repr_html(card):
              f"{html.escape(LABELS[card.lang]['as_code'])}:<pre dir='ltr' style='white-space:pre-wrap;font-size:12px;background:#f4f4f4;"
              f"padding:6px 8px;margin:4px 0 0;color:#1A1A1A'>{html.escape(code)}</pre></div>") if code else ""
     return for_notebook(f"<style>{chart_css(style)}{card_css(style)}</style><div class='ar-grid'>{card_html(card, with_result=True, author=True)}</div>"
-                        f"{shown}<div style='max-width:{width:.0f}px'>{workings_html(card)}</div>", style["font"])
+                        f"{shown}<div style='max-width:{width:.0f}px'>{workings_html(card, author=True)}</div>", style["font"])
 
 
 def card_text(card):

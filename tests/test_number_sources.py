@@ -121,7 +121,7 @@ def test_a_published_page_says_nothing_about_unchecked_numbers(cards, tmp_path):
     saved = page.read_text(encoding="utf-8")
     words = saved.split("<p class='ar-text'>")[1].split("</p>")[0]
     assert "ar-review" not in saved and "class='ar-n ar-n-unchecked" not in saved and "15%" in words
-    assert "Review 15%: this value could not be matched to the result." in saved                     # in the folded workings, for anyone who opens them
+    assert "Review 15%" not in saved                                                                  # nor in the folded workings
     assert cards["odd"].checks == ["Review 15%: this value could not be matched to the result."]       # the record is kept as it was
     assert "class='ar-sources'" in saved and "ar-n-checked" in saved
 
@@ -136,7 +136,7 @@ def test_dashboard_marks_traced_numbers_without_a_table_or_a_not_checked_line(ca
 
 def test_narrative_marks_traced_numbers_and_says_nothing_about_the_rest(cards, tmp_path):
     file = tmp_path / "story.html"
-    arrawi.Narrative(title="Flats", cards=[cards["top"], cards["odd"], cards["price"]], file=str(file), charts=True)
+    arrawi.Narrative(title="Flats", cards=[cards["top"], cards["odd"], cards["price"]], file=str(file), show_sources=True, workings=True)
     text = file.read_text(encoding="utf-8")
     assert text.count("class='ar-sources'") == 3 and "ar-n-checked" in text
     assert "ar-review" not in text and "راجع" not in text and "class='ar-n ar-n-unchecked" not in text

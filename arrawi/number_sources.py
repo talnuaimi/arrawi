@@ -38,6 +38,7 @@ WORDS = {
            "not_checked": "راجع {n}: تعذّرت مطابقة هذه القيمة مع نتيجة الحساب.",
            "numbers": "راجع {numbers}: تعذّرت مطابقة هذه القيمة مع نتيجة الحساب.", "numbers_many": "راجع {numbers}: تعذّرت مطابقة هذه القيم مع نتيجة الحساب.",
            "percent_unread": "راجع تنسيق النسبة المئوية ({numbers}): تعذّر تحديد كيف تمثّل هذه النتيجة نسبة مئوية.",
+           "currency": "راجع العملة {numbers}: لا تذكرها البيانات.",
            "chart_measure": "راجع الرسم: يعرض الآن {now}، والنص كُتب عندما كان يعرض {before}.",
            "averaging_rule": "راجع طريقة حساب المتوسط في {name}: يقسم الحساب على كل الصفوف التي يأخذها، ومنها {empty} من {rows} لا تتوفر فيها قيمة للعمود {column}.",
            "averaging_maybe": "راجع طريقة حساب المتوسط في {name}: يقسم الحساب على كل الصفوف التي يأخذها، سواء توفرت فيها قيمة للعمود {column} أم لا.",
@@ -358,7 +359,7 @@ def _find_in_text(text_html, written, start):
     return best
 
 
-REVIEW_CODES = ("numbers", "percent_unread", "percentage_points", "averaging_rule", "chart_measure")
+REVIEW_CODES = ("numbers", "percent_unread", "percentage_points", "averaging_rule", "chart_measure", "currency")
 _TEXT_SAYS = re.compile(re.escape(TEXT_SAYS).replace(r"\{said\}", "(?P<said>.+?)").replace(r"\{calculated\}", "(?P<calculated>.+?)")
                         .replace(r"\{column\}", "(?P<column>.+)") + "$")   # the checks said under the words, in the author's view
 
@@ -392,7 +393,7 @@ def review_lines(card):
         elif arabic and code == "numbers" and _TEXT_SAYS.match(str(check)):      # the one sentence, from its own parts
             parts = {k: f"<bdi dir='ltr'>{html.escape(v)}</bdi>" for k, v in _TEXT_SAYS.match(str(check)).groupdict().items()}
             lines.append(arabic["text_says"].format(**parts))
-        elif arabic and code in ("numbers", "percent_unread"):
+        elif arabic and code in ("numbers", "percent_unread", "currency"):
             numbers = listed if listed is not None else [n.strip() for n in check.partition(": ")[2].rstrip(".").split(", ") if n.strip()]
             shown = "، ".join(f"<bdi dir='ltr'>{html.escape(str(n))}</bdi>" for n in numbers)
             lines.append(arabic["numbers_many" if code == "numbers" and len(numbers) > 1 else code].format(numbers=shown))

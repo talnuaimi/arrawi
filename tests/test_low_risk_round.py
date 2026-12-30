@@ -240,5 +240,5 @@ def test_a_page_can_be_made_without_writing_a_file_and_saved_later(tmp_path, mon
     assert board.save("board.html") == "board.html" and story.save("story.html") == "story.html"
     assert sorted(os.listdir(tmp_path)) == ["board.html", "story.html"]
     assert "<!DOCTYPE html>" in open("board.html", encoding="utf-8").read()
-    arrawi.Dashboard(title="Sales", layout="A", cards={"A": card})       # the default still writes its page
-    assert "dashboard.html" in os.listdir(tmp_path)
+    arrawi.Dashboard(title="Sales", layout="A", cards={"A": card})       # left out, nothing is written either
+    assert sorted(os.listdir(tmp_path)) == ["board.html", "story.html"]

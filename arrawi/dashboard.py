@@ -36,7 +36,7 @@ class TextCard:
     def __init__(self, text, lang=None):
         self.text = str(text)
         from .card import _language
-        self.lang = _language(lang) or language_of(plain(self.text)) or "en"
+        self.lang = _language(lang, "lang") or language_of(plain(self.text)) or "en"
 
     def html(self, size=(1, 1)):
         direction = "rtl" if self.lang == "ar" else "ltr"
@@ -128,14 +128,60 @@ def web_page_name(file, what):
                             "For a picture of one card use card.save(\"card.png\").")
 
 
+def page_file(file, what):
+    """The file a page is to be written to, looked at before anything is made or any model is called: None, or a name
+    that ends in .html in a folder that is there."""
+    if file is None:
+        return None
+    if not isinstance(file, (str, os.PathLike)) or not str(file).strip():
+        raise ArrawiProblem(f"file={file!r} is not a file name. Use file=\"{what}.html\" to save the page as it is made, "
+                            f"or leave file= out and save it later with .save(\"{what}.html\").")
+    web_page_name(file, what)
+    folder = os.path.dirname(os.path.abspath(str(file)))
+    if not os.path.isdir(folder):
+        raise ArrawiProblem(f"there is no folder {folder} to save into.")
+    return file
+
+
+def page_language(lang):
+    """A page's lang=, in the same words as answer_in=: "ar", "Arabic", "en", "English"."""
+    from .card import _language
+    return _language(lang, "lang") or "en"
+
+
+def finish_page(page, file, what, example):
+    """A page was made: written to file when a file was named, otherwise said to be unsaved, with what to look at."""
+    page.file = None
+    if file is not None:
+        page.save(file)
+        return
+    print(f"Not saved. Use .save(\"{example}.html\") to write the page.")
+    page.review(say=True)
+
+
+def write_page(page, file, what, content):
+    """The one way a page is written: the name is looked at and the review note worked out before the file is touched, so
+    a page is written whole or not at all, and page.file is the last file that really was written."""
+    if file is None:
+        raise ArrawiProblem(f"save() needs a file name, such as .save(\"{what}.html\").")
+    file = page_file(file, what)
+    content, note = content(), page.review()
+    files.write(file, content)                               # all of the page or none of it: see arrawi/files.py
+    page.file = file
+    print(f"{what.capitalize()} written to {file}.")
+    if note:
+        print(note)
+    return file
+
+
 class Dashboard:
-    """A page of cards on a grid of letters. Writes the HTML file when it is made, and shows itself in a notebook.
+    """A page of cards on a grid of letters. It shows itself in a notebook; dashboard.save("flats.html") writes the file.
 
     title, subtitle   the one thing the page says, and one line under it
     source            the source line at the bottom (left out: the source= you gave the Table, with the date of the data)
     layout            the page drawn as letters, three to a row; the same letter repeated is one bigger card
     cards             which card each letter is: {"A": card, "B": arrawi.TextCard("..."), ...}; a plain string becomes a TextCard
-    file              the HTML file to write (None: do not write a file)
+    file              left out, nothing is saved until you call save(); a name such as "flats.html" saves the page as it is made
     lang              "en" or "ar"; left out, the language of the cards
     style             your own style file (see arrawi/charts/chart_style.yaml), or a few of its lines: style={"font": "Arial"}
     colour            one colour for the bars, lines and points of every chart on the page, such as "teal" or "#0072B2"
@@ -152,11 +198,12 @@ class Dashboard:
     dashboard.review() gives the same note at any time. A dashboard leaves these author notes off the page.
     """
 
-    def __init__(self, title="", subtitle="", source="", layout=None, cards=None, file="dashboard.html", lang=None, style=None,
+    def __init__(self, title="", subtitle="", source="", layout=None, cards=None, file=None, lang=None, style=None,
                  colour=None, highlight_colour=None, colours=None, compact=None, show_sources=True):
         if not isinstance(show_sources, bool):
             raise ArrawiProblem(f"show_sources={show_sources!r} is not understood. Use show_sources=True or show_sources=False.")
         self.show_sources = show_sources
+        file = page_file(file, "dashboard")
         if layout is None or not isinstance(cards, dict) or not cards:
             raise ArrawiProblem("Dashboard needs layout= (the page drawn as letters) and cards= (which card each letter is), "
                                 "for example cards={\"A\": card_a, \"B\": card_b}.")
@@ -179,20 +226,14 @@ class Dashboard:
             found = [getattr(c, "lang", None) or getattr(getattr(c, "plan", None), "lang", None) for c in self.cards.values()]
             found = [f for f in found if f]
             lang = language_of(f"{title} {subtitle}") or (max(set(found), key=found.count) if found else "en")
-        self.lang = "ar" if lang == "ar" else "en"
+        self.lang = page_language(lang)
         if not source:                                      # no source line given: the cards' own named source, if they agree
             from .card_page import page_source
             self.source = page_source([c for c in self.cards.values() if isinstance(c, Card)], self.lang)
-        self.file = file
         self.problems = []
-        if file:
-            self.save(file)
-            message = f"Dashboard written to {file}."
-            if self.unused:
-                message += f" Not on the page, because the layout does not use them: {', '.join(self.unused)}."
-            print(message)
-        else:
-            self.review(say=True)                           # no file yet: said now, and again whenever the page is saved
+        if self.unused:
+            print(f"Not on the page, because the layout does not use them: {', '.join(self.unused)}.")
+        finish_page(self, file, "dashboard", "dashboard")
 
     def review(self, say=False):
         """What to look at before the page is shared: the cards on it, as they are now, whose numbers have a review
@@ -200,7 +241,7 @@ class Dashboard:
         dashboard.note; say=True prints it. Hiding the dotted lines (show_sources=False) changes nothing here."""
         from .card_page import review_note
         self.note = review_note([(f"{letter} \"{plain(item.title)}\"" if getattr(item, "title", "") else letter, item)
-                                 for letter, item in self.cards.items() if letter in self.boxes], workings=False)
+                                 for letter, item in self.cards.items() if letter in self.boxes])
         if say and self.note:
             print(self.note)
         return self.note
@@ -239,14 +280,14 @@ class Dashboard:
                 f".ar-dash-source {{ font-size: 12px; color: {style['muted_colour']}; margin: 14px 0 0 0; }}\n")
 
     def save(self, file):
-        web_page_name(file, "dashboard")
-        page = (f"<!DOCTYPE html><html lang='{self.lang}' dir='{'rtl' if self.lang == 'ar' else 'ltr'}'><head><meta charset='utf-8'>"
+        """Write the page to an .html file. Returns the name; dashboard.file is the last file written."""
+        return write_page(self, file, "dashboard", self._page)
+
+    def _page(self):
+        return (f"<!DOCTYPE html><html lang='{self.lang}' dir='{'rtl' if self.lang == 'ar' else 'ltr'}'><head><meta charset='utf-8'>"
                 f"<meta name='viewport' content='width=device-width, initial-scale=1'><title>{html.escape(self.title or 'Dashboard')}</title>"
                 f"<style>{font_faces()}\nbody {{ margin: 0 16px; background: #F7F8F7; }}{self._css()}</style></head>"
                 f"<body>{self.html()}</body></html>")
-        files.write(file, page)                              # all of the page or none of it: see arrawi/files.py
-        self.review(say=True)                                # said at every save, from the cards on the page now
-        return file
 
     def _repr_html_(self):
         from .charts.page import for_notebook

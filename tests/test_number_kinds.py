@@ -375,14 +375,10 @@ def test_a_charts_own_file_keeps_the_review_of_the_words_it_shows(tmp_path, caps
     assert "checks" not in json.load(open(tmp_path / "chart.json", encoding="utf-8")) and "review" not in json.load(open(tmp_path / "chart.json", encoding="utf-8"))
 
 
-def test_a_page_says_workings_are_included_only_when_every_reviewed_item_brings_them(tmp_path):
+def test_a_page_never_says_its_notes_are_on_it():
     wrong = ask("SELECT AVG(rate) AS r FROM t", "It was 77%.")
-    def note(cards):
-        return arrawi.Narrative(title="x", cards=cards, charts=True, workings=True, file=None).review()
-    assert "included in the workings" in note([wrong])
-    for cards in ([wrong.chart], [wrong, wrong.chart]):
-        said = note(cards)
-        assert "77%" in said and "are omitted" in said and "included in the workings" not in said
+    said = arrawi.Narrative(title="x", cards=[wrong], workings=True, file=None).review()
+    assert "77%" in said and "are omitted" in said
 
 
 def test_a_scatter_keeps_each_axis_its_own_unit_on_the_first_draw_as_after_a_load():

@@ -194,7 +194,7 @@ def test_the_notebook_says_the_same_sentences_and_no_more(tmp_path):
     assert "ar-review" not in clean._repr_html_()                                 # a number that was checked gets no warning
     card.save(str(tmp_path / "card.html"))
     saved = (tmp_path / "card.html").read_text(encoding="utf-8")
-    assert "ar-review" not in saved and "Review 57%: this value could not be matched to the result." in saved   # there in the workings
+    assert "ar-review" not in saved and "Review 57%" not in saved                # the author's, never in a page
 
 
 def test_arabic_review_lines_are_written_from_the_same_record():
@@ -236,18 +236,16 @@ def test_the_note_says_truly_what_the_page_shows(tmp_path, capsys):
     layouts = [(arrawi.Dashboard(title="R", layout="A A A", cards={"A": wrong}, file=str(tmp_path / "a.html")), False),
                (arrawi.Dashboard(title="R", layout="A A A", cards={"A": wrong}, file=str(tmp_path / "b.html"), show_sources=False), False),
                (arrawi.Narrative(title="R", cards=[wrong], file=str(tmp_path / "c.html")), False),
-               (arrawi.Narrative(title="R", cards=[wrong], file=str(tmp_path / "d.html"), workings=True), True),
-               (arrawi.Narrative(title="R", cards=[wrong], file=str(tmp_path / "e.html"), charts=True), True),
-               (arrawi.Narrative(title="R", cards=[wrong], file=str(tmp_path / "f.html"), charts=True, workings=False), False)]
+               (arrawi.Narrative(title="R", cards=[wrong], file=str(tmp_path / "d.html"), workings=True), False)]
     capsys.readouterr()
-    for page, has_workings in layouts:
+    for page, on_page in layouts:
         written = open(page.file, encoding="utf-8").read()
-        assert (line in written) is has_workings, page.file                       # what the page really holds ...
+        assert (line in written) is on_page, page.file                       # what the page really holds ...
         assert "77%" in page.note                                                 # (hiding the dotted lines hides no review)
-        assert ("included in the workings" in page.note) is has_workings and ("omitted from this reader layout" in page.note) is not has_workings
+        assert "omitted from this reader layout" in page.note
         assert "Only you" not in page.note and "not told" not in page.note        # ... and no promise about who sees what
     wrong.save(str(tmp_path / "card.html"))
-    assert "included in the workings" in capsys.readouterr().out and line in (tmp_path / "card.html").read_text(encoding="utf-8")
+    assert "omitted from this reader layout" in capsys.readouterr().out and line not in (tmp_path / "card.html").read_text(encoding="utf-8")
     wrong.save(str(tmp_path / "card.svg"))
     assert "omitted from this reader layout" in capsys.readouterr().out
     wrong.save(str(tmp_path / "card.json"))

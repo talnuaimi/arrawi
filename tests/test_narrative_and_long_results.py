@@ -199,10 +199,6 @@ def test_a_reworded_text_may_not_leave_its_number_to_a_title_nobody_sees():
     assert "B sold 20 and A sold 10." in kept.text
     assert any("kept its own words" in check for check in kept.changes[-1]["checks"])
 
-    with_charts = arrawi.Narrative(title="Sales by city", cards=list(story.cards), file=None, charts=True)
-    arrawi.use(model=fixed(narrator=leaning))                             # titles are shown there, so the text may lean on them
-    assert with_charts.reword(file=None).changes[-1]["checks"] == []
-
 
 def test_the_opening_may_repeat_the_year_in_the_narratives_title():
     story = _story()
@@ -220,8 +216,6 @@ def test_show_sources_marks_the_numbers_on_the_page_of_words():
     page = marked.html()
     assert page.count("class='ar-n ") == 2 and "<h2>" not in page and "ar-figure" not in page
     assert marked.text == arrawi.Narrative(title="Sales by city", cards=list(story.cards), file=None).text
-    full = arrawi.Narrative(title="Sales by city", cards=list(story.cards), file=None, charts=True, show_sources=False)
-    assert "class='ar-n " not in full.html()
     with pytest.raises(ArrawiProblem, match="show_sources"):
         arrawi.Narrative(title="Sales by city", cards=list(story.cards), file=None, show_sources="yes")
 
