@@ -33,6 +33,9 @@ OMITTED = "Author review notes are omitted from this reader layout; see each car
 INCLUDED = "Calculation details and review notes are included in the workings."
 
 
+LABELLED = {"chart_measure": "the chart shows another number than the words"}      # how the note names a line that lists no number
+
+
 def to_review(named):
     """[(what the card is called, [its review lines])] for the cards with something about their numbers to look at.
     named: [(name, item)], where an item is a card, or a chart made for a card and showing its words."""
@@ -61,7 +64,7 @@ def review_note(named, workings=False):
             listed = getattr(line, "items", None) or []
             code = code_of(line)
             said += ([str(n) for n in listed] if code in ("numbers", "percent_unread") else [str(listed[0])] if code == "percentage_points" and listed
-                     else ["averaging rule"])
+                     else [LABELLED.get(code, "averaging rule")])
         return ", ".join(dict.fromkeys(said))
     count = len(found)
     reviewed = {name for name, _ in found}                  # a chart put on a page alone brings no workings with it, so the

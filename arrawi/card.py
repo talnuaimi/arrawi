@@ -334,6 +334,7 @@ class Card:
         change = {"redraw": {"prompt": prompt, "options": options} if prompt is not None else options, "code": new_chart.code}
         card = card._next(change) if card is not None else self._next(change)
         card.chart = new_chart
+        card_chart.note_measure(card, chart)
         card.log += records
         return card
 
@@ -353,7 +354,7 @@ class Card:
         if own:
             for name, value in own.items():
                 setattr(card, name, str(value))
-            card.checks = [c for c in card.checks if code_of(c) not in ("numbers", "percent_unread", "percentage_points", "length")]
+            card.checks = [c for c in card.checks if code_of(c) not in ("numbers", "percent_unread", "percentage_points", "length", "chart_measure")]
             card.checks += [p for p in card._word_problems() if code_of(p) in ("numbers", "percent_unread", "percentage_points")]
             if card.status == "failed" and card.failed_step == "words" and "text" in own and markup.plain(card.text).strip():
                 card.status, card.failed_step, card.reason = "answered", None, ""     # the model's words failed; your text completes the card

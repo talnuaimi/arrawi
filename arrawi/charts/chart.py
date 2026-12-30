@@ -8,6 +8,7 @@ import pandas as pd
 
 from .. import files
 from . import language, render
+from .carry import carried, turned
 from .colours import NAMES, TOO_PALE, chosen_style, colour_choice, colour_value, contrast, same
 from .columns import clean_dates, column_types, looks_like_years
 from .direction import Direction
@@ -325,9 +326,13 @@ class Chart:
         if "chart_type" in options:
             new_type = chart_name(options["chart_type"])
             if new_type != self.plan.chart_type:
+                taken_over = carried(self.plan, new_type, self.table, self.kinds, options)
                 for role in ("x", "y", "value", "start", "finish", "bubble_size", "point_labels"):
                     if role not in options:
-                        values[role] = None
+                        values[role] = taken_over.get(role)
+                if turned(self.plan, new_type):                         # each axis keeps the name written beside it
+                    values["x_title"], values["y_title"] = values.get("y_title"), values.get("x_title")
+                    given = [{"x_title": "y_title", "y_title": "x_title"}.get(name, name) for name in given]
                 kept = []
                 for name in given:                                      # options that do not fit the new chart are dropped
                     if name in ACCEPTS[new_type] or name in ("x", "y"):
@@ -341,6 +346,8 @@ class Chart:
                 for name in ("breakdown", "panels"):
                     if name not in ACCEPTS[new_type]:
                         values[name] = None
+                if "breakdown" in taken_over:
+                    values["breakdown"] = taken_over["breakdown"]
             options = {**options, "chart_type": new_type}
         for name, value in options.items():
             values[name] = value
@@ -355,11 +362,11 @@ class Chart:
         except ChartProblem:
             # An option kept from the chart before (such as a highlight Arrawi chose) never stops the chart you asked for:
             # if the chart works without the options you did not set in this call, they are left out and the note says so.
-            carried = [n for n in given if n not in options and n not in ROLES and n not in ("x", "y", "size", "lang")]
-            if not carried:
+            kept_on = [n for n in given if n not in options and n not in ROLES and n not in ("x", "y", "size", "lang")]
+            if not kept_on:
                 raise
             chart = None
-            for dropped in [[n] for n in carried] + [carried]:          # leave out as little as possible
+            for dropped in [[n] for n in kept_on] + [kept_on]:          # leave out as little as possible
                 trial = {**values, **{n: Plan.__dataclass_fields__[n].default for n in dropped}, "given": [g for g in given if g not in dropped]}
                 try:
                     chart = Chart(self.table, Plan.from_dict(trial), kinds=self.kinds, documentation=self.documentation,

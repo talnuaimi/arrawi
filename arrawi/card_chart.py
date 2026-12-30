@@ -6,9 +6,10 @@ import re
 import pandas as pd
 
 from . import markup, quantity
-from .checks import Check, currencies_in, numbers_in
+from .checks import Check, code_of, currencies_in, numbers_in
 from .words import WORDS
 from .charts import draw
+from .charts.carry import measures
 from .kinds import for_chart
 from .charts.layout import card_size
 from .charts.plan import ChartProblem
@@ -130,6 +131,20 @@ def with_percent(card, chart, proposed=False):
     if any(own):
         unit = own[0] if all(own) and len(set(own)) == 1 else None
     return chart.copy(unit=unit) if again or chart.plan.unit != unit else chart
+
+
+def note_measure(card, before):
+    """A line for the author when a redraw put another number column on the chart than the one it showed when the words
+    were written ("AED 3,000 in revenue" beside a chart of sales). Taken away when the chart shows that column again.
+    The words stay as they are: only you know which of the two you meant."""
+    earlier = next((line for line in card.checks if code_of(line) == "chart_measure"), None)
+    listed = getattr(earlier, "items", None)
+    written_for = list(listed[1]) if listed and len(listed) == 2 else measures(before.plan, before.kinds)
+    card.checks = [line for line in card.checks if code_of(line) != "chart_measure"]
+    now = measures(card.chart.plan, card.chart.kinds)
+    if now and written_for and not set(now) & set(written_for) and (card.title or card.subtitle or card.text):
+        card.checks = card.checks + [Check("chart_measure", f"Review the chart: it now shows {', '.join(now)}, and the words were written when it "
+                                                            f"showed {', '.join(written_for)}.", [now, written_for])]
 
 
 def _own_units(card):
