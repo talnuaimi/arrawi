@@ -15,6 +15,7 @@ import os
 import re
 import time
 
+import numpy as np
 import pandas as pd
 
 from . import __version__, card_chart, card_page, files, guard, markup, quantity, steps
@@ -77,6 +78,27 @@ def _words(max_words):
     return words
 
 
+def _switch(name, value):
+    """documentation= and stats= are on or off: True or False, also as numpy and pandas write them. Text is refused before
+    any model is called: "False" in quotes is not False, and nobody would see that it was read as yes."""
+    if isinstance(value, (bool, np.bool_)):
+        return bool(value)
+    raise ArrawiProblem(f"{name}= takes True or False, not {value!r}." + (" Write it without quotes." if isinstance(value, str) else ""))
+
+
+def _documentation_wanted(card):
+    """Whether the person wanted the documentation sent, whatever there was to send at the time. A card saved before
+    this was kept says it another way: when its table had no documentation then, nobody switched it off."""
+    asked = card.context.get("documentation_asked")
+    if asked is None:
+        asked = card.context.get("documentation", True) or (card.data or {}).get("documentation") in (None, "none")
+    return bool(asked)
+
+
+def _documentation_there(table):
+    return bool(table.documentation or getattr(table, "row_line", None))
+
+
 def _whole(value):
     try:
         number = int(value)
@@ -113,14 +135,15 @@ def ask(table, question, *, sql=None, answer_in=None, asked_in=None, documentati
                             "table.ask(\"Average price by sale type\", sql=\"SELECT ...\").")
     if sql is not None and not str(sql).strip():
         raise ArrawiProblem("sql= is empty. Give a SELECT query, or leave sql= out and the model writes one.")
+    documentation, stats = _switch("documentation", documentation), _switch("stats", stats)
     _need_open(table, "ask")
     asked = _language(asked_in) or language_of(question, list(table.columns) + table.known_names()) or "en"
     own = {"model": model} if model is not None else {}
     with using(chosen(getattr(table, "own_settings", None), own)):       # the settings of this ask, taken once for all its steps
         card = Card(question=str(question).strip(), table=table, asked_in=asked, answer_in=_language(answer_in) or asked,
                     asked_in_given=asked_in is not None, answer_in_given=answer_in is not None, size=card_size(size),
-                    words=_words(max_words), context={"documentation": bool(documentation) and bool(table.documentation or getattr(table, "row_line", None)),
-                                                      "stats": bool(stats)})
+                    words=_words(max_words), context={"documentation": documentation and _documentation_there(table),
+                                                      "stats": stats, "documentation_asked": documentation})
         card.own_settings = own
         if sql is not None:
             card._run_own_query(str(sql))
@@ -279,7 +302,8 @@ class Card:
 
     @_own_settings
     def requery(self, prompt=None, sql=None):
-        """A new query for the same question: in words (prompt=, 2 model calls) or your own SQL (sql=, 1 model call)."""
+        """A new query for the same question: in words (prompt=, 2 model calls) or your own SQL (sql=, 1 model call).
+        It uses the documentation the table has now, unless the question was asked with documentation=False."""
         if (prompt is None) == (sql is None):
             raise ArrawiProblem("requery takes one of prompt= (a correction in words) or sql= (your own query).")
         self._need_table("requery")
@@ -290,6 +314,8 @@ class Card:
         card.highlight = card.unit = None
         card.percentages = card.currencies = card.currencies_sent = None    # the new result is read from the table it came from
         card.told = None
+        wanted = _documentation_wanted(self)                 # the documentation the table has now, unless you switched it off
+        card.context.update(documentation=wanted and _documentation_there(self.source), documentation_asked=wanted)
         card.facts, card.context["sent"] = {}, {}            # the row counts and what the models were sent belong to the
         card._data_now()                                     # old attempt: the new card holds only its own
         if prompt is not None:

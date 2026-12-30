@@ -264,7 +264,9 @@ class Table:
 
     # ------------------------------------------------------------------------------------------------------------------
     def document(self, documentation):
-        """Add or replace the documentation. Says which documented columns are not in the data."""
+        """Give the table its documentation. It replaces what was there before: a second call does not add to the first.
+        Says which documented columns are not in the data. Questions asked from now on use it, and so does
+        card.requery(...) on a card made earlier; the words of that earlier card stay as they were."""
         draft = isinstance(documentation, pd.DataFrame) and documentation.attrs.get("arrawi_draft")
         from .shape import each_row, table_line
         self.row_line, self.documentation = table_line(read_documentation(documentation, self.columns), self.columns)
