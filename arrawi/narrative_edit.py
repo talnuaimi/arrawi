@@ -25,8 +25,10 @@ from .checks import Check, _numbers_at, _years_said, code_of, currencies_in, nor
 from .dashboard import TextCard, page_file
 from .kinds import FIRST_YEAR, LAST_YEAR
 from .model import ArrawiProblem
+from .words import WORDS
 from .steps import data_says, missing_numbers, told
 
+MONTHS = WORDS["months"]["en_short"]
 NOT_CHECKED = "Not checked: this narrative has no results."
 OWN_NOW = ("The words are now your own: they are no longer tied to the results they came from. "
            "To change one card and keep it tied to its result, use story.edit(cards=[...]).")
@@ -132,12 +134,16 @@ def _stands_in(item, text):
     return re.search(rf"(?<![\d.,]){re.escape(item)}(?!\d|[.,]\d)", text) is not None
 
 
+# A year by itself, as a heading ends: "2026", "Flats in Dubai, 2026", "Aug 2026".
+_HEADING_YEAR = re.compile(r"(?:^|[,،:(]\s*|\b(?:" + "|".join(MONTHS) + r")\.?\s+)((?:19|20)\d\d)\)?[.]?\s*$", re.I)
+
+
 def _holds_years(card):
     """Whether a result has anything written like a year, in a number, a date or a text."""
     known = told(card) or {}
     if any(known.get(key) for key in ("years", "year_columns", "date_spans")):
         return True
-    return any(re.search(r"(?<!\d)(19|20)\d\d(?!\d)", str(value)) for column in card.result.columns
+    return any(re.search(r"(?<![\d.,])(19|20)\d\d(?!\d|[.,]\d)", str(value)) for column in card.result.columns
                for value in [column, *card.result[column].dropna().unique()[:2000]])
 
 
@@ -189,6 +195,7 @@ def check_sentence(sentence, cards):
     dates = set()                                            # "August to October 2026" over results that hold no years at all: nothing to check with
     if not any(_holds_years(card) for card in cards):
         dates = {numbers[i]["written"] for i in _years_said(numbers, set(range(FIRST_YEAR, LAST_YEAR + 1)))}
+        dates |= set(_HEADING_YEAR.findall(normalise_digits(sentence)))
     nowhere = list(dict.fromkeys(n["written"] for n in numbers if n["written"] not in dates and all(n["written"] in misses for misses in missing)))
     says = [data_says(card) for card in cards]
     named = [set().union(*currencies_in(text).values()) for text in says]

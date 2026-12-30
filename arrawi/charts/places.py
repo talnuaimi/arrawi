@@ -84,30 +84,33 @@ def _loose(name, city_word=False):
 
 @functools.lru_cache(maxsize=1)
 def cities():
-    """(every city, {a name as it is compared: its cities}, the same for the looser reading of a name)."""
+    """(every city, {a name as it is compared: its cities}, the same for the looser reading of a name, the same for the
+    names of large cities in other European languages)."""
     with open(os.path.join(HERE, "cities.json"), encoding="utf-8") as file:
         listed = json.load(file)["cities"]
     for entry in words.WORDS.get("cities_added") or ():
         listed.append([entry["name"], entry["name_ar"], entry["country"], entry["longitude"], entry["latitude"], entry.get("people", 0),
-                       entry.get("names") or []])
-    every, exact, loose = [], {}, {}
+                       entry.get("names") or [], []])
+    every, exact, loose, translated = [], {}, {}, {}
 
     def add(name, city):
         for index, key in ((exact, _exact(name)), (loose, _loose(name))):
             if key and city not in index.setdefault(key, []):
                 index[key].append(city)
-    for name, name_ar, country, lon, lat, people, others in listed:
+    for name, name_ar, country, lon, lat, people, others, abroad in listed:
         city = City(name, name_ar, country, float(lon), float(lat), people)
         every.append(city)
         for known in (name, name_ar, *others):
             add(known, city)
+        for known in abroad:
+            translated.setdefault(_exact(known), []).append(city)
     for known, others in (words.WORDS.get("city_other_names") or {}).items():
         if _exact(known) not in exact:                       # a name no city has: nothing to add it to
             continue
         city = max(exact[_exact(known)], key=lambda c: c.people)
         for name in others:
             add(name, city)
-    return every, exact, loose
+    return every, exact, loose, translated
 
 
 def _best(found):
@@ -123,8 +126,9 @@ def find_city(name, country=None):
     parts = [part.strip() for part in re.split(r"[,،()]| [-–] ", name) if part.strip()]
     if len(parts) > 1 and country_of(parts[-1]):             # "London, Canada"
         name, country = ", ".join(parts[:-1]), country_of(parts[-1])
-    _, exact, loose = cities()
-    for index, key in ((exact, _exact(name)), (loose, _loose(name)), (loose, _loose(name, city_word=True))):
+    _, exact, loose, translated = cities()
+    for index, key in ((exact, _exact(name)), (loose, _loose(name)), (loose, _loose(name, city_word=True)),
+                       (translated, _exact(name))):                    # last: Augusta is in Georgia, though Augsburg is Augusta in Italian
         found = [city for city in index.get(key, []) if country is None or city.country == country]
         if found:
             return _best(found)

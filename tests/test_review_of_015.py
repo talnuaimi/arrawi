@@ -73,6 +73,8 @@ def test_a_number_inside_another_is_not_the_number():
 def test_a_year_in_a_heading_is_not_questioned_when_the_results_hold_no_dates():
     story = arrawi.Narrative(cards=[card()])
     assert story.edit(subtitle="August to October 2026").checks == []
+    for heading in ("2026", "Flats in Dubai, 2026", "Aug 2026", "In 2026"):
+        assert story.edit(subtitle=heading).checks == [], heading
     assert story.edit(subtitle="2,026 flats").checks and story.edit(subtitle="AED 2026").checks and story.edit(subtitle="999 flats").checks
 
 

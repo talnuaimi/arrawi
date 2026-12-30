@@ -41,10 +41,11 @@ WRONG = {"Tampico": True, "El Mansura": False, "Cuttack": True, "Oujda": True, "
          "Sakhon Nakhon": False, "Padangpanjang": False, "Aldama": True, "Ingeniero Guillermo N. Juarez": True, "Quissico": True}
 NOT_THERE = {("Nakhodka", "Yamal-Nenets"), ("Vila Velha", "Amapi"), ("Al Hillah", "Ar Riyad"), ("Mazatlán", "Sonora"), ("Crato", "Amazonas"),
              ("Kansas City", "Kansas")}
-SMALL = {("Cadiz", "Negros Occidental"), ("Santa Ana", "El Beni"), ("Escuintla", "Chiapas"), ("Noginsk", "Evenk")}
+SMALL = {("Cadiz", "Negros Occidental"), ("Santa Ana", "El Beni"), ("Escuintla", "Chiapas"), ("Noginsk", "Evenk"),
+         ("Columbia", "Missouri"), ("Suzhou", "Anhui")}
 RENAMED = {("Niamey", "Maradi"): "Maradi", ("Jianmen", "Hubei"): "Tianmen"}            # the source has the name of another city there
 LANGUAGES = ("NAME_DE", "NAME_ES", "NAME_FR", "NAME_IT", "NAME_NL", "NAME_PL", "NAME_PT", "NAME_TR")       # Roma, München, Sevilla
-LARGE = 200_000                                              # their names in these languages are kept for cities of this many people
+LARGE = 200_000                                              # their names in these languages are kept apart, for cities of this many people
 
 
 def main(path):
@@ -58,9 +59,9 @@ def main(path):
     for place in places:
         first_names.setdefault(plain(place["NAME"]), []).append(place)
 
-    def another_city(name, place):
-        """Whether the name is the first name of a different city of the same country, or of one close by."""
-        return any(other is not place and (other["ADM0_A3"] == place["ADM0_A3"] or abs(other["LONGITUDE"] - place["LONGITUDE"])
+    def another_city(name, place, larger=False):
+        """Whether the name is the first name of a different city of the same country, or of one close by. larger: a larger one."""
+        return any(other is not place and (not larger or other["POP_MAX"] > place["POP_MAX"]) and (other["ADM0_A3"] == place["ADM0_A3"] or abs(other["LONGITUDE"] - place["LONGITUDE"])
                                            + abs(other["LATITUDE"] - place["LATITUDE"]) < 3) for other in first_names.get(plain(name), ()))
     cities, kept = [], {}
     for place in sorted(places, key=lambda place: -place["POP_MAX"]):
@@ -75,25 +76,24 @@ def main(path):
         code = place["ADM0_A3"] if place["ADM0_A3"] in codes else by_name.get(place["ADM0NAME"], place["ADM0_A3"])
         english = (place.get("NAME_EN") or own).strip() if trusted is None else own
         arabic = (place.get("NAME_AR") or "").strip() if trusted is not False else ""
-        if plain(english) != plain(own) and another_city(english, place):
+        if plain(english) != plain(own) and another_city(english, place, larger=True):
             english = own
         found = [own] + ([] if at in RENAMED else [place.get("NAMEASCII")])
         for field in ("NAMEPAR", "NAMEALT"):
             found += [name for name in re.split(r"[|,()]", str(place.get(field) or "")) if not re.search(r"formerly|\d", name, re.I)
                       and plain(name) != plain(place["ADM1NAME"])]          # "Columbus, Ohio": Ohio is not its name
-        if trusted is None and place["POP_MAX"] >= LARGE:
-            found += [place.get(field) for field in LANGUAGES]
-        others = []
-        for name in found:
+        abroad = [place.get(field) for field in LANGUAGES] if trusted is None and place["POP_MAX"] >= LARGE else []
+        others, translated = [], []
+        for name, kept_in in [(name, others) for name in found] + [(name, translated) for name in abroad]:
             name = str(name or "").strip()
-            if len(name) < 3 or plain(name) in {plain(english), *map(plain, others)} or plain(name) != plain(own) and another_city(name, place):
+            if len(name) < 3 or plain(name) in {plain(english), *map(plain, others + translated)} or plain(name) != plain(own) and another_city(name, place):
                 continue
-            others.append(name)
+            kept_in.append(name)
         spot = (code, plain(own))
         if any(abs(place["LONGITUDE"] - lon) < 1 and abs(place["LATITUDE"] - lat) < 1 for lon, lat in kept.get(spot, ())):
             continue                                         # the same city a second time
         kept.setdefault(spot, []).append((place["LONGITUDE"], place["LATITUDE"]))
-        cities.append([english, arabic, code, round(place["LONGITUDE"], 2), round(place["LATITUDE"], 2), 0 if at in SMALL else max(0, int(place["POP_MAX"])), others])
+        cities.append([english, arabic, code, round(place["LONGITUDE"], 2), round(place["LATITUDE"], 2), 0 if at in SMALL else max(0, int(place["POP_MAX"])), others, translated])
     cities.sort(key=lambda city: (-city[5], city[2], city[0]))
     out = os.path.join(CHARTS, "cities.json")
     with open(out, "w", encoding="utf-8") as file:

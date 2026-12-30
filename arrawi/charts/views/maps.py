@@ -54,7 +54,8 @@ def _find(plan, table, kinds, canvas):
     Returns "dots", "cities" or "countries", and the column of countries: it says which city is meant."""
     held = {column: _held(canvas, table, column) for column in table.columns}
     if "C" in (kinds.get(plan.x), kinds.get(plan.y)) and plan.x is not None:       # the column of places given as x, or a number beside it
-        plan.y, other = (plan.x, plan.y) if kinds.get(plan.x) == "C" else (plan.y, plan.x)
+        plan.y, other = (plan.x, plan.y) if kinds.get(plan.x) == "C" and not (kinds.get(plan.y) == "C" and held.get(plan.y) and not held.get(plan.x)) \
+            else (plan.y, plan.x)
         plan.x = None
         if plan.value is None and kinds.get(other) == "N" and held.get(other) not in ("latitude", "longitude"):
             plan.value = other

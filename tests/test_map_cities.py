@@ -36,7 +36,7 @@ def test_two_cities_with_one_name():
 
 
 def test_the_list_is_whole():
-    every, exact, _ = cities()
+    every, exact, _, _ = cities()
     assert len(every) > 7000 and all(-180 <= c.lon <= 180 and -90 <= c.lat <= 90 and c.name for c in every)
     assert sum(not c.name_ar for c in every) <= 20                                        # those whose Arabic name in the source is another place's
     from arrawi.charts.places import _exact
@@ -146,7 +146,9 @@ def test_a_question_asked_for_a_map_of_cities(tmp_path):
     ("Lodz", "POL", (19.5, 51.8)), ("Diyarbakir", "TUR", (40.2, 37.9)), ("Istanbul", "TUR", (29.0, 41.0)), ("Vila Velha", "BRA", (-40.3, -20.4)),
     ("Mazatlan", "MEX", (-106.4, 23.2)), ("Nakhodka", "RUS", (132.9, 42.8)), ("Maradi", "NER", (7.1, 13.5)), ("Niamey", "NER", (2.1, 13.5)),
     ("أراك", "IRN", (49.7, 34.1)), ("Saint Louis", "USA", (-90.2, 38.6)), ("الحلة", "IRQ", (44.4, 32.5)), ("Cadiz", "ESP", (-6.2, 36.5)),
-    ("Chittagong", "BGD", (91.8, 22.3)), ("Panama City", "PAN", (-79.5, 9.0)), ("Jingmen", "CHN", (112.1, 31.0)), ("تطوان", "MAR", (-5.4, 35.6))])
+    ("Chittagong", "BGD", (91.8, 22.3)), ("Panama City", "PAN", (-79.5, 9.0)), ("Jingmen", "CHN", (112.1, 31.0)), ("Augusta", "USA", (-82.0, 33.5)),
+    ("San Luis", "ARG", (-66.4, -33.3)), ("Florencia", "COL", (-75.6, 1.6)), ("Tuxpan", "MEX", (-97.4, 21.0)), ("Sakon Nakhon", "THA", (104.1, 17.2)),
+    ("Columbia", "USA", (-81.0, 34.0)), ("Suzhou", "CHN", (120.6, 31.3)), ("Siracusa", "ITA", (15.3, 37.1)), ("München", "DEU", (11.6, 48.1)), ("تطوان", "MAR", (-5.4, 35.6))])
 def test_a_name_is_the_place_people_mean(name, country, near):
     city, _ = find_city(name)
     assert city.country == country and abs(city.lon - near[0]) < 0.6 and abs(city.lat - near[1]) < 0.6
@@ -234,7 +236,7 @@ def test_tables_put_together_keep_every_city():
     assert len(names(draw(parts, "map"))) == 2
 
 
-@pytest.mark.parametrize("roles", [{"x": "city", "y": "country"}, {"x": "lon", "y": "city"}])
+@pytest.mark.parametrize("roles", [{"x": "city", "y": "country"}, {"x": "lon", "y": "city"}, {"x": "shop", "y": "city"}])
 def test_only_a_number_is_taken_for_the_size(roles):
-    frame = pd.DataFrame({"city": ["Dubai", "Doha"], "country": ["UAE", "Qatar"], "lon": [55.3, 51.5], "sales": [5, 3]})
+    frame = pd.DataFrame({"city": ["Dubai", "Doha"], "shop": ["a", "b"], "country": ["UAE", "Qatar"], "lon": [55.3, 51.5], "sales": [5, 3]})
     assert draw(frame, "map", **roles).plan.value == "sales"
