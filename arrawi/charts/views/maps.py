@@ -1,18 +1,15 @@
-"""Maps: dots where the data has a longitude and a latitude, or countries shaded by a number.
+"""Maps: dots where the data has a longitude and a latitude or the names of cities, or countries shaded by a number.
 
 A plain outline of the world's countries is drawn behind (arrawi/charts/world.json, from Natural Earth, public
 domain), so a page with a map works with no connection. It is an outline, not a street map: a dot is placed by its
-own longitude and latitude, and a country is found by its name or code. A city name alone is not a place Arrawi can
-find, so cities need their longitude and latitude in the data.
+own longitude and latitude, a city by its name (arrawi/charts/cities.json, about 7,300 larger cities, also from Natural
+Earth), and a country by its name or code. Places inside a city are not found by name: they need their longitude and
+latitude in the data.
 
 Which columns are used is read from the one record of what each column holds (arrawi/kinds.py): the documentation's
 dataType when there is one, otherwise the column's name and values together.
 """
-import functools
-import json
-import os
-import re
-import unicodedata
+import math
 
 import pandas as pd
 
@@ -21,45 +18,18 @@ from ... import words
 from ...kinds import of_values
 from ..colours import at_value, group_colours
 from ..language import NumberFormat
+from ..places import cities, country_name, country_of, find_city, share_found, world
+from ..layout import most_point_labels
 from ..plan import ChartProblem
 from .common import categories, need_column, need_kind, numbers
 
 NAMES = ["map"]
 PANELS = False
-WORLD_FILE = os.path.join(os.path.dirname(os.path.dirname(__file__)), "world.json")
 WHOLE_WORLD_FROM = (140, 90)   # a box wider or taller than this many degrees is most of the world: all of it is drawn
 EDGE_STEPS = 12                 # the edge of the part of the world shown is followed in this many steps a side
+CITY_SPAN = 4                 # degrees: a map of cities shows at least this much around them, so the coast and borders place them
+MOST_FOUND = 0.5              # a column of names is one of cities or countries when more than this share of them is found
 ROUGH_BELOW = 3               # degrees: closer in than this, the outline of countries is too rough to trust for detail
-
-
-@functools.lru_cache(maxsize=1)
-def world():
-    """The countries' outlines, and every name and code each one is known by."""
-    with open(WORLD_FILE, encoding="utf-8") as file:
-        features = json.load(file)["features"]
-    names = {}
-    for codes in (True, False):                              # every country's codes first: BH is Bahrain, not a short way to write another
-        for feature in features:
-            for name in feature["properties"]["names"]:
-                if bool(re.fullmatch(r"[A-Z]{2,3}", name)) == codes:
-                    names.setdefault(_plain(name), feature["id"])
-    for code, others in (words.WORDS.get("country_other_names") or {}).items():       # the names people use that the source does not list
-        for name in others:
-            names[_plain(name)] = code
-    for feature in features:                                 # a country's own code and main names win over another's other name
-        for name in (feature["id"], feature["properties"]["name"], feature["properties"]["name_ar"]):
-            names[_plain(name)] = feature["id"]
-    return features, names
-
-
-def _plain(name):
-    """A country's name as it is compared: no capitals, accents, dots or "the"; the Arabic alef written one way."""
-    text = unicodedata.normalize("NFKD", str(name)).lower()
-    text = "".join(letter for letter in text if not unicodedata.combining(letter))
-    for letter in "أإآ":
-        text = text.replace(letter, "ا")
-    text = re.sub(r"[^\w\s]", "", text.replace("&", " and ").replace("-", " "))
-    return re.sub(r"\s+", " ", re.sub(r"^(the|ال)\s+", "", text.strip())).strip()
 
 
 def _box(geometry):
@@ -78,31 +48,97 @@ def fill(plan, table, kinds):
     return plan                                             # the columns are found in prepare, where the documentation is at hand
 
 
+def _names_columns(table, kinds, held):
+    """(the column of cities, the column of countries) of a result, or None for either: by what each column is recorded to
+    hold, otherwise by its names, looked up in the lists of cities and countries."""
+    city = next((c for c in table.columns if held[c] == "city" and kinds[c] == "C"), None)
+    country = next((c for c in table.columns if held[c] == "country" and kinds[c] == "C"), None)
+    if city is None and country is None:
+        for column in table.columns:
+            if kinds[column] == "C" and held[column] is None:
+                in_cities, in_countries = share_found(table[column])
+                if country is None and in_countries > MOST_FOUND and in_countries >= in_cities:
+                    country = column
+                elif city is None and in_cities > MOST_FOUND:
+                    city = column
+    return city, country
+
+
 def _find(plan, table, kinds, canvas):
-    """Fill in the columns the plan leaves out: longitude and latitude for dots, or the column of countries."""
+    """Fill in the columns the plan leaves out: longitude and latitude for dots, or the column of cities or countries.
+    Returns "dots", "cities" or "countries", and the column of countries that says which city is meant."""
     held = {column: _held(canvas, table, column) for column in table.columns}
+    city, country = _names_columns(table, kinds, held)
     if plan.x is None and plan.y is None:
         longitude = next((c for c in table.columns if held[c] == "longitude"), None)
         latitude = next((c for c in table.columns if held[c] == "latitude"), None)
         if longitude and latitude:
             plan.x, plan.y = longitude, latitude
         else:
-            plan.y = next((c for c in table.columns if held[c] == "country"), None)
-    if plan.y is None or (plan.x is not None and plan.y is None):
-        raise ChartProblem("a map needs a longitude and a latitude column (one dot for each row), or a column of countries "
-                           "(each country shaded by a number). This result has neither. Name them with x= and y=, "
-                           "or give the columns a dataType in the documentation: longitude, latitude or country.")
+            plan.y = city or country
+    if plan.y is None:
+        raise ChartProblem("a map needs a longitude and a latitude column (one dot for each row), a column of cities, or a column of countries "
+                           "(each country shaded by a number). This result has none of them. Name them with x= and y=, "
+                           "or give the columns a dataType in the documentation: longitude, latitude, city or country.")
     used = {plan.x, plan.y, plan.breakdown, plan.point_labels}
     if plan.value is None:
         plan.value = next((c for c in table.columns if kinds[c] == "N" and c not in used and held[c] not in ("latitude", "longitude")), None)
-    return held
+    if plan.x is not None:
+        return "dots", None
+    need_column(table, plan.y, "y")
+    in_cities, in_countries = share_found(table[plan.y])
+    said = held.get(plan.y)
+    if said == "city" and (in_cities or not in_countries) or said != "country" and in_cities > in_countries:
+        return "cities", country if country != plan.y else None
+    return "countries", None
 
 
 def prepare(plan, table, kinds, canvas):
-    _find(plan, table, kinds, canvas)
+    kind, country = _find(plan, table, kinds, canvas)
     if plan.value is not None:
         need_kind(table, kinds, plan.value, "value", ("N",), "numbers")
-    return _dots(plan, table, kinds, canvas) if plan.x is not None else _countries(plan, table, kinds, canvas)
+    if kind == "countries":
+        return _countries(plan, table, kinds, canvas)
+    return _dots(plan, table, kinds, canvas) if kind == "dots" else _cities(plan, table, kinds, canvas, country)
+
+
+def _listed(names, most=4):
+    return ", ".join(names[:most]) + (" ..." if len(names) > most else "")
+
+
+def _cities(plan, table, kinds, canvas, country):
+    """One dot for each city, found by its name."""
+    arabic = canvas.lang == "ar"
+    named = table[table[plan.y].notna()]
+    rows, lost, several, seen = [], [], [], {}
+    for index, name in named[plan.y].items():
+        place, same_name = find_city(str(name), country_of(named.at[index, country]) if country else None)
+        if place is None:
+            lost.append(str(name))
+            continue
+        if place in seen:
+            again = f" ({seen[place]} and {name} are one city)" if seen[place] != str(name) else ""
+            raise ChartProblem(f"{str(name)!r} has more than one row{again}, and a map draws one dot for each city. Ask for one row for each city.")
+        seen[place] = str(name)
+        if same_name > 1:
+            several.append(f"{name} ({country_name(place.country, canvas.lang)})")
+        rows.append((index, place.lon, place.lat, language.shown(str(name))))
+    lost = list(dict.fromkeys(lost))
+    if not rows:
+        raise ChartProblem(f"none of the names in {plan.y!r} is a city or a country Arrawi knows ({_listed(lost, 5)}), so there is nothing to put on the map. "
+                           f"It finds about {round(len(cities()[0]), -2):,} larger cities by name; any other place needs a longitude and a latitude.")
+    frame = pd.DataFrame(rows, columns=["row", "lon", "lat", "name"]).set_index("row")
+    if plan.value is not None:
+        frame["size"] = numbers(table, plan.value)
+    if plan.breakdown:
+        need_column(table, plan.breakdown, "breakdown")
+        frame["group"] = categories(table, plan.breakdown, kinds, canvas.lang)[0]
+    if lost:
+        plan.notes.append(f"Not on the map ({len(lost)}): {_listed(lost)}." if not arabic else language.shown(f"ليست على الخريطة ({len(lost)}): {_listed(lost)}."))
+    if several:
+        plan.notes.append(f"More than one city has this name; the largest is drawn: {_listed(several)}." if not arabic
+                          else language.shown(f"أكثر من مدينة بهذا الاسم، والمرسومة هي الأكبر: {_listed(several)}."))
+    return _drawn(plan, frame, canvas, at_least=CITY_SPAN)
 
 
 def _dots(plan, table, kinds, canvas):
@@ -111,11 +147,17 @@ def _dots(plan, table, kinds, canvas):
     frame = pd.DataFrame({"lon": numbers(table, plan.x), "lat": numbers(table, plan.y)}, index=table.index)
     if plan.value is not None:
         frame["size"] = numbers(table, plan.value)
-        if (frame["size"].dropna() < 0).any():
-            raise ChartProblem(f"value={plan.value!r} has numbers below zero, and the size of a dot cannot be negative.")
     if plan.breakdown:
         need_column(table, plan.breakdown, "breakdown")
         frame["group"] = categories(table, plan.breakdown, kinds, canvas.lang)[0]
+    return _drawn(plan, frame, canvas)
+
+
+def _drawn(plan, frame, canvas, at_least=0.02):
+    """The dots to draw, from their longitudes and latitudes, and the part of the world to draw behind them: at least
+    at_least degrees of it."""
+    if "size" in frame and (frame["size"].dropna() < 0).any():
+        raise ChartProblem(f"value={plan.value!r} has numbers below zero, and the size of a dot cannot be negative.")
     total = len(frame)
     frame = frame.dropna(subset=["lon", "lat"] + (["size"] if "size" in frame else []))
     outside = ~(frame["lon"].between(-180, 180) & frame["lat"].between(-90, 90))
@@ -139,8 +181,8 @@ def _dots(plan, table, kinds, canvas):
         plan.notes.append((f"Dot size: {plan.value}, from {language.plain(low)} to {language.plain(high)}." if canvas.lang != "ar"
                            else language.shown(f"حجم النقطة: {plan.value}، من {language.plain(low)} إلى {language.plain(high)}.")))
     left, right = _arc(frame["lon"])
-    span = max((right - left) % 360, float(frame["lat"].max() - frame["lat"].min()), 0.02)
-    pad = span * 0.08
+    span = max((right - left) % 360, float(frame["lat"].max() - frame["lat"].min()), at_least)
+    pad = max(span * 0.08, (at_least - max((right - left) % 360, float(frame["lat"].max() - frame["lat"].min()))) / 2)
     if span < ROUGH_BELOW:
         plan.notes.append("The outline behind is rough at this scale: it is a map of countries, not of streets." if canvas.lang != "ar"
                           else language.shown("الحدود في الخلفية تقريبية عند هذا المقياس: إنها خريطة دول لا خريطة شوارع."))
@@ -156,15 +198,15 @@ def _countries(plan, table, kinds, canvas):
     need_column(table, plan.y, "y")
     if plan.value is None:
         raise ChartProblem("a map of countries shades each country by a number, and this result has no column of numbers. Name one with value=.")
-    features, known = world()
+    features, _ = world()
     frame = pd.DataFrame({"name": table[plan.y], "value": numbers(table, plan.value)}).dropna(subset=["name"])
-    frame["id"] = [known.get(_plain(name)) for name in frame["name"]]
+    frame["id"] = [country_of(str(name)) for name in frame["name"]]
     lost = [str(name) for name in dict.fromkeys(frame.loc[frame["id"].isna(), "name"])]
     empty = [str(name) for name in dict.fromkeys(frame.loc[frame["id"].notna() & frame["value"].isna(), "name"])]
     frame = frame.dropna(subset=["id", "value"])
     if frame.empty:
         raise ChartProblem(f"none of the names in {plan.y!r} is a country Arrawi knows ({', '.join(lost[:5])}), so there is nothing to shade. "
-                           "A map of countries needs country names or codes; places inside a country need a longitude and a latitude.")
+                           "A map of countries needs country names or codes; a place that is not a city or a country needs a longitude and a latitude.")
     twice = frame["id"][frame["id"].duplicated()].unique()
     if len(twice):
         name = frame.loc[frame["id"] == twice[0], "name"].iloc[0]
@@ -290,4 +332,38 @@ def spec(plan, frame, canvas):
     layers = [{"data": {"values": _backdrop(box, style)}, "mark": land}, {"data": {"values": rows}, "mark": dot, "encoding": encoding}]
     widest = encoding["size"]["scale"]["range"][1] if "size" in encoding else dot["size"]      # a dot's size is its area
     margin = round(widest ** 0.5 / 2 + dot["strokeWidth"] + 1, 1)
+    if "name" in frame:
+        layers += _city_names(frame, canvas, box, widest)
+        margin = max(margin, 2 * style.px("axis_label_size"))
     return {"width": canvas.width, "height": canvas.height, "projection": _projection(box, margin), "layer": layers}
+
+
+def _city_names(frame, canvas, box, widest):
+    """The names over the dots: the largest first, each only where it does not run into one that is already there."""
+    size, highest = canvas.style.px("axis_label_size"), float(frame["size"].max()) or 1 if "size" in frame else 1
+
+    def up(latitude):
+        return math.degrees(math.log(math.tan(math.pi / 4 + math.radians(max(-80, min(80, latitude))) / 2)))
+    left, low, right, high = box if box is not None else (-180, -60, 180, 80)
+    across = (right - left) % 360 or 360
+    scale = min(canvas.width / across, canvas.height / max(up(high) - up(low), 0.01))      # pixels a degree, close enough to place names
+    taken, layers = [], []
+    ordered = frame.sort_values("size", ascending=False, kind="stable") if "size" in frame else frame
+    for lon, lat, name, value in zip(ordered["lon"], ordered["lat"], ordered["name"], ordered["size"] if "size" in ordered else [1] * len(ordered)):
+        radius = (widest * float(value) / highest) ** 0.5 / 2 if "size" in frame else widest ** 0.5 / 2
+        x, y = ((lon - left) % 360) * scale, -up(lat) * scale
+        half = len(language.plain(name)) * size * 0.3 + 2
+        for side in (-1, 1):                                 # above the dot, or below it
+            middle = y + side * (radius + size * 0.7)
+            place = (x - half, middle - size * 0.6, x + half, middle + size * 0.6)
+            if not any(place[0] < other[2] and other[0] < place[2] and place[1] < other[3] and other[1] < place[3] for other in taken):
+                taken.append(place)
+                layers.append({"data": {"values": [{"lon": lon, "lat": lat, "name": name}]},
+                               "mark": {"type": "text", "dy": round(side * (radius + size * 0.7), 1), "fontSize": size, "color": canvas.style["text_colour"],
+                                        "stroke": None},
+                               "encoding": {"longitude": {"field": "lon", "type": "quantitative"}, "latitude": {"field": "lat", "type": "quantitative"},
+                                            "text": {"field": "name", "type": "nominal"}}})
+                break
+        if len(layers) >= most_point_labels(canvas.size) * 2:
+            break
+    return layers

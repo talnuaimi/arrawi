@@ -157,6 +157,42 @@ country_other_names:
   HKG: [Hong Kong, "Hong Kong, China", Hong Kong SAR]
   LAO: [Lao PDR]
 
+# Cities, for the map. The map's own file (arrawi/charts/cities.json) knows about 7,300 larger cities by their English and
+# Arabic names. Other names people use go here, after a name the file has. A name that several cities have is the
+# largest one's.
+city_other_names:
+  Mecca: [مكة, Makkah Al Mukarramah]
+  Medina: [Madinah, Al Madinah, المدينة]
+  Jeddah: [Jiddah]
+  Abu Dhabi: [أبوظبي, Abu Zaby]
+  Ras al-Khaimah: [RAK]
+  Umm Al Quwain: [UAQ, أم القوين]
+  Fujairah: [Fujaira]
+  El Mansura: [Mansoura, Mansura, المنصورة]
+  Mumbai: [Bombay, بومباي]
+  Kolkata: [Calcutta]
+  Chennai: [Madras]
+  Bengaluru: [Bangalore]
+  Beijing: [Peking]
+  Kyiv: [Kiev]
+  New York City: [New York, NYC]
+  Washington, D.C.: [Washington, Washington DC, واشنطن]
+  Los Angeles: [LA]
+# Words that are often written before or after a city's name, or left out: "Al Khobar" and "Khobar" are one city.
+city_name_words:
+  before: [al, el, ad, an, ar, as, ash, at, az, city of, emirate of, مدينة, محافظة, ولاية, إمارة]
+  after: [city, governorate]
+# Cities the file does not have. people: about how many live there, to choose between two cities with one name.
+cities_added:
+  - {name: Ajman, name_ar: عجمان, country: ARE, longitude: 55.45, latitude: 25.41, people: 500000}
+  - {name: Khor Fakkan, name_ar: خورفكان, country: ARE, longitude: 56.36, latitude: 25.34, people: 40000, names: [Khorfakkan]}
+  - {name: Al Khobar, name_ar: الخبر, country: SAU, longitude: 50.21, latitude: 26.28, people: 400000}
+  - {name: Muharraq, name_ar: المحرق, country: BHR, longitude: 50.61, latitude: 26.25, people: 180000}
+  - {name: Riffa, name_ar: الرفاع, country: BHR, longitude: 50.55, latitude: 26.13, people: 190000}
+  - {name: Al Wakrah, name_ar: الوكرة, country: QAT, longitude: 51.60, latitude: 25.17, people: 80000, names: [Al Wakra]}
+  - {name: Al Rayyan, name_ar: الريان, country: QAT, longitude: 51.42, latitude: 25.29, people: 600000}
+  - {name: Salmiya, name_ar: السالمية, country: KWT, longitude: 48.08, latitude: 29.33, people: 280000}
+
 # ----------------------------------------------------------------------------------------------------------------------
 # The calendar.
 months:

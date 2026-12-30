@@ -1,0 +1,127 @@
+"""Finding a city or a country by its name, for the map.
+
+Countries come from arrawi/charts/world.json and cities from arrawi/charts/cities.json, both from Natural Earth (public
+domain) and both in English and Arabic. The names people use that the source does not list, and a few cities it does not
+have, are in arrawi/words.yaml. Only cities: a district, a street or a post code is not found by name.
+
+Two cities can have one name. The country beside it settles which ("London, Canada", or a column of countries in the
+result); without one the larger city is taken, and the map says which one it drew.
+"""
+import collections
+import functools
+import json
+import os
+import re
+import unicodedata
+
+from .. import words
+
+HERE = os.path.dirname(__file__)
+City = collections.namedtuple("City", "name name_ar country lon lat people")
+
+
+def plain(name):
+    """A name as it is compared: no capitals, accents, dots or "the"; the Arabic alef written one way."""
+    text = unicodedata.normalize("NFKD", str(name)).lower()
+    text = "".join(letter for letter in text if not unicodedata.combining(letter))
+    for letter in "أإآ":
+        text = text.replace(letter, "ا")
+    text = re.sub(r"[^\w\s]", "", text.replace("&", " and ").replace("-", " "))
+    return re.sub(r"\s+", " ", re.sub(r"^(the|ال)\s+", "", text.strip())).strip()
+
+
+@functools.lru_cache(maxsize=1)
+def world():
+    """The countries' outlines, and every name and code each one is known by."""
+    with open(os.path.join(HERE, "world.json"), encoding="utf-8") as file:
+        features = json.load(file)["features"]
+    names = {}
+    for codes in (True, False):                              # every country's codes first: BH is Bahrain, not a short way to write another
+        for feature in features:
+            for name in feature["properties"]["names"]:
+                if bool(re.fullmatch(r"[A-Z]{2,3}", name)) == codes:
+                    names.setdefault(plain(name), feature["id"])
+    for code, others in (words.WORDS.get("country_other_names") or {}).items():       # the names people use that the source does not list
+        for name in others:
+            names[plain(name)] = code
+    for feature in features:                                 # a country's own code and main names win over another's other name
+        for name in (feature["id"], feature["properties"]["name"], feature["properties"]["name_ar"]):
+            names[plain(name)] = feature["id"]
+    return features, names
+
+
+def country_of(name):
+    """The three-letter code of a country, from its name or code in English or Arabic; None when it is not one."""
+    return world()[1].get(plain(name)) if isinstance(name, str) and name.strip() else None
+
+
+def country_name(code, lang="en"):
+    for feature in world()[0]:
+        if feature["id"] == code:
+            return feature["properties"]["name_ar" if lang == "ar" else "name"]
+    return code
+
+
+def _exact(name):
+    return plain(name).replace("ة", "ه").replace("ى", "ي")
+
+
+def _loose(name):
+    """The name without what is often left out or written another way: spaces, "Al" and "El" at its start, "City" at its
+    end, محافظة or مدينة before it. Tried only when the name itself is not in the list."""
+    listed = words.WORDS.get("city_name_words") or {}
+    parts = _exact(name).split()
+    for place, words_there in ((0, listed.get("before") or ()), (-1, listed.get("after") or ())):
+        words_there = {_exact(word) for word in words_there}
+        while len(parts) > 1 and parts[place] in words_there:
+            parts.pop(place)
+    return "".join(parts)
+
+
+@functools.lru_cache(maxsize=1)
+def cities():
+    """(every city, {a name as it is compared: its cities}, the same for the looser reading of a name)."""
+    with open(os.path.join(HERE, "cities.json"), encoding="utf-8") as file:
+        listed = json.load(file)["cities"]
+    for entry in words.WORDS.get("cities_added") or ():
+        listed.append([entry["name"], entry["name_ar"], entry["country"], entry["longitude"], entry["latitude"], entry.get("people", 0),
+                       entry.get("names") or []])
+    every, exact, loose = [], {}, {}
+
+    def add(name, city):
+        for index, key in ((exact, _exact(name)), (loose, _loose(name))):
+            if key and city not in index.setdefault(key, []):
+                index[key].append(city)
+    for name, name_ar, country, lon, lat, people, others in listed:
+        city = City(name, name_ar, country, float(lon), float(lat), people)
+        every.append(city)
+        for known in (name, name_ar, *others):
+            add(known, city)
+    for known, others in (words.WORDS.get("city_other_names") or {}).items():
+        city = max(exact[_exact(known)], key=lambda c: c.people)
+        for name in others:
+            add(name, city)
+    return every, exact, loose
+
+
+def find_city(name, country=None):
+    """(the city, how many cities have that name) or (None, 0). country: a three-letter code, when it is known."""
+    if not isinstance(name, str) or not name.strip():
+        return None, 0
+    parts = [part.strip() for part in re.split(r"[,،]", name) if part.strip()]
+    if len(parts) > 1 and country_of(parts[-1]):             # "London, Canada"
+        name, country = ", ".join(parts[:-1]), country_of(parts[-1])
+    _, exact, loose = cities()
+    for found in (exact.get(_exact(name), []), loose.get(_loose(name), [])):
+        found = [city for city in found if country is None or city.country == country]
+        if found:
+            return max(found, key=lambda city: city.people), len(found)
+    return None, 0
+
+
+def share_found(values):
+    """(the share of the names that are cities, the share that are countries), to tell what a column holds."""
+    names = list(dict.fromkeys(str(v) for v in values if isinstance(v, str) and v.strip()))[:500]
+    if not names:
+        return 0.0, 0.0
+    return sum(find_city(n)[0] is not None for n in names) / len(names), sum(country_of(n) is not None for n in names) / len(names)

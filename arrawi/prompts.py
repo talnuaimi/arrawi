@@ -53,12 +53,14 @@ Rules:
   each value (per hour, per customer) needs its rows grouped first (GROUP BY), and a count of them is COUNT(DISTINCT ...).
 - task: the chart rule that fits the result, from the list below. Put the result columns in the order the task gives.
 - chart: only when the person names a kind of chart ("a column chart of ...", "as a pie", "رسم أعمدة"), that chart; else an empty string.
-- When the person asks for a map, chart is map. There are two kinds of map, and either one is enough:
+- When the person asks for a map, chart is map. There are three kinds of map, and any one is enough:
   a map of countries: one row for each country, with the country column and the number to show. A country column is
   all it needs: no longitude and no latitude.
+  a map of cities: one row for each city, with the column of city names, the number to show, and the country column if the
+  table has one. City names are all it needs: Arrawi knows where the cities are.
   a map of places: one row for each place, with the longitude column and the latitude column as they are in the table,
   the number to show if there is one, and the columns that name or group the places if the table has them.
-  Only when the table has neither a country column nor a longitude and a latitude, say that a map cannot be made.
+  Only when the table has no country column, no column of city names, and no longitude and latitude, say that a map cannot be made.
 - If the table has the same names in two languages (such as name_ar and name_en), use the column in {language} for names in the result.
 - When possible is false, sql and task are empty strings. When possible is true, reason is an empty string.
 - reason and outline are in {language}.
