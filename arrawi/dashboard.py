@@ -219,7 +219,7 @@ class Dashboard:
                 raise ArrawiProblem(f"\"{letter}\" in cards= is not a card. Use a card from table.ask(...), a chart, or arrawi.TextCard(\"...\").")
             self.cards[letter] = item
         self.unused = [letter for letter in cards if letter not in self.boxes]
-        self.title, self.subtitle, self.source = title, subtitle, source
+        self.title, self.subtitle, self.source = ("" if words is None else str(words) for words in (title, subtitle, source))
         self.style, self.cards = page_colours(read_style(style), self.cards, colour, highlight_colour, colours)
         self.cards = page_numbers(self.cards, compact)
         if lang is None:

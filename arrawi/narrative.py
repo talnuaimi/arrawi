@@ -69,7 +69,7 @@ class Narrative:
         _no_charts(old)
         file = page_file(file, "narrative")
         self.cards = self._items(cards)
-        self.title, self.subtitle, self.source = title, subtitle, source
+        self.title, self.subtitle, self.source = ("" if words is None else str(words) for words in (title, subtitle, source))
         for name, value in (("workings", workings), ("show_sources", show_sources)):
             if value is not None and not isinstance(value, bool):
                 raise ArrawiProblem(f"{name}={value!r} is not understood. Use {name}=True or {name}=False.")

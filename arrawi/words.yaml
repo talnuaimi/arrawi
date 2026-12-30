@@ -15,7 +15,7 @@ column_names:
   latitude: [lat, latitude, خط العرض, العرض الجغرافي]
   longitude: [lon, lng, long, longitude, خط الطول, الطول الجغرافي]
   country: [country, nation, دولة, الدولة, بلد, البلد]
-  city: [city, town, municipality, مدينة, المدينة, بلدية, البلدية]
+  city: [city, town, municipality, emirate, إمارة, الإمارة, مدينة, المدينة, بلدية, البلدية]
   # A part of time, drawn in its own order (hour 0, 1, 2 ... 23), not as a measurement.
   clock: [hour, hr, month, mon, day, weekday, dow, week, quarter, qtr, minute, ساعة, الساعة, شهر, الشهر, يوم, اليوم, أسبوع, الأسبوع, ربع, الربع]
   # A percentage or a share: its numbers may be written with a % sign.
@@ -161,22 +161,39 @@ country_other_names:
 # Arabic names. Other names people use go here, after a name the file has. A name that several cities have is the
 # largest one's.
 city_other_names:
-  Mecca: [مكة, Makkah Al Mukarramah]
+  Mecca: [مكة, Makka, Makkah Al Mukarramah]
   Medina: [Madinah, Al Madinah, المدينة]
-  Jeddah: [Jiddah]
+  Jeddah: [Jiddah, Jedda]
+  Dammam: [Ad Dammam]
+  Hofuf: [Al Ahsa, Al Hasa, الأحساء]
+  Jizan: [Jazan, جازان]
   Abu Dhabi: [أبوظبي, Abu Zaby]
   Ras al-Khaimah: [RAK]
   Umm Al Quwain: [UAQ, أم القوين]
   Fujairah: [Fujaira]
-  El Mansura: [Mansoura, Mansura, المنصورة]
+  Kuwait City: [Kuwait, الكويت]
+  El Mansura: [Mansoura, المنصورة]
+  Ismailia: [الإسماعيلية]
+  Tunis: [تونس]
+  Agadir: [أغادير]
+  Algiers: [الجزائر]
+  Taizz: [Taiz]
+  Al Hudaydah: [Hodeidah, Hodeida]
+  Jerusalem: [Al Quds]
   Mumbai: [Bombay, بومباي]
   Kolkata: [Calcutta]
   Chennai: [Madras]
   Bengaluru: [Bangalore]
   Beijing: [Peking]
+  Shanghai: [شنغهاي]
+  Seoul: [سيول]
+  Munich: [ميونيخ]
+  Kuala Lumpur: [KL]
+  Ho Chi Minh City: [Saigon]
   Kyiv: [Kiev]
   New York City: [New York, NYC]
-  Washington, D.C.: [Washington, Washington DC, واشنطن]
+  Mexico City: [Mexico DF]
+  Washington: [Washington DC]
   Los Angeles: [LA]
 # Words that are often written before or after a city's name, or left out: "Al Khobar" and "Khobar" are one city.
 city_name_words:
@@ -184,6 +201,13 @@ city_name_words:
   after: [city, governorate]
 # Cities the file does not have. people: about how many live there, to choose between two cities with one name.
 cities_added:
+  - {name: Kalba, name_ar: كلباء, country: ARE, longitude: 56.36, latitude: 25.07, people: 40000}
+  - {name: Dibba, name_ar: دبا, country: ARE, longitude: 56.26, latitude: 25.62, people: 40000, names: [Dibba Al Fujairah, Dibba Al Hisn]}
+  - {name: Al Khor, name_ar: الخور, country: QAT, longitude: 51.50, latitude: 25.68, people: 200000}
+  - {name: Sharm El Sheikh, name_ar: شرم الشيخ, country: EGY, longitude: 34.33, latitude: 27.91, people: 70000, names: [Sharm el-Sheikh, Sharm]}
+  - {name: Tyre, name_ar: صور, country: LBN, longitude: 35.20, latitude: 33.27, people: 160000, names: [Sour]}
+  - {name: Bethlehem, name_ar: بيت لحم, country: PSX, longitude: 35.20, latitude: 31.71, people: 400000}      # the area, larger than its namesakes
+  - {name: Jerusalem, name_ar: القدس, country: PSX, longitude: 35.21, latitude: 31.78}      # found with either country beside it
   - {name: Ajman, name_ar: عجمان, country: ARE, longitude: 55.45, latitude: 25.41, people: 500000}
   - {name: Khor Fakkan, name_ar: خورفكان, country: ARE, longitude: 56.36, latitude: 25.34, people: 40000, names: [Khorfakkan]}
   - {name: Al Khobar, name_ar: الخبر, country: SAU, longitude: 50.21, latitude: 26.28, people: 400000}

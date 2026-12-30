@@ -24,7 +24,7 @@ from .card import Card
 from .checks import Check, _numbers_at, code_of, currencies_in, normalise_digits, sentences, unsourced_currencies
 from .dashboard import TextCard, page_file
 from .model import ArrawiProblem
-from .steps import data_says, missing_numbers
+from .steps import data_says, missing_numbers, told
 
 NOT_CHECKED = "Not checked: this narrative has no results."
 OWN_NOW = ("The words are now your own: they are no longer tied to the results they came from. "
@@ -96,9 +96,9 @@ def edit(story, cards=None, body=None, title=None, subtitle=None, file=None):
 def _refuse_a_loss(story):
     """A whole new text cannot carry what belongs to the items it replaces: refused with what would go, by name."""
     lost = []
-    if story.workings:
+    if story.workings and _answers(story):
         lost.append("the workings under each answer (workings=True)")
-    if story.show_sources:
+    if story.show_sources and _answers(story):
         lost.append("the lines that show where each number comes from (show_sources=True)")
     hidden = [number for number, item in enumerate(story.cards, 1) if not story._has_words(item)]
     if hidden:
@@ -124,15 +124,26 @@ def _loose_sentences(story):
     return [sentence for _, text in loose_words(story) for sentence in sentences(text)]
 
 
+def _stands_in(item, text):
+    """The item is in the text by itself: 5 is not in "15" or "5.2"."""
+    return re.search(rf"(?<![\d.,]){re.escape(item)}(?!\d|[.,]\d)", text) is not None
+
+
+def _bare_year(number):
+    return re.fullmatch(r"(19|20)\d\d", str(number["written"])) is not None
+
+
 def _card_sentences(story):
     """{sentence: the notices its card has about it} for the cards' words on the page."""
     found = {}
     for card in _answers(story):
+        about = [line for line in card.checks or [] if code_of(line) in ("numbers", "percent_unread", "percentage_points", "currency")]
+        if any(not getattr(line, "items", None) for line in about):
+            continue                                         # a card saved by 0.1.4 does not say which words a line is about: looked at afresh
         for sentence in sentences(card.text):
             written = normalise_digits(sentence)
-            lines = [Check(code_of(line), str(line), line.items) for line in card.checks or []
-                     if code_of(line) in ("numbers", "percent_unread", "percentage_points", "currency") and getattr(line, "items", None)
-                     and any(str(item) in written for item in line.items[:1 if code_of(line) == "percentage_points" else None])]
+            lines = [Check(code_of(line), str(line), line.items) for line in about
+                     if any(_stands_in(str(item), written) for item in line.items[:1 if code_of(line) == "percentage_points" else None])]
             found.setdefault(sentence, []).extend(lines)
     return found
 
@@ -167,7 +178,8 @@ def check_sentence(sentence, cards):
     holds, and a number written with a currency that no card holding that number names."""
     numbers = _numbers_at(sentence)
     missing = [set(missing_numbers(sentence, card)) for card in cards]
-    nowhere = list(dict.fromkeys(n["written"] for n in numbers if all(n["written"] in misses for misses in missing)))
+    dated = any((told(card) or {}).get(key) for card in cards for key in ("years", "year_columns", "date_spans"))
+    nowhere = list(dict.fromkeys(n["written"] for n in numbers if not (_bare_year(n) and not dated and not currencies_in(sentence)) and all(n["written"] in misses for misses in missing)))
     says = [data_says(card) for card in cards]
     named = [set().union(*currencies_in(text).values()) for text in says]
     wrong, _ = unsourced_currencies(sentence, " ".join(says))

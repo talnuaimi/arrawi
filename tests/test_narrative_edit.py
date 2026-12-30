@@ -103,9 +103,9 @@ def test_a_save_that_fails_leaves_the_old_file_and_the_name(which, monkeypatch):
         raise OSError("disk full")
     monkeypatch.setattr(files.os, "replace", broken)
     page.title = "Changed"
-    with pytest.raises(OSError):
+    with pytest.raises(ArrawiProblem, match="disk full"):
         page.save("y.html")
-    with pytest.raises(OSError):
+    with pytest.raises(ArrawiProblem, match="disk full"):
         page.save("x.html")
     assert page.file == "x.html" and os.listdir() == ["x.html"] and pathlib.Path("x.html").read_text(encoding="utf-8") == before
 

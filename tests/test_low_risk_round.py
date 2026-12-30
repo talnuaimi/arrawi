@@ -57,7 +57,7 @@ def test_a_file_is_written_whole_or_the_old_one_is_left_whole(tmp_path, monkeypa
         raise OSError("the disk is full")
     real = os.fsync
     monkeypatch.setattr(os, "fsync", fails)                              # the write fails after some of it is on disk
-    with pytest.raises(OSError):
+    with pytest.raises(ArrawiProblem, match="disk is full"):
         files.write(path, "half of the new pa")
     monkeypatch.setattr(os, "fsync", real)
     assert open(path, encoding="utf-8").read() == "the old page" and os.listdir(tmp_path) == ["page.html"]   # and no spare file is left

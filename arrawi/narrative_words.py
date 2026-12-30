@@ -548,9 +548,13 @@ def reword(narrative, prompt=None, answer_in=None, file=None):
         if name in framed or isinstance(at_the_end, TextCard) and not getattr(at_the_end, "by_model", False):
             continue                                    # translated with the rest, or the author's own words are the opening
         found = _checked_frame(text, cards, most, lang, name, own)
-        piece = _linking(text, lang, name) if text and not found else before[name]
+        piece = _linking(text, lang, name) if text and not found else None
+        earlier = before[name]
+        if piece is None and earlier is not None and not _checked_frame(earlier.text, cards, most, lang, name, own):
+            piece = earlier                             # the one from before stays, when it still agrees with the cards that are here now
         if found:
-            kept.append(Check("left_out", f"The {name} was left out: " + " ".join(found)))
+            kept.append(Check("left_out", f"The {'new ' if piece is not None else ''}{name} was left out"
+                                          f"{', and the earlier one stays' if piece is not None else ''}: " + " ".join(found)))
         if piece is not None:
             pieces.insert(0 if name == "opening" else len(pieces), piece)
 

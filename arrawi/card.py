@@ -382,7 +382,7 @@ class Card:
             for name, value in own.items():
                 setattr(card, name, str(value))
             found = ("numbers", "percent_unread", "percentage_points", "currency")      # worked out again from the words as they are now
-            card.checks = [c for c in card.checks if code_of(c) not in found + ("length", "chart_measure")]
+            card.checks = [c for c in card.checks if code_of(c) not in found + ("length",) + (("chart_measure",) if "text" in own else ())]
             card.checks += [p for p in card._word_problems() if code_of(p) in found]
             if card.status == "failed" and card.failed_step == "words" and "text" in own and markup.plain(card.text).strip():
                 card.status, card.failed_step, card.reason = "answered", None, ""     # the model's words failed; your text completes the card

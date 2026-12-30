@@ -341,9 +341,15 @@ scatter, bubble, pie (donut=True), interval, histogram, heatmap (labels=True pri
 **Maps.** `chart_type="map"` (or ask: "show the sales on a map") draws one of three maps, from what the columns hold:
 
 - **Cities**, one dot for each, found by name in English or Arabic. Arrawi knows about 7,300 larger cities. When two cities have
-  one name the larger is drawn and a note says which; a column of countries, or "London, Canada", settles it.
+  one name the larger is drawn and a note says which; a column of countries, or "London, Canada", settles it. A city's name is
+  left off, with a note, when it has no room beside its dot.
 - **Countries** shaded by a number, from names in English or Arabic, or two-letter or three-letter codes.
 - **Places** from a longitude and a latitude. Areas inside a city, such as Deira, need these: they are not found by name.
+
+Arrawi takes a column for cities or countries when its name or its `dataType` in the documentation says so (`city`, `town`,
+`emirate`, `country` and their Arabic). For any other column, name it: `y="branch"`. A result with both countries and cities shows
+the cities; `y="country"` shades the countries instead. Look at the map before you share it: a small town that is not in the list
+can share its name with a city elsewhere that is.
 
 On all three, `value=` is the number to show. On the dots, `breakdown=` gives the colour. A name that is not found is said under
 the map. The outline of countries and the list of cities come with Arrawi (`arrawi/charts/world.json` and `cities.json`, made with

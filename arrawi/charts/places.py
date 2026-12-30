@@ -17,6 +17,7 @@ import unicodedata
 from .. import words
 
 HERE = os.path.dirname(__file__)
+FAR_LARGER = 50
 City = collections.namedtuple("City", "name name_ar country lon lat people")
 
 
@@ -66,16 +67,19 @@ def _exact(name):
     return plain(name).replace("ة", "ه").replace("ى", "ي")
 
 
-def _loose(name):
-    """The name without what is often left out or written another way: spaces, "Al" and "El" at its start, "City" at its
-    end, محافظة or مدينة before it. Tried only when the name itself is not in the list."""
+def _loose(name, city_word=False):
+    """The name without what is often left out or written another way: spaces, "Al" and "El" at its start, محافظة or مدينة
+    before it. city_word: without "City" at its end too ("Sharjah City"). Tried only when the name itself is not in the list."""
     listed = words.WORDS.get("city_name_words") or {}
-    parts = _exact(name).split()
-    for place, words_there in ((0, listed.get("before") or ()), (-1, listed.get("after") or ())):
-        words_there = {_exact(word) for word in words_there}
-        while len(parts) > 1 and parts[place] in words_there:
-            parts.pop(place)
-    return "".join(parts)
+    text = _exact(name)
+    before, after = ([_exact(word) for word in listed.get(side) or ()] for side in ("before", "after"))
+    while True:
+        cut = next((text[len(word) + 1:] for word in before if text.startswith(word + " ")), None)
+        if cut is None and city_word:
+            cut = next((text[:-len(word) - 1] for word in after if text.endswith(" " + word)), None)
+        if not cut:
+            return text.replace(" ", "")
+        text = cut.strip()
 
 
 @functools.lru_cache(maxsize=1)
@@ -98,24 +102,38 @@ def cities():
         for known in (name, name_ar, *others):
             add(known, city)
     for known, others in (words.WORDS.get("city_other_names") or {}).items():
+        if _exact(known) not in exact:                       # a name no city has: nothing to add it to
+            continue
         city = max(exact[_exact(known)], key=lambda c: c.people)
         for name in others:
             add(name, city)
     return every, exact, loose
 
 
+def _best(found, key, read):
+    """(the city a name means, how many different cities have the name). A city that has it as its first name comes before
+    one that has it as another name (Dongguan is not Guangzhou), unless that one is many times larger: Roma is Rome, not the
+    small town of Roma in Australia."""
+    largest = max(found, key=lambda city: city.people)
+    own = [city for city in found if key in (read(city.name), read(city.name_ar))]
+    if own and largest.people < FAR_LARGER * max(1, max(city.people for city in own)):
+        found, largest = own, max(own, key=lambda city: city.people)
+    others = [city for city in found if abs(city.lon - largest.lon) > 1 or abs(city.lat - largest.lat) > 1]
+    return largest, 1 + len(others)
+
+
 def find_city(name, country=None):
     """(the city, how many cities have that name) or (None, 0). country: a three-letter code, when it is known."""
     if not isinstance(name, str) or not name.strip():
         return None, 0
-    parts = [part.strip() for part in re.split(r"[,،]", name) if part.strip()]
+    parts = [part.strip() for part in re.split(r"[,،()]| [-–] ", name) if part.strip()]
     if len(parts) > 1 and country_of(parts[-1]):             # "London, Canada"
         name, country = ", ".join(parts[:-1]), country_of(parts[-1])
     _, exact, loose = cities()
-    for found in (exact.get(_exact(name), []), loose.get(_loose(name), [])):
-        found = [city for city in found if country is None or city.country == country]
+    for index, key, read in ((exact, _exact(name), _exact), (loose, _loose(name), _loose), (loose, _loose(name, city_word=True), _loose)):
+        found = [city for city in index.get(key, []) if country is None or city.country == country]
         if found:
-            return max(found, key=lambda city: city.people), len(found)
+            return _best(found, key, read)
     return None, 0
 
 

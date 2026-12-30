@@ -393,7 +393,7 @@ def review_lines(card):
         elif arabic and code == "numbers" and _TEXT_SAYS.match(str(check)):      # the one sentence, from its own parts
             parts = {k: f"<bdi dir='ltr'>{html.escape(v)}</bdi>" for k, v in _TEXT_SAYS.match(str(check)).groupdict().items()}
             lines.append(arabic["text_says"].format(**parts))
-        elif arabic and code in ("numbers", "percent_unread", "currency"):
+        elif arabic and (code in ("numbers", "percent_unread") or code == "currency" and listed):
             numbers = listed if listed is not None else [n.strip() for n in check.partition(": ")[2].rstrip(".").split(", ") if n.strip()]
             shown = "، ".join(f"<bdi dir='ltr'>{html.escape(str(n))}</bdi>" for n in numbers)
             lines.append(arabic["numbers_many" if code == "numbers" and len(numbers) > 1 else code].format(numbers=shown))

@@ -28,7 +28,6 @@ PANELS = False
 WHOLE_WORLD_FROM = (140, 90)   # a box wider or taller than this many degrees is most of the world: all of it is drawn
 EDGE_STEPS = 12                 # the edge of the part of the world shown is followed in this many steps a side
 CITY_SPAN = 4                 # degrees: a map of cities shows at least this much around them, so the coast and borders place them
-MOST_FOUND = 0.5              # a column of names is one of cities or countries when more than this share of them is found
 ROUGH_BELOW = 3               # degrees: closer in than this, the outline of countries is too rough to trust for detail
 
 
@@ -48,27 +47,23 @@ def fill(plan, table, kinds):
     return plan                                             # the columns are found in prepare, where the documentation is at hand
 
 
-def _names_columns(table, kinds, held):
-    """(the column of cities, the column of countries) of a result, or None for either: by what each column is recorded to
-    hold, otherwise by its names, looked up in the lists of cities and countries."""
+def _find(plan, table, kinds, canvas):
+    """Fill in the columns the plan leaves out: longitude and latitude for dots, or the column of cities or countries. A
+    column is taken for one of these only when its name or its documentation says so: a column of customers called Sydney
+    and Austin is not a column of cities. Any column of names can be given with y=.
+    Returns "dots", "cities" or "countries", and the column of countries: it says which city is meant."""
+    held = {column: _held(canvas, table, column) for column in table.columns}
+    if kinds.get(plan.x) == "C":                             # the column of places was given as x
+        plan.x, plan.y, other = None, plan.x, plan.y
+        if other is not None and plan.value is None:
+            plan.value = other
+    elif kinds.get(plan.y) == "C" and plan.x is not None:
+        plan.x, other = None, plan.x
+        if plan.value is None:
+            plan.value = other
     city = next((c for c in table.columns if held[c] == "city" and kinds[c] == "C"), None)
     country = next((c for c in table.columns if held[c] == "country" and kinds[c] == "C"), None)
-    if city is None and country is None:
-        for column in table.columns:
-            if kinds[column] == "C" and held[column] is None:
-                in_cities, in_countries = share_found(table[column])
-                if country is None and in_countries > MOST_FOUND and in_countries >= in_cities:
-                    country = column
-                elif city is None and in_cities > MOST_FOUND:
-                    city = column
-    return city, country
-
-
-def _find(plan, table, kinds, canvas):
-    """Fill in the columns the plan leaves out: longitude and latitude for dots, or the column of cities or countries.
-    Returns "dots", "cities" or "countries", and the column of countries that says which city is meant."""
-    held = {column: _held(canvas, table, column) for column in table.columns}
-    city, country = _names_columns(table, kinds, held)
+    chosen = plan.y is not None
     if plan.x is None and plan.y is None:
         longitude = next((c for c in table.columns if held[c] == "longitude"), None)
         latitude = next((c for c in table.columns if held[c] == "latitude"), None)
@@ -78,8 +73,9 @@ def _find(plan, table, kinds, canvas):
             plan.y = city or country
     if plan.y is None:
         raise ChartProblem("a map needs a longitude and a latitude column (one dot for each row), a column of cities, or a column of countries "
-                           "(each country shaded by a number). This result has none of them. Name them with x= and y=, "
-                           "or give the columns a dataType in the documentation: longitude, latitude, city or country.")
+                           "(each country shaded by a number). No column of this result says it is one of these. If one is, name it "
+                           "(y=\"the column of cities\", or x= and y= for a longitude and a latitude), "
+                           "or give it a dataType in the documentation: longitude, latitude, city or country.")
     used = {plan.x, plan.y, plan.breakdown, plan.point_labels}
     if plan.value is None:
         plan.value = next((c for c in table.columns if kinds[c] == "N" and c not in used and held[c] not in ("latitude", "longitude")), None)
@@ -87,6 +83,9 @@ def _find(plan, table, kinds, canvas):
         return "dots", None
     need_column(table, plan.y, "y")
     in_cities, in_countries = share_found(table[plan.y])
+    if not chosen and city and country and (not in_cities or kinds.get(plan.value) == "N" and (numbers(table, plan.value).dropna() < 0).any()):
+        plan.y = country                                     # none of the cities is known, or a dot cannot show the number: the countries can
+        return "countries", None
     said = held.get(plan.y)
     if said == "city" and (in_cities or not in_countries) or said != "country" and in_cities > in_countries:
         return "cities", country if country != plan.y else None
@@ -109,17 +108,23 @@ def _listed(names, most=4):
 def _cities(plan, table, kinds, canvas, country):
     """One dot for each city, found by its name."""
     arabic = canvas.lang == "ar"
-    named = table[table[plan.y].notna()]
+    named = table[[isinstance(name, str) and bool(name.strip()) for name in table[plan.y]]]
+    if len(named) < len(table):
+        gone = len(table) - len(named)
+        plan.notes.append(canvas.words["dropped"].format(count=gone, s="" if gone == 1 else "s"))
+    if named.empty:
+        raise ChartProblem(f"{plan.y!r} has no names in it, so there is nothing to put on the map.")
     rows, lost, several, seen = [], [], [], {}
     for index, name in named[plan.y].items():
         place, same_name = find_city(str(name), country_of(named.at[index, country]) if country else None)
         if place is None:
             lost.append(str(name))
             continue
-        if place in seen:
-            again = f" ({seen[place]} and {name} are one city)" if seen[place] != str(name) else ""
+        spot = (place.lon, place.lat)
+        if spot in seen:
+            again = f" ({seen[spot]} and {name} are one city)" if seen[spot] != str(name) else ""
             raise ChartProblem(f"{str(name)!r} has more than one row{again}, and a map draws one dot for each city. Ask for one row for each city.")
-        seen[place] = str(name)
+        seen[spot] = str(name)
         if same_name > 1:
             several.append(f"{name} ({country_name(place.country, canvas.lang)})")
         rows.append((index, place.lon, place.lat, language.shown(str(name))))
@@ -138,7 +143,11 @@ def _cities(plan, table, kinds, canvas, country):
     if several:
         plan.notes.append(f"More than one city has this name; the largest is drawn: {_listed(several)}." if not arabic
                           else language.shown(f"أكثر من مدينة بهذا الاسم، والمرسومة هي الأكبر: {_listed(several)}."))
-    return _drawn(plan, frame, canvas, at_least=CITY_SPAN)
+    if "size" in frame and frame["size"].isna().all():
+        raise ChartProblem(f"no city on the map has a number in {plan.value!r}, so there is nothing to draw.")
+    frame = _drawn(plan, frame, canvas, at_least=CITY_SPAN)
+    _say_unnamed(plan, frame, canvas)                        # tried now, so the picture leaves room for the line
+    return frame
 
 
 def _dots(plan, table, kinds, canvas):
@@ -181,8 +190,9 @@ def _drawn(plan, frame, canvas, at_least=0.02):
         plan.notes.append((f"Dot size: {plan.value}, from {language.plain(low)} to {language.plain(high)}." if canvas.lang != "ar"
                            else language.shown(f"حجم النقطة: {plan.value}، من {language.plain(low)} إلى {language.plain(high)}.")))
     left, right = _arc(frame["lon"])
-    span = max((right - left) % 360, float(frame["lat"].max() - frame["lat"].min()), at_least)
-    pad = max(span * 0.08, (at_least - max((right - left) % 360, float(frame["lat"].max() - frame["lat"].min()))) / 2)
+    reach = max((right - left) % 360, float(frame["lat"].max() - frame["lat"].min()))
+    span = max(reach, at_least)
+    pad = max(span * 0.08, (at_least - reach) / 2 if "name" in frame else 0)
     if span < ROUGH_BELOW:
         plan.notes.append("The outline behind is rough at this scale: it is a map of countries, not of streets." if canvas.lang != "ar"
                           else language.shown("الحدود في الخلفية تقريبية عند هذا المقياس: إنها خريطة دول لا خريطة شوارع."))
@@ -333,37 +343,100 @@ def spec(plan, frame, canvas):
     widest = encoding["size"]["scale"]["range"][1] if "size" in encoding else dot["size"]      # a dot's size is its area
     margin = round(widest ** 0.5 / 2 + dot["strokeWidth"] + 1, 1)
     if "name" in frame:
-        layers += _city_names(frame, canvas, box, widest)
         margin = max(margin, 2 * style.px("axis_label_size"))
+        _say_unnamed(plan, frame, canvas)
+        layers += _name_layers(frame, canvas)
     return {"width": canvas.width, "height": canvas.height, "projection": _projection(box, margin), "layer": layers}
 
 
-def _city_names(frame, canvas, box, widest):
-    """The names over the dots: the largest first, each only where it does not run into one that is already there."""
-    size, highest = canvas.style.px("axis_label_size"), float(frame["size"].max()) or 1 if "size" in frame else 1
+def _flat(kind, longitude, latitude):
+    """A place on the flat map, before it is fitted to the picture: the two projections a map is drawn with."""
+    across, up = math.radians(longitude), math.radians(max(-89.0, min(89.0, latitude)))
+    if kind == "mercator":
+        return across, -math.log(math.tan(math.pi / 4 + up / 2))
+    a1, a2, a3, a4 = 1.340264, -0.081106, 0.000893, 0.003796                     # Equal Earth (Savric, Patterson and Jenny, 2018)
+    turn = math.asin(math.sqrt(3) / 2 * math.sin(up))
+    t2 = turn * turn
+    t6 = t2 ** 3
+    return (2 * across * math.cos(turn) / (math.sqrt(3) * (a1 + 3 * a2 * t2 + t6 * (7 * a3 + 9 * a4 * t2))),
+            -turn * (a1 + a2 * t2 + t6 * (a3 + a4 * t2)))
 
-    def up(latitude):
-        return math.degrees(math.log(math.tan(math.pi / 4 + math.radians(max(-80, min(80, latitude))) / 2)))
-    left, low, right, high = box if box is not None else (-180, -60, 180, 80)
-    across = (right - left) % 360 or 360
-    scale = min(canvas.width / across, canvas.height / max(up(high) - up(low), 0.01))      # pixels a degree, close enough to place names
-    taken, layers = [], []
+
+def _on_picture(box, canvas, margin):
+    """A function from (longitude, latitude) to where that place falls on the picture, in pixels."""
+    projection = _projection(box, margin)
+    kind, turned = projection["type"], projection.get("rotate", [0])[0]
+    if box is None:                                          # the whole world is fitted to the land drawn
+        edge = [point for f in _backdrop(None, canvas.style) for polygon in f["geometry"]["coordinates"] for point in polygon[0]]
+    else:
+        edge = projection["fit"]["geometry"]["coordinates"]
+    points = [_flat(kind, _turn(x + turned), y) for x, y in edge]
+    if box is not None:                                      # the two sides of the box, not turned round when it is 360 wide
+        half = math.radians(((box[2] - box[0]) % 360) / 2)
+        points += [_flat(kind, sign * math.degrees(half), y) for sign in (-1, 1) for y in (box[1], box[3])]
+    left, right = min(p[0] for p in points), max(p[0] for p in points)
+    top, bottom = min(p[1] for p in points), max(p[1] for p in points)
+    scale = min((canvas.width - 2 * margin) / max(right - left, 1e-9), (canvas.height - 2 * margin) / max(bottom - top, 1e-9))
+
+    def place(longitude, latitude):
+        x, y = _flat(kind, _turn(longitude + turned), latitude)
+        return canvas.width / 2 + (x - (left + right) / 2) * scale, canvas.height / 2 + (y - (top + bottom) / 2) * scale
+    return place
+
+
+def _placed(frame, canvas):
+    """({row: (dx, dy, align)} for the names that fit, [the names that do not]). The largest dot is named first. A name
+    goes above, below, beside or at a corner of its own dot, where it touches no other name and no other dot: a name over the
+    wrong dot is worse than no name."""
+    size, widest = canvas.style.px("axis_label_size"), max(90, min(canvas.width, canvas.height) ** 2 / 220) if "size" in frame else 46
+    where = _on_picture(frame.attrs["box"], canvas, max(widest ** 0.5 / 2 + 1.5, 2 * size))
+    highest = (float(frame["size"].max()) or 1) if "size" in frame else 1
+    dots = {}
+    for row, lon, lat, value in zip(frame.index, frame["lon"], frame["lat"], frame["size"] if "size" in frame else [1] * len(frame)):
+        dots[row] = (*where(lon, lat), (widest * float(value) / highest) ** 0.5 / 2)
     ordered = frame.sort_values("size", ascending=False, kind="stable") if "size" in frame else frame
-    for lon, lat, name, value in zip(ordered["lon"], ordered["lat"], ordered["name"], ordered["size"] if "size" in ordered else [1] * len(ordered)):
-        radius = (widest * float(value) / highest) ** 0.5 / 2 if "size" in frame else widest ** 0.5 / 2
-        x, y = ((lon - left) % 360) * scale, -up(lat) * scale
-        half = len(language.plain(name)) * size * 0.3 + 2
-        for side in (-1, 1):                                 # above the dot, or below it
-            middle = y + side * (radius + size * 0.7)
-            place = (x - half, middle - size * 0.6, x + half, middle + size * 0.6)
-            if not any(place[0] < other[2] and other[0] < place[2] and place[1] < other[3] and other[1] < place[3] for other in taken):
-                taken.append(place)
-                layers.append({"data": {"values": [{"lon": lon, "lat": lat, "name": name}]},
-                               "mark": {"type": "text", "dy": round(side * (radius + size * 0.7), 1), "fontSize": size, "color": canvas.style["text_colour"],
-                                        "stroke": None},
-                               "encoding": {"longitude": {"field": "lon", "type": "quantitative"}, "latitude": {"field": "lat", "type": "quantitative"},
-                                            "text": {"field": "name", "type": "nominal"}}})
-                break
-        if len(layers) >= most_point_labels(canvas.size) * 2:
+    taken, named, left_out = [], {}, []
+    for row, name in zip(ordered.index, ordered["name"]):
+        x, y, radius = dots[row]
+        wide, high = len(language.plain(name)) * size * 0.56 + 4, size * 1.1
+        tries = [(0, -(radius + size * 0.75), "center"), (0, radius + size * 0.75, "center"), (radius + 3, 0, "left"), (-(radius + 3), 0, "right")]
+        slant = radius * 0.7 + 2
+        tries += [(slant, -slant - size * 0.4, "left"), (-slant, -slant - size * 0.4, "right"), (slant, slant + size * 0.4, "left"), (-slant, slant + size * 0.4, "right")]
+        for dx, dy, align in tries:
+            start = x + dx - (wide / 2 if align == "center" else wide if align == "right" else 0)
+            box = (start, y + dy - high / 2, start + wide, y + dy + high / 2)
+            if box[0] < 0 or box[1] < 0 or box[2] > canvas.width or box[3] > canvas.height or len(named) >= most_point_labels(canvas.size) * 2:
+                continue
+            if any(box[0] < t[2] and t[0] < box[2] and box[1] < t[3] and t[1] < box[3] for t in taken):
+                continue
+            if any(math.hypot(ox - max(box[0], min(ox, box[2])), oy - max(box[1], min(oy, box[3]))) < r + 1
+                   for other, (ox, oy, r) in dots.items() if other != row):
+                continue
+            taken.append(box)
+            named[row] = (round(dx, 1), round(dy, 1), align)
             break
+        else:
+            left_out.append(language.plain(name))
+    return named, left_out
+
+
+def _say_unnamed(plan, frame, canvas):
+    """One line for the cities whose names have no room; taken back when the final picture has room for all of them."""
+    start = "أسماء لا مكان لها على الخريطة" if canvas.lang == "ar" else "No room for the name of"
+    plan.notes[:] = [note for note in plan.notes if start not in note]
+    left_out = _placed(frame, canvas)[1]
+    if left_out:
+        line = f"{start} ({len(left_out)}): {_listed(left_out)}."
+        plan.notes.append(language.shown(line) if canvas.lang == "ar" else line)
+
+
+def _name_layers(frame, canvas):
+    named, _ = _placed(frame, canvas)
+    layers = []
+    for row, (dx, dy, align) in named.items():
+        layers.append({"data": {"values": [{"lon": frame.at[row, "lon"], "lat": frame.at[row, "lat"], "name": frame.at[row, "name"]}]},
+                       "mark": {"type": "text", "dx": dx, "dy": dy, "align": align, "baseline": "middle",
+                                "fontSize": canvas.style.px("axis_label_size"), "color": canvas.style["text_colour"]},
+                       "encoding": {"longitude": {"field": "lon", "type": "quantitative"}, "latitude": {"field": "lat", "type": "quantitative"},
+                                    "text": {"field": "name", "type": "nominal"}}})
     return layers

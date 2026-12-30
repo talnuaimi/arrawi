@@ -22,7 +22,17 @@ def _spare(folder, name):
 
 
 def write(path, content):
-    """Write text or bytes to path, all or nothing. Returns path."""
+    """Write text or bytes to path, all or nothing. Returns path. What the system refuses (no permission, a full disk, a
+    file held open by another program) is said in one sentence."""
+    try:
+        return _write(path, content)
+    except (OSError, ValueError) as problem:                 # ValueError: a name with a character no file name can have
+        why = getattr(problem, "strerror", None) or str(problem)
+        raise ArrawiProblem(f"could not write {os.fspath(path)!r}: {why}. Nothing was changed. Check the name, the folder and whether another "
+                            "program has the file open.") from problem
+
+
+def _write(path, content):
     path = os.fspath(path)
     folder = os.path.dirname(os.path.abspath(path))
     if not os.path.isdir(folder):

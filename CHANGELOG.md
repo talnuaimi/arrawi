@@ -15,7 +15,8 @@ Changed: you may need to do something
 Added
 - `narrative.edit(...)`: change the words by hand before you save. The items (`cards=[...]`), the whole text (`body=`), the
   title or the subtitle. No model is called.
-- A map finds about 7,300 cities by name, in English and Arabic.
+- A map finds about 7,300 cities by name, in English and Arabic. A result with a column of countries and a column of cities is
+  now drawn as cities; `y="country"` shades the countries as before.
 - `lang="Arabic"` and `lang="English"` work on pages, as `"ar"` and `"en"` do.
 - `help(table.ask)` lists every setting.
 - The README starts with a lesson that runs as written, a table of what each step changes, and what is sent to the model.
@@ -26,6 +27,8 @@ Fixed
 - `card.requery` uses the documentation the table has now. Documentation added after the first question was ignored.
 - Earlier drafts, requests to the model and review notes are no longer in a narrative's page or a card saved as `.html`.
 - A currency changed by hand in a card's words is checked again.
+- A file that cannot be written (no permission, a full disk, a name that is too long) is said in one sentence.
+- A page's title may be a number, such as `title=2026`.
 - `narrative.text` no longer shows the `**` and `==` marks of a card reworded by hand.
 
 ## 0.1.4 (17 December 2026)

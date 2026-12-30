@@ -5,6 +5,7 @@ needs it (a bar's numbers lie on x, a column's stand on y). A column that you na
 the new chart needs a number column that the old one cannot tell it, and the result has several to choose from, the
 change is refused in one sentence that names them, so a chart never moves to another measure without a word.
 """
+from ..words import column_says
 from .plan import ROLES, ChartProblem
 from .views.bars import FLAT, UPRIGHT
 
@@ -104,8 +105,11 @@ def carried(plan, new_type, table, kinds, options):
         roles["x"] = one("x")
     elif new_type == "number" and "value" not in given:
         roles["value"] = one("value")
-    elif new_type == "map" and "value" not in given and len(shown) == 1:
-        roles["value"] = shown[0]
+    elif new_type == "map" and "value" not in given:
+        amounts = [c for c in shown or numbers if not (column_says(c, "latitude") or column_says(c, "longitude"))]
+        if len(amounts) > 1:
+            _choose(new_type, "value", amounts)
+        roles["value"] = amounts[0] if amounts else None
     elif new_type == "heatmap":
         if "value" not in given:
             roles["value"] = one("value")
@@ -115,7 +119,7 @@ def carried(plan, new_type, table, kinds, options):
     elif new_type in POINTS:
         places = ("x", "y", "bubble_size") if new_type == "bubble" else ("x", "y")
         if plan.chart_type == "map" and plan.x is not None:
-            shown = [c for c in (plan.x, plan.y) if c not in taken]
+            shown = [c for c in (plan.x, plan.y, plan.value if new_type == "bubble" else None) if c is not None and c not in taken]
         if plan.chart_type in POINTS and not taken & {plan.x, plan.y, plan.bubble_size}:
             roles.update({role: getattr(plan, role) for role in places if role not in given})
         else:
