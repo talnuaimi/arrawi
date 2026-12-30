@@ -6,7 +6,8 @@ import re
 import arrawi
 from arrawi.table import Table
 
-README = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "README.md"), encoding="utf-8").read()
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))     # the repository: the package under test may be an installed copy
+README = open(os.path.join(ROOT, "README.md"), encoding="utf-8").read()
 
 
 def test_table_ask_shows_every_setting():
@@ -35,6 +36,6 @@ def test_the_first_lesson_runs_as_written():
 
 
 def test_the_version_is_one_number():
-    with open(os.path.join(os.path.dirname(arrawi.__file__), "..", "pyproject.toml"), encoding="utf-8") as file:
+    with open(os.path.join(ROOT, "pyproject.toml"), encoding="utf-8") as file:
         assert f'version = "{arrawi.__version__}"' in file.read()
     assert f"({arrawi.__version__})" in README
