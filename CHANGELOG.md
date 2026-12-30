@@ -9,7 +9,7 @@ Changed: you may need to do something
   themselves. Give `file="page.html"`, or call `.save("page.html")`. `narrative.reword()` no longer saves over the file of the
   narrative it started from.
 - **A narrative is words only.** `charts=True` is refused with a sentence that says what to do: put the cards on a dashboard,
-  with the story as `arrawi.TextCard(story.text)`. The chart settings of a narrative do nothing.
+  with the story as `arrawi.TextCard(story.body)`. The chart settings of a narrative do nothing.
 - `documentation=` and `stats=` on `ask` take only `True` or `False`. The text `"False"` counted as true.
 
 Added

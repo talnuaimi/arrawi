@@ -117,7 +117,7 @@ straight away, and a notebook saves what it shows. A shared notebook shows your 
 saved page instead.
 
 **A chart or a story.** To put words and charts together, use a dashboard and give it the story as a card:
-`arrawi.TextCard(story.text)`. A card on a dashboard has a fixed height, so a long story scrolls inside it. `story.text` is also
+`arrawi.TextCard(story.body)`. A card on a dashboard has a fixed height, so a long story scrolls inside it. `story.text` is also
 the plain text for an email.
 
 To make the cards read as one text, `story.reword()` asks the model for an opening, links between the cards and a
