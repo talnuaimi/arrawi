@@ -534,10 +534,28 @@ class Table:
             print("Note: " + warning)
         return result
 
-    def ask(self, question, **settings):
-        """Ask a question or make a request ("show me ..."). One ask gives one card. See arrawi.ask for the settings."""
+    def ask(self, question, *, sql=None, answer_in=None, asked_in=None, documentation=True, stats=True, chart_type=None, size=(2, 1),
+            max_words=None, model=None):
+        """Ask a question about this table, or ask for something ("show me ..."). One ask gives one card.
+
+        answer_in       "en" or "ar". Left out, the answer is in the language of the question.
+        asked_in        the language of the question, when Arrawi should not work it out (for example Arabic written in Latin letters)
+        documentation   send the table's documentation to the model (True) or only the column names (False)
+        stats           send the summary of each column (ranges, most common values) to the model
+        chart_type      a chart name, when you already know the chart you want
+        size            the card's size on the three-unit grid, such as (2, 1); a dashboard redraws it at its own size
+        max_words       the most words in the text (40), or {"title": 12, "subtitle": 15, "text": 40}
+        model           a model for this one ask (and for later requery or reword of its card), in place of the table's
+                        or arrawi.use's: table.ask("...", model="claude-opus-5-5")
+        sql             your own query: the model does not write one, it only writes the words for your result.
+                        table.ask("Average price by sale type", sql="SELECT sale_type, AVG(price_aed) AS price FROM sales GROUP BY 1")
+
+        When the query has run but a later step fails (the words or the chart), ask still gives back the card, with the
+        query and its result on it and card.reason saying which step failed. card.requery(sql=card.sql) tries again.
+        """
         from .card import ask
-        return ask(self, question, **settings)
+        return ask(self, question, sql=sql, answer_in=answer_in, asked_in=asked_in, documentation=documentation, stats=stats,
+                   chart_type=chart_type, size=size, max_words=max_words, model=model)
 
     def use(self, model=None, provider=None, key=None, effort=None):
         """Choose the model for this table only, in the same words as arrawi.use. Every ask on this table, and every

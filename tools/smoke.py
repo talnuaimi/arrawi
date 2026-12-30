@@ -1,6 +1,6 @@
 """A short run of an installed Arrawi, away from the source folder: load a table, answer with your own query and a
 stand-in for the model, draw, and save a page, a picture and a card. It fails loudly if the installed package is
-missing a file it needs (a style file, a font, the map outline, the word lists).
+missing a file it needs (a style file, a font, the map outline, the list of cities, the word lists).
 
     python tools/smoke.py          run from any folder where the source is not on the path
 """
@@ -28,8 +28,9 @@ def main():
         assert arrawi.Card.load(os.path.join(folder, "card.json")).text == card.text
         draw(pd.DataFrame({"country": ["Oman", "Qatar"], "sales": [1, 2]}), chart_type="map",
              value="sales").save(os.path.join(folder, "map.png"))
+        draw(pd.DataFrame({"city": ["Muscat", "الدوحة"], "sales": [1, 2]}), chart_type="map").save(os.path.join(folder, "cities.png"))
         arrawi.Dashboard(title="Sales", layout="A", cards={"A": card}, file=os.path.join(folder, "page.html"))
-        arrawi.Narrative(title="Sales", cards=[card], file=os.path.join(folder, "story.html"))
+        arrawi.Narrative(title="Sales", cards=[card]).edit(body="Kuwait sold 30.").save(os.path.join(folder, "story.html"))
     print("ok")
 
 

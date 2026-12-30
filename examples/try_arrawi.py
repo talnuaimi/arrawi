@@ -43,8 +43,8 @@ price = table.ask("كم متوسط سعر الشقة على الخارطة مق�
 missing = table.ask("Show me sales by the nationality of the buyer")
 print(missing, "\n")
 
-# 5. Keep the cards you like on a dashboard
-arrawi.Dashboard(
+# 5. Keep the cards you like on a dashboard. Nothing is written until you save it.
+page = arrawi.Dashboard(
     title="Flats, August to October 2026",
     subtitle="Where flats sold, and what they cost",
     source="Your source here",
@@ -54,5 +54,12 @@ arrawi.Dashboard(
     """,
     cards={"A": arrawi.TextCard("### Read me first\nThree months of **registered sales**. Prices are ==medians==."),
            "B": top, "C": off_plan, "D": price},
-    file="flats.html",
 )
+page.save("flats.html")
+
+# 6. Or as a story: words only. Look at it, change it by hand, then save it.
+intro = arrawi.TextCard("Three months of registered sales.")
+story = arrawi.Narrative(title="Flats, August to October 2026", cards=[intro, top, off_plan])
+print(story.text, "\n")
+story = story.edit(cards=[intro, top.reword(text="Al Waha led with 420 flats."), off_plan])
+story.save("flats-story.html")

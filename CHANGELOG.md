@@ -2,6 +2,32 @@
 
 The newest version is first. A version ending in `.dev0` is a working copy and is not released.
 
+## 0.1.5 (not yet released)
+
+Changed: you may need to do something
+- **A page is saved only when you say so.** `arrawi.Dashboard(...)` and `arrawi.Narrative(...)` no longer write a file by
+  themselves. Give `file="page.html"`, or call `.save("page.html")`. `narrative.reword()` no longer saves over the file of the
+  narrative it started from.
+- **A narrative is words only.** `charts=True` is refused with a sentence that says what to do: put the cards on a dashboard,
+  with the story as `arrawi.TextCard(story.text)`. The chart settings of a narrative do nothing.
+- `documentation=` and `stats=` on `ask` take only `True` or `False`. The text `"False"` counted as true.
+
+Added
+- `narrative.edit(...)`: change the words by hand before you save. The items (`cards=[...]`), the whole text (`body=`), the
+  title or the subtitle. No model is called.
+- A map finds about 7,300 cities by name, in English and Arabic.
+- `lang="Arabic"` and `lang="English"` work on pages, as `"ar"` and `"en"` do.
+- `help(table.ask)` lists every setting.
+- The README starts with a lesson that runs as written, a table of what each step changes, and what is sent to the model.
+
+Fixed
+- Another chart type keeps the columns the chart was about. A chart of revenue could turn into a chart of sales while the words
+  still spoke of revenue. When you choose another number yourself, a review line says so (`chart_measure`).
+- `card.requery` uses the documentation the table has now. Documentation added after the first question was ignored.
+- Earlier drafts, requests to the model and review notes are no longer in a narrative's page or a card saved as `.html`.
+- A currency changed by hand in a card's words is checked again.
+- `narrative.text` no longer shows the `**` and `==` marks of a card reworded by hand.
+
 ## 0.1.4 (17 December 2026)
 
 Added

@@ -4,7 +4,7 @@ Data narratives in Arabic and English.
 
 Arrawi is a Python library for inspectable data analysis and publication in Arabic and English. It turns an analytical question into a reusable card containing the answer, chart, and workings, with separate controls for revising the query, visual representation, and wording. The same findings can be assembled into dashboards or narratives.
 
-**Early release (0.1.4).** The tests run on recorded sample replies, without a key. Runs against a live model are only
+**Early release (0.1.5).** The tests run on recorded sample replies, without a key. Runs against a live model are only
 starting, so expect rough edges and please report them as issues.
 
 ## Install
@@ -15,15 +15,49 @@ pip install arrawi
 
 Python 3.10 or newer. Asking questions needs a model key: put it in an environment variable (for example
 `ANTHROPIC_API_KEY`) and pass the variable's name to `arrawi.use`. Charts, dashboards and `redraw` with options need no key.
-Arrawi never sends the rows of your table to the model: only column names, documentation, a summary of each column
-and up to 60 rows of each query's result.
+
+**What is sent to the model.** Not your table, but parts of what is in it:
+
+- the column names, your documentation, and a summary of each column. The summary holds real values: the lowest and
+  highest, the most common ones, and every name in a column of categories;
+- up to 60 rows of each query's result. When a query lists rows instead of adding them up, those are rows of your table.
+
+`stats=False` leaves the summary out, and `documentation=False` the documentation (see [Ask settings](#ask-settings)). The
+result is always sent. If a column must not leave your computer, take it out before you load the table.
+
+## Your first card
+
+This runs as it is, with a key. The table is four made-up lines:
+
+```python
+import pandas
+import arrawi
+
+arrawi.use(model="claude-haiku-5-5", key="ANTHROPIC_API_KEY")     # key is the NAME of the environment variable
+
+flats = pandas.DataFrame({"area": ["Marina", "Marina", "Old Town", "Deira"],
+                          "price": [1_200_000, 900_000, 1_500_000, 600_000]})
+table = arrawi.Table(flats, name="flats", documentation={"price": "The price of the flat in AED"})
+
+card = table.ask("Which area has the highest average price?")
+card                                                              # in a notebook the card shows itself; elsewhere: print(card)
+```
+
+The answer should be Old Town, at AED 1,500,000. Marina's average is 1,050,000 and Deira's is 600,000. Check it against the
+table above: that is the habit to keep with every card. Then change one thing:
+
+```python
+card.redraw(chart_type="column")                                  # another chart, no model call
+```
 
 ## In one screen
+
+`sales.csv` stands for a file of your own.
 
 ```python
 import arrawi
 
-arrawi.use(model="claude-haiku-5-5", key="ANTHROPIC_API_KEY")     # key is the NAME of the environment variable
+arrawi.use(model="claude-haiku-5-5", key="ANTHROPIC_API_KEY")
 table = arrawi.Table("sales.csv", documentation="sales_documentation.csv")   # documentation is optional
 
 card = table.ask("Which areas sold the most flats?")              # one ask, one card; Arabic question, Arabic answer
@@ -31,28 +65,67 @@ card = card.requery(prompt="only off-plan sales")                 # a new query 
 card = card.redraw(chart_type="column", top=5)                    # the chart only, no model call
 card = card.reword(answer_in="ar")                                # new words from the same result
 
-arrawi.Dashboard(title="Flats in Dubai", subtitle="...", source="Dubai Land Department",
-                 layout="""A B B
-                           C C D""",
-                 cards={"A": arrawi.TextCard("**Read me** ==first=="), "B": card, "C": ..., "D": ...},
-                 file="flats.html")
+page = arrawi.Dashboard(title="Flats in Dubai", subtitle="...", source="Dubai Land Department",
+                        layout="""A B B
+                                  C C D""",
+                        cards={"A": arrawi.TextCard("**Read me** ==first=="), "B": card, "C": ..., "D": ...})
+page                                                              # look at it
+page.save("flats.html")                                           # then save it
 ```
 
-Or the same cards as a narrative: one piece of text, each card's words a paragraph. `story.text` gives it as plain
-text, to paste into an email or to put on a dashboard with `arrawi.TextCard(story.text)`. Add `charts=True` to show
-each card in full: its heading, subtitle, chart and workings.
+**What each step changes.** Every one gives you a new card or page and leaves the old one as it was.
+
+| You write | It changes | Uses the model |
+| --- | --- | --- |
+| `table.ask("...")` | makes a card | yes |
+| `card.requery(prompt="...")` or `requery(sql="...")` | the query, so the result, words and chart too | yes |
+| `card.redraw(chart_type=..., top=...)` | the chart | no |
+| `card.redraw(prompt="...")` | the chart | yes |
+| `card.reword(text="...", title="...")` | the words, to yours | no |
+| `card.reword(answer_in="ar")` or `reword(max_words=20)` | the words, from the same result | yes |
+| `story.edit(...)` | the words of a narrative, to yours | no |
+| `story.reword()` | the words of a narrative | yes |
+| `.save("...")` | nothing: it writes a file | no |
+
+## Look, edit, save
+
+A narrative is the words of your cards as one piece of text, with no charts. Make it, look at it, change it, save it:
 
 ```python
-arrawi.Narrative(title="Flats in Dubai", subtitle="...", source="...",
-                 cards=[arrawi.TextCard("Your opening words"), card, other_card, arrawi.TextCard("Your closing words")],
-                 file="flats-story.html")
+intro = arrawi.TextCard("Your opening words")
+story = arrawi.Narrative(title="Flats in Dubai", subtitle="...", source="...", cards=[intro, card, other_card])
+story                                                             # look at it in the notebook
+story = story.edit(cards=[intro, card.reword(text="Marina sold the most flats."), other_card])    # your words for one card
+story.save("flats-story.html")                                    # the file is written now, not before
 ```
 
+`story.edit` changes words by hand and never calls a model:
+
+- `cards=[...]` is the list again, with your changes: reword a card, move it, add one or leave one out. Each card stays tied to
+  its own result. After `story.reword()`, start from `story.cards`, which has the new opening and closing in it.
+- `body="""..."""` replaces the whole text. `print(story.body)` gives you the text to copy, change and paste back. The new
+  text is no longer linked to the cards one by one, so it has no dotted lines.
+- `title=` and `subtitle=` change the headings.
+
+Numbers and currencies are checked again after an edit, and you are told what to review. An edit is never refused for them.
+
+A dashboard has no words of its own. Change a card (`card = card.reword(text="...")`), then make the dashboard again.
+
+**Nothing is saved until you say so.** A page is written when you call `.save("name.html")`, or when you give `file="name.html"`
+as you make it. Otherwise Arrawi says "Not saved". Two exceptions to know: `arrawi.draft_documentation` writes its draft file
+straight away, and a notebook saves what it shows. A shared notebook shows your earlier drafts and review notes, so share the
+saved page instead.
+
+**A chart or a story.** To put words and charts together, use a dashboard and give it the story as a card:
+`arrawi.TextCard(story.text)`. A card on a dashboard has a fixed height, so a long story scrolls inside it. `story.text` is also
+the plain text for an email.
+
 To make the cards read as one text, `story.reword()` asks the model for an opening, links between the cards and a
-closing (`story.reword(prompt="shorter")`, `story.reword(answer_in="ar")`). Words only: the charts stay the same, every
+closing (`story.reword(prompt="shorter")`, `story.reword(answer_in="ar")`). Every
 number is checked against its card, and a card whose new words fail the check keeps its own. In the opening and the
 closing, a sentence may use the numbers of one card only. Put into another language, the title, the subtitle and your
-own words must come back in that language with their numbers. The page of words does not show card titles, so a
+own words must come back in that language with their numbers. A currency that is dropped or swapped in a translation
+is not noticed, so read every translation. The page of words does not show card titles, so a
 new text that leaves its number to its title is asked for again, and failing that the card keeps its own words.
 A title or a translation that runs over its word limit is asked for again once and then kept, with a note: length
 never blocks a translation. `show_sources=True` puts the faint dotted line under each traced number on the page of
@@ -265,12 +338,17 @@ word is asked for again once, and said on the card if it is still there. Arrawi 
 bar, column, grouped_bar, grouped_column, stacked_bar, stacked_column (percent=True), deviation, dot, line (also multiline), area,
 scatter, bubble, pie (donut=True), interval, histogram, heatmap (labels=True prints the values), map, number, date_range, table.
 
-**Maps.** `chart_type="map"` (or ask: "show the sales on a map") draws one of two maps, from the record of what each column holds:
-dots, where the result has a longitude and a latitude (`value=` gives the size of each dot, `breakdown=` its colour); or
-countries shaded by a number, where the result has a column of countries (names in English or Arabic, or two-letter or
-three-letter codes; a name that is not found is said under the map). The outline of countries behind is bundled
-(`arrawi/charts/world.json`, from Natural Earth, public domain), so a page with a map needs no connection. It is an outline,
-not a street map, and a city's name alone is not a place Arrawi can find: cities need a longitude and a latitude in the data.
+**Maps.** `chart_type="map"` (or ask: "show the sales on a map") draws one of three maps, from what the columns hold:
+
+- **Cities**, one dot for each, found by name in English or Arabic. Arrawi knows about 7,300 larger cities. When two cities have
+  one name the larger is drawn and a note says which; a column of countries, or "London, Canada", settles it.
+- **Countries** shaded by a number, from names in English or Arabic, or two-letter or three-letter codes.
+- **Places** from a longitude and a latitude. Areas inside a city, such as Deira, need these: they are not found by name.
+
+On all three, `value=` is the number to show. On the dots, `breakdown=` gives the colour. A name that is not found is said under
+the map. The outline of countries and the list of cities come with Arrawi (`arrawi/charts/world.json` and `cities.json`, made with
+Natural Earth, public domain), so a map needs no connection. It is an outline, not a street map.
+A city Arrawi does not have, or another name for one, can be added in `arrawi/words.yaml`.
 Dots follow the style's `most_points` (1,000), like a scatter, with a note when some are left out; places either side of
 the 180 line are drawn together; and a country with no number is left unshaded and named under the map.
 
@@ -308,8 +386,7 @@ card = card.redraw(colours=["teal", "orange", "navy"])              # your own l
 card = card.redraw(colours=None)                                    # back to the usual colours
 ```
 
-The same three work for a whole page: `arrawi.Dashboard(..., highlight_colour="navy", colours={"Ready": "teal"})` and
-`arrawi.Narrative(...)`. A card's own colours win over the page's. In words too: `card.redraw(prompt="make the bars teal")`.
+The same three work for a whole dashboard: `arrawi.Dashboard(..., highlight_colour="navy", colours={"Ready": "teal"})`. A card's own colours win over the page's. In words too: `card.redraw(prompt="make the bars teal")`.
 A colour Arrawi does not know, or a name that is not on the chart, is refused in one sentence.
 
 ## Style
@@ -322,8 +399,11 @@ A colour Arrawi does not know, or a name that is not on the chart, is refused in
 `card.save("card.png")` is a picture of the card: title, words, colour key and chart on a white card (`.svg` too).
 `card.chart.save("chart.png")` is the chart alone. `.html` keeps the workings; `.json` keeps everything.
 
-A dashboard or a narrative writes its page when it is made. To make it first and save it later, give `file=None`:
-`page = arrawi.Dashboard(..., file=None)`, then `page.html()` for the page as text or `page.save("sales.html")` when you want the file.
+A dashboard and a narrative are saved with `.save("sales.html")`, or as they are made with `file="sales.html"`.
+`page.html()` gives the page as text.
+
+What goes in a file: a page, a picture and a card saved as `.html` hold the final words, the query and the result, and never
+your earlier drafts, your requests to the model or the review notes. A `.json` holds everything, so keep it to yourself.
 
 Every file is written all or nothing: the new page is written beside the old one and swapped in when it is complete, so a
 run that fails half way leaves the page that was there, whole.
