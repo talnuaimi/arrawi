@@ -70,7 +70,7 @@ def test_anything_but_true_or_false_is_refused_before_a_model_is_called(asked, n
     assert not asked
 
 
-@pytest.mark.parametrize("then,expected", [("none", True), ("given", False)])
+@pytest.mark.parametrize("then,expected", [("none", False), ("given", False)])
 def test_a_card_saved_before_this_was_kept(asked, tmp_path, then, expected):
     data = table()
     card = data.ask("Which area pays most?", documentation=False)

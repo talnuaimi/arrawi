@@ -143,7 +143,7 @@ def test_a_new_query_brings_the_new_tables_meaning_with_its_new_result(tmp_path)
     new = arrawi.Table(pd.DataFrame({"rate": [0.4], "price_usd": [5]}), name="rates")
     arrawi.use(model=says("The rate was 40% and the price USD 5."))
     fresh = arrawi.Card.load(path, table=new).requery(sql="SELECT rate, price_usd FROM rates")
-    assert fresh.percentages is None and fresh.currencies is None        # result and meaning change together
+    assert fresh.percentages is None and fresh.currencies == ["USD"]        # result and meaning change together
     assert not [c for c in fresh.checks if code_of(c) in ("numbers", "currency")]
     assert fresh.to_dict()["percentages"]["points"] == [] and fresh.to_dict()["currencies"] == ["USD"]
 

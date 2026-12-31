@@ -35,6 +35,11 @@ _AS_FRACTION = re.compile("|".join(re.escape(str(w)) for w in words.WORDS["descr
 _TIMES_100 = re.compile(r"\*\s*100(?:\.0+)?(?![\w.])|(?<![\w.])100(?:\.0+)?\s*\*")
 
 
+def plain(entry):
+    """An entry of the record as a plain number, when what it was known to be may not be said."""
+    return _entry(entry.get("column"), NUMBER)
+
+
 def has_percent(unit):
     return any(sign in str(unit or "") for sign in _PERCENT_SIGNS)
 

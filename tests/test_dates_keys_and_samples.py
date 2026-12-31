@@ -388,8 +388,9 @@ def test_a_query_that_reuses_a_name_is_read_without_going_round():
     assert flagged(ask(NUMBERS, sql, "The numbers add up to 820.")) == []
 
 
-def test_a_result_too_long_to_count_gives_the_writer_no_count_of_the_rows_kept():
-    card = ask({"units": [2] * 25000}, "SELECT units, units FROM t", "There are 10,000 rows.")
+def test_a_result_too_long_to_count_gives_the_writer_no_count_of_the_rows_kept(monkeypatch):
+    monkeypatch.setattr("arrawi.guard._whole_result", lambda *_: None)      # as when there is no time left to work it out
+    card = ask({"units": [2] * 25000}, "SELECT units FROM t", "There are 10,000 rows.")
     message = next(record["message"] for record in card.log if record["step"] == "writer")
     assert card.facts.get("result_cut") and not card.facts.get("whole_result")
     assert "10,000" not in message and "10000" not in message and "9,940" not in message and "25,000 rows or more" in message, message[-1200:]

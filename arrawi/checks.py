@@ -54,7 +54,7 @@ class Check(str):
 CODES = {"numbers": "Numbers not found", "length": TOO_MANY, "language": "The text is not in", "ending": "Last sentence",
          "currency": "Currency not in the data", "wording": "Arabic wording", "percent_unread": ("A percentage could not be confirmed", "Review percentage format"),
          "averaging_rule": "Review averaging rule", "chart_measure": "Review the chart", "empty": "The text is empty",
-         "chart": ("The chart ", "No chart", "Not drawn as parts of a whole"), "data": "The data is not the data", "no_rows": "the query returned no rows"}
+         "chart": ("The chart ", "No chart", "Not drawn as parts of a whole"), "data": "The data is not the data", "documentation": "The table's documentation was not sent", "no_rows": "the query returned no rows"}
 WORD_CODES = ("numbers", "percent_unread", "percentage_points", "length", "language", "ending", "currency", "wording", "empty", "chart_measure")     # the checks on a card's words
 NO_ROWS_CODES = ("no_match", "no_rows")                                               # a query that found nothing
 

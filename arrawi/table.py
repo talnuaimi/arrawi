@@ -4,6 +4,7 @@
     table = arrawi.Table("sales.csv", documentation="sales_documentation.csv")
     card = table.ask("Which areas sold the most flats?")
 """
+import copy
 import csv
 import decimal
 import hashlib
@@ -450,6 +451,16 @@ class Table:
             self._kinds_plain = of_table(self, documentation=False)
         return self._kinds_plain
 
+    def without_documentation(self):
+        """This table as a model knows it that is not sent the documentation: the same data, and no word of what you said
+        about it. For Arrawi's own steps."""
+        if not self.documentation and not self.row_line:
+            return self
+        plain = copy.copy(self)
+        plain.documentation, plain.documentation_status, plain.row_line, plain._each_row = {}, "none", None, None
+        plain._kinds = self._kinds_alone()
+        return plain
+
     def describe(self, documentation=True, stats=True):
         """What a model is told about the table: the columns and their kinds, with documentation and summary if asked. No rows."""
         lines = [f"Table {self.name}: {self.rows:,} rows, {len(self.columns)} columns."]
@@ -462,7 +473,9 @@ class Table:
             lines += describe_lines(self)
         for column in self.columns:
             kind = self.kind(column)
-            held = (self.kinds if documentation else self._kinds_alone()).get(column) if stats or documentation else None
+            held = (self.kinds if documentation else self._kinds_alone()).get(column)
+            if held and held[1] == "guess" and not stats:    # guessed from the name and the values together, so it goes with the
+                held = None                                  # facts about the values, and never with what you wrote of another column
             line = (f"- {column} ({kind}" + (f", {_KIND_WORDS[held[0]]}" if held and held[1] != "data" else "")
                     + (f", written in the data as {self.units[column].format('N')}" if column in self.units else "") + ")")
             entry = self.documentation.get(column, {}) if documentation else {}

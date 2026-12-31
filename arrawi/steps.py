@@ -1,6 +1,7 @@
 """The two model steps of an ask. The analyst writes the plan and the query; code checks and runs the query.
 The writer writes the title, subtitle and text from the result; code checks every number and the length.
 Each step changes the card it is given. Card.requery and Card.reword call them again."""
+import copy
 import re
 from numbers import Real
 
@@ -94,7 +95,7 @@ def write(card):
         more = "many" if card.facts.get("result_cut") else f"{total - 2 * half:,}"
         table_text = "\n".join(lines[:half + 1] + [f"... {more} more rows, not shown to you here (never mention this to the reader) ..."]
                                + lines[half + 1:])
-        summary = _summary_of(card)
+        summary = _summary_of(as_sent(card))
         if summary:
             whole = card.facts.get("rows_before_cut") if card.facts.get("whole_result") else None
             table_text += ("\n\nSummary of " + (f"all {whole or total:,} rows" if whole or not card.facts.get("result_cut") else "some of the rows, picked at random")
@@ -107,12 +108,13 @@ def write(card):
             if described.get(str(column)):
                 source = told(card).get("documented_as", {}).get(str(column))     # the author's words in full, never cut
                 documented.append(f"- {column}{f' ({source})' if source else ''}: {described[str(column)]}")
+    seen = as_sent(card)
     message = (f"Question: {card.question}\nAnswer in: {LANGUAGE_NAMES[card.answer_in]}\n\nPlan:\n"
                + "\n".join(f"- {line}" for line in card.outline)
                + f"\n\nQuery:\n{card.sql}\n\nResult ({(card.facts.get('rows_before_cut') if card.facts.get('result_cut') else None) or len(card.result):,} rows"
                + (" or more" if card.facts.get("result_cut") and card.facts.get("whole_result") is None else "")
                + (f", the first {half} and the last {half} shown" if long else "")
-               + f"):\n{table_text}\n" + facts_for_writer(card)
+               + f"):\n{table_text}\n" + facts_for_writer(seen)
                + ("\nWhat the result's columns mean:\n" + "\n".join(documented) + "\n" if documented else "")
                + (glossary(english_of(card), terms_of(card)) if card.answer_in == "ar" else ""))
     card.context["sent"] = {**card.context.get("sent", {}), "writer": sent_to("writer", card, described=bool(documented))}
@@ -120,12 +122,12 @@ def write(card):
     for attempt in range(2):
         reply, record = call("writer", system, message, writer_form())
         card.log.append(record)
-        card.title, card.subtitle, card.text = (tidy(str(reply.get(k) or "").strip(), card) for k in ("title", "subtitle", "text"))
+        card.title, card.subtitle, card.text = (tidy(str(reply.get(k) or "").strip(), seen) for k in ("title", "subtitle", "text"))
         card.highlight, card.unit = None, _text_or_none(reply.get("unit"))   # nothing is highlighted unless you ask: redraw(highlight=...)
-        problems = word_problems(card, sent_only=True)     # asked again only for what it could know (see word_problems)
+        problems = word_problems(as_sent(card))            # asked again only for what it could know, and told no more
         if not problems:
             break
-        message += "\nYour last answer could not be used: " + " ".join(for_model(problems, card)) + "\nWrite it again.\n"
+        message += "\nYour last answer could not be used: " + " ".join(problems) + "\nWrite it again.\n"
     def has(found, code):
         return any(code_of(p) == code for p in found)
     if has(problems, "language") or has(problems, "empty"):      # one more try, then a plain refusal: never a card in the
@@ -133,9 +135,9 @@ def write(card):
                  + ("\nThe text is empty. Answer the question in the text.\n" if has(problems, "empty") else ""))
         reply, record = call("writer", system, message + asked, writer_form())
         card.log.append(record)
-        card.title, card.subtitle, card.text = (tidy(str(reply.get(k) or "").strip(), card) for k in ("title", "subtitle", "text"))
+        card.title, card.subtitle, card.text = (tidy(str(reply.get(k) or "").strip(), seen) for k in ("title", "subtitle", "text"))
         card.unit = _text_or_none(reply.get("unit"))
-        problems = word_problems(card, sent_only=True)
+        problems = word_problems(as_sent(card))
         if has(problems, "empty"):
             raise ArrawiProblem("the model gave no text to answer with, in three tries. "
                                 "Try again; if it keeps happening, try another model with arrawi.use(model=...).")
@@ -144,7 +146,7 @@ def write(card):
                                 "Try again; if it keeps happening, try another model with arrawi.use(model=...).")
     if card.unit and money_problems((card.unit,), card):   # a currency the data does not name never goes on the chart's numbers
         card.unit = None
-    if told(card).get("sent"):                             # the lines the author reads come from everything the table knows
+    if as_sent(card) is not card:                          # the lines the author reads come from everything the table knows
         problems = word_problems(card)
     problems = _within_words(card, problems)
     card.checks = [c for c in card.checks if code_of(c) not in WORD_CODES]      # found again by their codes (checks.CODES)
@@ -224,7 +226,7 @@ def point_changes(card):
 def currencies_to_save(card, sent_only=False):
     """The currencies the card's data names, to save with the card, so its words are checked the same without the
     table. sent_only: those the model was sent (with documentation=False, none that only the documentation names)."""
-    return sorted(unsourced_currencies("", data_says(card, sent_only=sent_only))[1])
+    return sorted(unsourced_currencies("", data_says(as_sent(card) if sent_only else card))[1])
 
 
 def percentages_to_save(card):
@@ -238,49 +240,80 @@ def percentages_to_save(card):
             "unread": [columns[p] for p in sorted(percent_unread(card))]}
 
 
-def data_says(card, sent_only=False):
+def data_says(card):
     """Everything the data says about itself, as text, for the currency check: column names, documentation, units,
-    the question and the query. sent_only: only what the model was sent, so with documentation=False nothing the
-    documentation says."""
+    the question and the query. The currencies the table names are taken when the result is made and kept with it
+    (told), like all else the table said about it: documentation changed later is for the next query."""
     parts = [str(card.question or ""), str(card.sql or "")]
     if card.result is not None:
         parts += [str(c) for c in card.result.columns]
-    if getattr(card, "currencies", None) is not None:       # a loaded card: the currencies saved with its result, whatever
-        sent = getattr(card, "currencies_sent", None)       # table it has been given for the next query
-        return " ".join(parts + [str(c) for c in (sent if sent_only and sent is not None else card.currencies)])
-    table = card.source
-    if table is not None:
-        parts += [str(c) for c in table.columns] + [str(u) for u in (getattr(table, "units", {}) or {}).values()]
-        if sent_only and not card.context.get("documentation", True):
-            return " ".join(parts)
-    for entry in (getattr(table, "documentation", {}) or {}).values() if table is not None else ():
+        told(card)
+    if getattr(card, "currencies", None) is not None:
+        return " ".join(parts + [str(c) for c in card.currencies])
+    return " ".join(parts + _table_says(card.source))
+
+
+def _table_says(table):
+    """What a table says about itself, in pieces of text: its column names, the units its file writes, its documentation."""
+    if table is None:
+        return []
+    parts = [str(c) for c in table.columns] + [str(u) for u in (getattr(table, "units", {}) or {}).values()]
+    for entry in (getattr(table, "documentation", {}) or {}).values():
         parts += [str(v) for v in entry.values() if v] if isinstance(entry, dict) else [str(entry)]
-    return " ".join(parts)
+    return parts
 
 
-def missing_numbers(text, card, more=(), more_percent=(), years=True, counts=True, sent_only=False):
+def as_sent(card):
+    """The card as a model knows it. With documentation=False that is a copy of the card that knows nothing the
+    documentation says; otherwise it is the card itself. Everything that decides whether a model is asked again, and
+    what it is then told, is worked out from this copy: a second request that depends on something the model was never
+    sent would let it out by the back door. The lines the author reads come from the card, which knows everything."""
+    if card.context.get("documentation", True) or card.result is None:
+        return card
+    kept = told(card)
+    if not kept.get("sent"):
+        return card
+    seen = copy.copy(card)
+    seen.__dict__.pop("_said_numbers", None)                # worked out for the card's own words, with all it knows
+    seen.told = {**kept, "documentation": {}, "documented_as": {}, "row_line": "", "numbers": _without_the_documented(kept.get("numbers")),
+                 **kept["sent"], "sent": None}
+    if card.source is not None:
+        seen.source = card.source.without_documentation()
+    seen.percentages = None
+    if card.currencies_sent is not None:
+        seen.currencies = card.currencies_sent
+    return seen
+
+
+def _without_the_documented(entries):
+    """For a card from a file that does not keep how its numbers read without the documentation: what only the
+    documentation said about a number is left out."""
+    return [quantity.plain(entry) if isinstance(entry, dict) and entry.get("by") == "documentation" else entry for entry in entries] \
+        if isinstance(entries, list) else entries
+
+
+def missing_numbers(text, card, more=(), more_percent=(), years=True, counts=True):
     """The numbers in the text that the card's result and facts do not account for, as written. more: other plain
     numbers the text may use; more_percent: other percentages it may use, as percentages only.
     years=False: without the years the rows cover, to see which numbers pass only as such a year.
     counts=False: without the counts of rows, to see which numbers pass only as such a count.
-    sent_only: as the model could know it (see _as_known).
 
     The rows kept of a longer result are not a count of the data: "covers 10,000 records" is wrong of 25,000. The
     writer is not given that number (write), and the card's words may say it only where they also say how many
     rows there are ("10,000 of the 25,000 rows")."""
     asked = [n for n in _asked_numbers(card) if not _like_a_year(n)]
-    result, names = _measured(card, sent_only)
-    known, cut = _as_known(card, sent_only), bool(card.facts.get("result_cut"))
+    result, names = _measured(card)
+    known, cut = told(card), bool(card.facts.get("result_cut"))
     shown = []
     if cut and counts and card.facts.get("rows_before_cut") and any(
             value == card.facts["rows_before_cut"] and not percent
             for part in (text, card.title, card.subtitle, card.text) for _, value, _, percent in numbers_in(part or "")):
         shown = [card.facts.get("rows_kept", len(card.result))]
-    return unsourced_numbers(text, result, extra_numbers(card, counts=counts, sent_only=sent_only) + asked + list(more) + shown, counts=asked,
+    return unsourced_numbers(text, result, extra_numbers(card, counts=counts) + asked + list(more) + shown, counts=asked,
                              totals=[card.facts.get("rows_in_table"), card.facts.get("rows_used"), _rows_with_data(card)] if counts else [],
                              percent_columns=percent_columns(card), percent_points=percent_points(card), extra_percent=more_percent,
-                             percent_fractions=percent_fractions(card), years=covered_years(card, sent_only) if years else (),
-                             exact=names + exact_numbers(card, sent_only), sample=cut, year_columns=_positions(card, known.get("year_columns")),
+                             percent_fractions=percent_fractions(card), years=covered_years(card) if years else (),
+                             exact=names + exact_numbers(card), sample=cut, year_columns=_positions(card, known.get("year_columns")),
                              codes=_positions(card, known.get("code_columns")))
 
 
@@ -289,7 +322,7 @@ def _like_a_year(number):
     return float(number).is_integer() and FIRST_YEAR <= number <= LAST_YEAR
 
 
-def exact_numbers(card, sent_only=False):
+def exact_numbers(card):
     """Numbers the words may say as they are and in no rounded form. Years the query itself names (WHERE year =
     2019) and the years its date columns span: "in 2020" is not 2019 said loosely, as "about 2,000 units" may be
     1,998. Every number written inside a text value ("summer 2025", "Route 66", a code kept as text): it is part of
@@ -300,7 +333,7 @@ def exact_numbers(card, sent_only=False):
         if _is_text(card.result[column]):
             for value in card.result[column].dropna().astype(str).head(5000):
                 found += [int(n) for n in re.findall(r"\d{1,40}", value)]
-    names = {str(card.result.columns[position]) for position in name_positions(card, sent_only)} if card.result is not None else set()
+    names = {str(card.result.columns[position]) for position in name_positions(card)} if card.result is not None else set()
     for column, facts in ((card.facts.get("whole_result") or {}).items() if card.facts.get("result_cut") else ()):
         if str(column) in names and isinstance(facts, dict):
             found += [int(v) for v in (facts.get("lowest"), facts.get("highest"))
@@ -322,26 +355,6 @@ def money_problems(texts, card):
         return []
     says = f"The data says {', '.join(sorted(known))}." if known else "The data names no currency: leave the currency out."
     return [Check("currency", "Currency not in the data: " + ", ".join(dict.fromkeys(wrong)) + ". " + says, list(dict.fromkeys(wrong)))]
-
-
-def for_model(problems, card):
-    """The check's findings as the model may read them. The check knows the documentation even when the ask was made
-    with documentation=False; the model was not sent it, so a currency only the documentation names is not said."""
-    told = []
-    for problem in problems:
-        if code_of(problem) == "currency" and not card.context.get("documentation", True):
-            sent = unsourced_currencies("", data_says(card, sent_only=True))[1]
-            wrong = [w for text in (card.title, card.subtitle, card.text, card.unit or "") for w in unsourced_currencies(text, data_says(card))[0]]
-            problem = Check("currency", "Currency not in the data: " + ", ".join(dict.fromkeys(wrong)) + "."
-                            + (f" The data says {', '.join(sorted(sent))}." if sent else " Leave the currency out."))
-        elif code_of(problem) == "numbers" and not card.context.get("documentation", True):
-            from .number_sources import _TEXT_SAYS
-            parts = _TEXT_SAYS.match(str(problem))               # "the calculated value is 34% (z)": the scale of z is
-            entry = quantity.named(card).get(parts.group("column")) if parts else None   # known from the documentation
-            if entry and entry.get("by") == "documentation":     # only, so the model is told no more than "no match"
-                problem = not_matched(list(problem.items))
-        told.append(problem)
-    return told
 
 
 def _within_words(card, problems):
@@ -418,18 +431,27 @@ def told(card):
         found["documentation"], found["documented_as"] = _documented(card, table, roles, amounts)
         found["date_spans"] = {str(column): [first, last] for column, (first, last) in table.date_spans().items()}
         found.update(_years_and_names(card, table, table.kinds, roles))
-        if not card.context.get("documentation", True):     # and as they read without the documentation (_as_known)
-            alone = _years_and_names(card, table, table._kinds_alone(), roles)
-            if alone != {key: found[key] for key in alone}:
-                found["sent"] = alone
         found["shape_line"] = writer_lines(table)
         rows = shape(table)
         found["copies"] = rows["copies"] or None
         if card.context.get("documentation", True):             # the author's line: what one row is. Kept only when it was sent
             found["row_line"] = writer_row_line(table, stats=card.context.get("stats", True))
         found["rows_with_data"] = rows["rows_with_data"] if rows["empty_rows"] else None
+    if getattr(card, "currencies", None) is None:
+        card.currencies = _codes(table)
+        card.currencies_sent = card.currencies
+    if table is not None and not card.context.get("documentation", True) and table.without_documentation() is not table:
+        alone = copy.copy(card)                             # and how the same result reads without the documentation, when the model
+        alone.source, alone.currencies = table.without_documentation(), None      # is not sent it (as_sent)
+        found["sent"] = told(alone)
+        card.currencies_sent = alone.currencies
     card.told = found
     return found
+
+
+def _codes(table):
+    """The codes of the currencies a table names."""
+    return sorted(unsourced_currencies("", " ".join(_table_says(table)))[1])
 
 
 def _documented(card, table, roles, amounts):
@@ -690,7 +712,7 @@ def _summary_of(card):
     """The summary of a long result's number columns, for the writer. Of an identifier only how many there are, the
     lowest and the highest: no total and no average of names written in digits."""
     lines = []
-    names = {str(card.result.columns[position]) for position in name_positions(card, sent_only=True)}
+    names = {str(card.result.columns[position]) for position in name_positions(card)}
     uncounted = card.facts.get("result_cut") and card.facts.get("whole_result") is None
     for column, facts in _summary_numbers(card.result, card.facts).items():
         if str(column) in names:
@@ -735,18 +757,18 @@ def facts_for_writer(card):
     return line + quantity.for_writer(card) + "\n"
 
 
-def extra_numbers(card, counts=True, sent_only=False):
+def extra_numbers(card, counts=True):
     """Numbers the words may use besides the result's own. counts=False leaves out the counts of rows. A year the
     query names, the years of the date columns and the numbers inside text values are not here: they are said
     exactly (exact_numbers). Nor are the rows kept of a longer result (see missing_numbers)."""
     cut = bool(card.facts.get("result_cut"))
     uncounted = cut and card.facts.get("whole_result") is None   # some rows of a result nobody counted: how many were kept says nothing
     extra = [card.facts.get("rows_in_table"), card.facts.get("rows_used")] + ([] if cut else [card.facts.get("rows_in_result")]) if counts else []
-    names = {str(card.result.columns[position]) for position in name_positions(card, sent_only)} if card.result is not None else set()
+    names = {str(card.result.columns[position]) for position in name_positions(card)} if card.result is not None else set()
     if card.sql:                                               # numbers in the query and the table's name: ..._summer2025, WHERE price > 2000000
         extra += [n for n in (int(n) for n in re.findall(r"\d{1,9}", card.sql)) if not _like_a_year(n)]
     if card.result is not None:
-        codes = _positions(card, _as_known(card, sent_only).get("code_columns"))
+        codes = _positions(card, told(card).get("code_columns"))
         for position, column in enumerate(card.result.columns):   # numbers inside text values: "summer 2025", "2025/26" (the digits
             series = card.result.iloc[:, position]                 # of a code are said exactly, under any name the query gives it)
             if _is_text(series) and position not in codes and not words.column_says(str(column), "identifier"):
@@ -763,21 +785,11 @@ def extra_numbers(card, counts=True, sent_only=False):
     return extra
 
 
-def _as_known(card, sent_only=False):
-    """What the table said about the result's years and identifiers (told). sent_only: as it reads without the
-    documentation, when the ask was made with documentation=False. The model is asked to write again only for
-    what it could know: a retry that depends on something it was never sent would change what it writes by the
-    back door. The lines the author reads, and the notes under the numbers, use everything the table knows."""
-    kept = told(card)
-    sent = kept.get("sent") if sent_only else None
-    return {**kept, **sent} if isinstance(sent, dict) else kept
-
-
-def covered_years(card, sent_only=False):
+def covered_years(card):
     """The years the rows of the answer cover, from the table's columns of years (see _years_used): a set of whole
     numbers. A saved card that holds anything else there gives nothing."""
     from .kinds import FIRST_YEAR, LAST_YEAR
-    kept = _as_known(card, sent_only).get("years")
+    kept = told(card).get("years")
     found = set()
     for years in (kept.values() if isinstance(kept, dict) else ()):
         if isinstance(years, (list, tuple)) and len(years) <= MOST_YEARS:
@@ -785,20 +797,20 @@ def covered_years(card, sent_only=False):
     return found
 
 
-def name_positions(card, sent_only=False):
+def name_positions(card):
     """The positions of the result's columns that are identifiers of the table for certain, taken as they are
     (told["key_columns"], see _name_columns): the columns the number check measures nothing from."""
-    kept = _as_known(card, sent_only).get("key_columns")
+    kept = told(card).get("key_columns")
     kept = {str(name) for name in kept} if isinstance(kept, (list, tuple)) else set()
     columns = [str(c) for c in card.result.columns] if card.result is not None else []
     return {position for position, column in enumerate(columns) if column in kept and columns.count(column) == 1}
 
 
-def _measured(card, sent_only=False):
+def _measured(card):
     """(the result with its identifier columns emptied, the identifiers themselves). An identifier is a name written
     in digits: the words may say it as it is ("branch 120"), and nothing may be worked out from it. No total of
     identifiers, no difference between two of them and no growth from one to the next is a number of the data."""
-    names = name_positions(card, sent_only)
+    names = name_positions(card)
     if not names:
         return card.result, []
     result, said = card.result.copy(), []
@@ -945,15 +957,15 @@ def result_notes(card):
     return notes
 
 
-def word_problems(card, sent_only=False):
-    """The check lines for the card's words. sent_only: the numbers as the model could know them (_as_known)."""
+def word_problems(card):
+    """The check lines for the card's words."""
     problems = []
     if not markup.plain(card.text or "").strip():           # a card answers in its text: a title alone is not an answer
         problems.append(Check("empty", NO_TEXT))
     if card.result is not None:
         missing = []
         for part in (card.title, card.subtitle, card.text):
-            missing += missing_numbers(part, card, sent_only=sent_only)
+            missing += missing_numbers(part, card)
         points = point_problems(card)                      # numbers said in percentage points: {as written: a line, or None when right}
         missing = [written for written in missing if written not in points]
         if missing:

@@ -50,7 +50,7 @@ def check(sql, table):
         return ["there is no query."], []
     try:
         statements = [s for s in sqlglot.parse(str(sql).strip().rstrip(";"), read="duckdb") if s is not None]
-    except sqlglot.errors.ParseError as problem:
+    except sqlglot.errors.SqlglotError as problem:           # a quote left open ('O'Brien') is found before the parsing starts
         return [f"the query does not read as SQL: {str(problem).splitlines()[0]}"], []
     if len(statements) != 1:
         return ["the query must be one statement."], []
@@ -274,23 +274,25 @@ def _random_rows(cursor, rows, most_rows):
     return [first] + [row for _, row in kept], count + 1, read_all
 
 
-def _whole_result(sql, table, names, result, seconds):
+def _whole_result(sql, result, table, seconds):
     """Figures of a long result worked out by the database over every row of it, not over the rows that are kept:
     {"rows": the number of rows, "columns": {column: {count, total, lowest, quarter, median, three quarters, highest,
-    average}}} for the number columns. None when it cannot be worked out in the time left (two columns of one name,
-    a query that is too slow): the card then says its figures are of the kept rows only."""
-    numeric = [c for c in result.columns if pd.api.types.is_numeric_dtype(result[c]) and not pd.api.types.is_bool_dtype(result[c])]
-    if seconds <= 0 or len(set(names)) != len(names) or list(result.columns) != [str(n) for n in names]:
+    average}}} for the number columns. None when it cannot be worked out in the time left: the card then says its
+    figures are of the kept rows only. Every column is asked for by its place and never by its name: to the database
+    price and PRICE are one name, and the second column would be given the figures of the first."""
+    if seconds <= 0:
         return None
+    places = [f"arrawi_{i}" for i in range(result.shape[1])]
+    numeric = [i for i in range(result.shape[1]) if pd.api.types.is_numeric_dtype(result.iloc[:, i]) and not pd.api.types.is_bool_dtype(result.iloc[:, i])]
     parts = ["COUNT(*)"]
-    for column in numeric:
-        q = '"' + str(column).replace('"', '""') + '"'
+    for i in numeric:
+        q = places[i]
         parts += [f"COUNT({q})", f"SUM({q})", f"MIN({q})", f"QUANTILE_CONT({q}, 0.25)", f"MEDIAN({q})", f"QUANTILE_CONT({q}, 0.75)", f"MAX({q})", f"AVG({q})"]
     cursor = table.connection.cursor()
     timer = threading.Timer(max(0.001, seconds), cursor.interrupt)
     timer.start()
     try:
-        row = cursor.execute(f"SELECT {', '.join(parts)} FROM ({str(sql).strip().rstrip(';')}) AS whole_result").fetchone()
+        row = cursor.execute(f"SELECT {', '.join(parts)} FROM ({str(sql).strip().rstrip(';')}\n) AS whole_result({', '.join(places)})").fetchone()
     except Exception:
         return None
     finally:
@@ -300,7 +302,7 @@ def _whole_result(sql, table, names, result, seconds):
     def plain(value):
         return value if value is None or (isinstance(value, int) and not isinstance(value, bool)) else float(value)
     labels = ("count", "total", "lowest", "quarter", "median", "three quarters", "highest", "average")
-    columns = {str(column): dict(zip(labels, map(plain, row[1 + 8 * i: 9 + 8 * i]))) for i, column in enumerate(numeric)}
+    columns = {str(result.columns[i]): dict(zip(labels, map(plain, row[1 + 8 * n: 9 + 8 * n]))) for n, i in enumerate(numeric)}
     return {"rows": int(row[0]), "columns": {c: f for c, f in columns.items() if f["count"]}}
 
 
@@ -339,7 +341,7 @@ def run(sql, table, seconds=SECONDS, most_rows=MOST_ROWS):
     result = _tidy(_exact_whole_numbers(pd.DataFrame(rows, columns=_unique_names(names)), rows), warnings)
     facts = {"rows_in_table": table.rows, "rows_in_result": len(result), "result_cut": cut}
     if cut:
-        whole = _whole_result(sql, table, names, result, seconds - (time.monotonic() - started))
+        whole = _whole_result(sql, result, table, seconds - (time.monotonic() - started))
         facts.update(rows_before_cut=whole["rows"] if whole else seen, rows_read=seen, rows_kept=len(result))
         if whole:
             facts["whole_result"] = whole["columns"]

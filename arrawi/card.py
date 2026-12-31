@@ -86,13 +86,20 @@ def _switch(name, value):
     raise ArrawiProblem(f"{name}= takes True or False, not {value!r}." + (" Write it without quotes." if isinstance(value, str) else ""))
 
 
+LEFT_OUT = ("The table's documentation was not sent to the model. This card was saved by an earlier Arrawi, which did not keep "
+            "whether you wanted it sent. To use it, ask the question again with table.ask(...).")
+
+
 def _documentation_wanted(card):
-    """Whether the person wanted the documentation sent, whatever there was to send at the time. A card saved before
-    this was kept says it another way: when its table had no documentation then, nobody switched it off."""
+    """Whether the person wanted the documentation sent, whatever there was to send at the time: True, False, or None
+    when nobody can tell. A card saved by 0.1.4 or before wrote the same thing for "no" and for "there is none", so when
+    its table had no documentation then, it does not say."""
     asked = card.context.get("documentation_asked")
-    if asked is None:
-        asked = card.context.get("documentation", True) or (card.data or {}).get("documentation") in (None, "none")
-    return bool(asked)
+    if asked is not None:
+        return bool(asked)
+    if card.context.get("documentation"):
+        return True
+    return None if "documentation" not in card.context or (card.data or {}).get("documentation") in (None, "none") else False
 
 
 def _documentation_there(table):
@@ -316,9 +323,14 @@ class Card:
         card.percentages = card.currencies = card.currencies_sent = None    # the new result is read from the table it came from
         card.told = None
         wanted = _documentation_wanted(self)                 # the documentation the table has now, unless you switched it off
-        card.context.update(documentation=wanted and _documentation_there(self.source), documentation_asked=wanted)
+        there = _documentation_there(self.source)
+        card.context["documentation"] = bool(wanted) and there
+        if wanted is not None:
+            card.context["documentation_asked"] = wanted
         card.facts, card.context["sent"] = {}, {}            # the row counts and what the models were sent belong to the
         card._data_now()                                     # old attempt: the new card holds only its own
+        if wanted is None and there:                         # never sent on a guess
+            card.checks.append(Check("documentation", LEFT_OUT))
         if prompt is not None:
             card._analyse(correction=prompt)                 # (the analyst is shown the old plan and query to correct)
             if card.status == "cannot answer":               # no new query was written: the old one is not this card's
