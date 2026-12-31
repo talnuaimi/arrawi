@@ -137,6 +137,10 @@ money_endings: [ا, ان, ين]
 unit_marks: ["%", "٪", "$", "€", "£", "¥", "₹", aed, sar, qar, kwd, bhd, omr, egp, jod, usd, eur, gbp, dhs, dh,
              د.إ, ر.س, ر.ق, د.ك, د.ب, ر.ع, ج.م, درهم, ريال, دينار, جنيه]
 
+# What people write in a cell that has no value. Never a place on a map, and named in a note when a column of numbers has some.
+no_value_words: [n/a, "n.a.", na, nan, nil, none, "null", "-", "--", unknown, not available, not applicable, missing, "tbd",
+                 غير متوفر, غير متاح, غير معروف, "لا يوجد", "لا ينطبق"]
+
 # ----------------------------------------------------------------------------------------------------------------------
 # Countries, for the map. The map's own file knows each country's English and Arabic names and its two-letter and
 # three-letter codes. Other names people use go here, under the country's three-letter code.

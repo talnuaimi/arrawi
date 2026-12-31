@@ -147,7 +147,7 @@ def prepare(plan, table, kinds, canvas):
                                                                                                  # keeps the longest bars
             kept = [n for n in order if n in biggest]
             if plan.other:
-                check_other_is_honest(plan, number)
+                check_other_is_honest(number, canvas.documentation)
                 rest = frame[~frame["cat"].isin(kept)]
                 group_keys = [k for k in ("group", "panel") if k in frame]
                 summed = rest.groupby(group_keys, sort=False)["value"].sum().reset_index() if group_keys else pd.DataFrame({"value": [rest["value"].sum()]})

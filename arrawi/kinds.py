@@ -183,6 +183,7 @@ def for_chart(card):
     if kept is not None and "chart" in kept:
         return dict(kept["chart"]) or None
     table = getattr(card, "source", None)
+    from .charts.columns import is_clock_column
     documentation = dict(table.documentation) if table is not None and table.documentation else {}
     result = getattr(card, "result", None)
     for name in ([] if result is None else map(str, result.columns)):      # a documented column keeps its documentation
@@ -190,12 +191,20 @@ def for_chart(card):
         if source is not None and source != name and source in documentation and name not in documentation:
             documentation[name] = documentation[source]
         elif (source is not None and source not in table.kinds and name not in documentation
-              and pd.api.types.is_numeric_dtype(result[name]) and list(result.columns).count(name) == 1):
+              and list(result.columns).count(name) == 1 and pd.api.types.is_numeric_dtype(result[name])
+              and not is_clock_column(source, result[name])):              # month 1 to 12 stays a name, in its own order
             documentation[name] = {"dataType": "number"}                    # the table's plain number, whatever the query
     for name, kind in of_result(card).items():
         if kind in ("year", "identifier", "latitude", "longitude", "country", "city"):
             entry = documentation.get(name)
             documentation[name] = {**(entry if isinstance(entry, dict) else {}), "dataType": kind}
+    if result is not None and getattr(card, "sql", None) and table is not None:
+        from .lineage import adds_up
+        for position, name in enumerate(map(str, result.columns)):         # whether an "Other" bar may add this column's numbers up
+            adds = adds_up(card.sql, table, name, position) if pd.api.types.is_numeric_dtype(result.iloc[:, position]) else None
+            if adds is not None:
+                entry = documentation.get(name)
+                documentation[name] = {**(entry if isinstance(entry, dict) else {}), "adds_up": adds}
     return documentation or None
 
 

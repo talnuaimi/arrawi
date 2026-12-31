@@ -18,6 +18,15 @@ def fill(plan, table, kinds):
     return plan
 
 
+def _edges(values, bins):
+    """The bands, or a sentence when the numbers are too large and too close together for that many."""
+    try:
+        return numpy.histogram_bin_edges(values, bins)
+    except ValueError as problem:
+        raise ChartProblem("the numbers are too close together, for how large they are, to be put in that many bands. Leave bins= out, or draw a "
+                           "table.") from problem
+
+
 def prepare(plan, table, kinds, canvas):
     need_kind(table, kinds, plan.x, "x", ("N",), "numbers")
     if plan.bins is not None and plan.bin_width is not None:
@@ -51,14 +60,15 @@ def prepare(plan, table, kinds, canvas):
             raise ChartProblem(f"bin_width={plan.bin_width:g} would make {count:,} bands. Choose a wider band.")
         edges = [start + i * plan.bin_width for i in range(count + 1)]
     elif plan.bins:
-        edges = numpy.histogram_bin_edges(values, bins=int(plan.bins))
+        edges = _edges(values, int(plan.bins))
     elif low == high:
-        edges = [low - 0.5, high + 0.5]
+        around = max(0.5, abs(low) * 1e-9)                  # half a unit is lost beside a very large number
+        edges = [low - around, high + around]
     else:
-        edges = numpy.histogram_bin_edges(values, bins="auto" if len(values) < 200000 else "sturges")
+        edges = _edges(values, "auto" if len(values) < 200000 else "sturges")
         most = max(5, min(40, int(canvas.width // 14)))
         if not 5 <= len(edges) - 1 <= most:
-            edges = numpy.histogram_bin_edges(values, bins=min(most, max(5, len(edges) - 1)))
+            edges = _edges(values, min(most, max(5, len(edges) - 1)))
     counts, edges = numpy.histogram(values, bins=edges)
     frame = pd.DataFrame({"start": edges[:-1].astype(float), "end": edges[1:].astype(float), "count": counts.astype(int)})
     highlight = plan.highlight

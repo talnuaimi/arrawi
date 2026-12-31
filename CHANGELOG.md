@@ -41,6 +41,15 @@ Fixed
 - A card's currency is fixed when its result is made; new documentation counts from the next `requery`.
 - Totals of a result of more than 10,000 rows were wrong when two columns had names that differ only in capitals.
 - An apostrophe in a query (`'O'Brien'`) gets a second try, or a failed card with the reason, instead of an error.
+- A map no longer takes "N/A" in a column of countries for Namibia. `NA` is Namibia only where the other cells are two-letter codes too.
+- `other=True` goes by what the query does, not by the column's name: a total named `total_price` is added up, and a median named `size`
+  is refused. A pie adds its small slices together by the same rule.
+- A DataFrame straight from `groupby`, `to_period` or `pd.cut` loads: the names in the index become a column, a month its first day,
+  a band its text. A column Arrawi cannot read is named in one sentence.
+- A note says when a column of numbers is read as text because of a few cells, such as "N/A" or "(500)".
+- `table.summary()` counts the different values of every column exactly. For numbers and dates it was an estimate.
+- Months written 1 to 12 are drawn as columns or bars in their order, not as a scatter.
+- A saved card with a damaged part is refused with that part named, and a histogram of numbers too close together with a sentence.
 - A currency changed by hand in a card's words is checked again.
 - A file that cannot be written (no permission, a full disk, a name that is too long) is said in one sentence.
 - A page's title may be a number, such as `title=2026`.

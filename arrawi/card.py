@@ -7,9 +7,11 @@
     card = card.reword(answer_in="ar")                       # new words from the same result: 1 model call
     card = card.reword(text="My own sentence.")              # your own words: no model call, numbers still checked
 """
+import contextlib
 import copy
 import functools
 import html
+import io
 import json
 import os
 import re
@@ -531,6 +533,35 @@ class Card:
             languages = [_language(saved[name]) or "en" for name in ("asked_in", "answer_in")]
         except (ArrawiProblem, KeyError) as problem:
             raise ArrawiProblem(f"{path} is not a saved card: its language is not one Arrawi writes.") from problem
+        try:
+            card = cls._from_saved(saved, path, table, languages)
+            card._opens()
+            return card
+        except ArrawiProblem:
+            raise
+        except Exception as problem:                         # a part that was changed or damaged by hand: said by its name
+            raise ArrawiProblem(f"{path} is not a saved card: its {cls._damaged_part(saved, path, languages)} does not read.") from problem
+
+    def _opens(self):
+        """Every part of the card that is shown is read once."""
+        repr(self)
+        card_page.workings_html(self, author=True)
+
+    @classmethod
+    def _damaged_part(cls, saved, path, languages):
+        """The name of the part without which the file opens, or "content" when it is not one part alone."""
+        with contextlib.redirect_stdout(io.StringIO()):
+            for name in SAVED_PARTS:
+                if name in saved and name != "question":
+                    try:
+                        cls._from_saved({key: value for key, value in saved.items() if key != name}, path, None, languages)._opens()
+                        return name
+                    except Exception:
+                        continue
+        return "content"
+
+    @classmethod
+    def _from_saved(cls, saved, path, table, languages):
         card = cls(saved["question"], table=table, asked_in=languages[0], answer_in=languages[1],
                    size=tuple(saved.get("size", (2, 1))), words=saved.get("words"), context=saved.get("context"))
         for name in ("language_given", "status", "reason", "missing_columns", "nearest_columns", "title", "subtitle", "text",

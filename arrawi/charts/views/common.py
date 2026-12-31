@@ -246,11 +246,19 @@ def rest_name(words, names):
     return language.shown(name)
 
 
-def check_other_is_honest(plan, value_column):
+def can_be_added(value_column, documentation=None):
+    """Whether a column's numbers may be added together, by what the query does to them (kinds.for_chart writes it down);
+    by the column's name when the query does not say, or there is none."""
+    entry = (documentation or {}).get(value_column)
+    adds = entry.get("adds_up") if isinstance(entry, dict) else None
+    return adds if isinstance(adds, bool) else not words.column_says(value_column, "not_additive")
+
+
+def check_other_is_honest(value_column, documentation=None):
     """other=True adds hidden bars together, which is honest only for sums and counts."""
-    if plan.other and words.column_says(value_column, "not_additive"):
+    if not can_be_added(value_column, documentation):
         raise ChartProblem(f"other=True adds the hidden bars together, which is only honest for sums and counts, and {value_column!r} looks like an "
-                           "average, a rate or a share. Leave other= out: the card then says how many are hidden.")
+                           "average, a middle or highest value, a rate, a share or a count of different things. Leave other= out: the card then says how many are hidden.")
 
 
 def period_names(spans, grain, lang, size, plan):

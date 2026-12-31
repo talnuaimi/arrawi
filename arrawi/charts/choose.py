@@ -68,7 +68,7 @@ def choose(table, kinds, task=None, documentation=None, lang="en", size=(2, 1)):
         plan = Plan(chart_type=chart_type)
         plan.notes.append(f"Chosen from task {task}.")
         _roles_from_task(plan, extra, table, kinds, task)
-        _check_pie(plan, table, kinds, task)
+        _check_pie(plan, table, kinds, task, documentation)
         plan = _check_pivot(plan, table, kinds, task)
         _check_date_columns(plan, table, kinds, size)
         return plan
@@ -120,7 +120,7 @@ def _check_pivot(plan, table, kinds, task):
     return shaped
 
 
-def _check_pie(plan, table, kinds, task):
+def _check_pie(plan, table, kinds, task, documentation=None):
     """Pie only for five parts or fewer, every part zero or more. Otherwise the next view (bars)."""
     if plan.chart_type != "pie":
         return
@@ -129,13 +129,16 @@ def _check_pie(plan, table, kinds, task):
     if len(table) > most or not measures or (table[measures[0]] < 0).any():
         plan.chart_type = "bar"
         plan.notes.append(f"Bars, not a pie: a pie needs {most} parts or fewer, all zero or more.")
-    elif _not_parts(measures[0]):
+    elif _not_parts(measures[0], documentation):
         plan.chart_type = "bar"
         plan.notes.append(f"Bars, not a pie: {measures[0]!r} looks like an average or a rate, and those are not parts of a whole.")
 
 
-def _not_parts(column):
+def _not_parts(column, documentation=None):
     """An average, a rate or a price: not parts of a whole. A share is, so a column named for one may be a pie."""
+    entry = (documentation or {}).get(column)
+    if isinstance(entry, dict) and isinstance(entry.get("adds_up"), bool):
+        return not entry["adds_up"] and not words.column_says(column, "parts_of_a_whole")
     return words.column_says(column, "not_additive") and not words.column_says(column, "parts_of_a_whole")
 
 

@@ -178,11 +178,15 @@ class Table:
             if data.columns.duplicated().any():
                 raise ArrawiProblem("the DataFrame has two columns with the same name: "
                                     + ", ".join(map(str, data.columns[data.columns.duplicated()])) + ". Rename one first.")
+            data = _plain_frame(data)
             self.source = "a DataFrame"
             self.name = self._usable_name(_sql_name(name or "data"))
-            self.connection.register("_incoming", _times_as_written(data))
-            self.connection.execute(f'CREATE TABLE "{self.name}" AS SELECT * FROM _incoming')
-            self.connection.unregister("_incoming")
+            try:
+                self.connection.register("_incoming", _times_as_written(data))
+                self.connection.execute(f'CREATE TABLE "{self.name}" AS SELECT * FROM _incoming')
+                self.connection.unregister("_incoming")
+            except duckdb.Error as problem:
+                raise ArrawiProblem(_unread_column(data, problem)) from problem
             self.fingerprint = _frame_fingerprint(data)
         elif isinstance(data, (str, os.PathLike)):
             path = os.fspath(data)
@@ -236,6 +240,7 @@ class Table:
             _times_without_zone(self.connection, self.name, path if reader == "read_csv" else None, as_text)
         _numbers_in_text(self.connection, self.name, keep)
         self.units = _numbers_with_units(self.connection, self.name, keep)           # {column: "{}%"} for columns written as 45% or AED 1200
+        _say_nearly_numbers(self.connection, self.name, keep)
         self.connection.execute("SET enable_external_access = false")          # queries cannot read files or the web
         self.connection.execute("SET lock_configuration = true")               # and cannot switch that back on
         described = self.connection.execute(f'DESCRIBE "{self.name}"').fetchall()
@@ -375,12 +380,12 @@ class Table:
         if self._summary is not None:
             return self._summary
         found = self._summarize()
-        medians = self._medians()
+        medians, different = self._each("MEDIAN({})", [c for c in self.columns if self.kind(c) == "number"]), self._each("COUNT(DISTINCT {})", self.columns)
         stats = {}
         for _, row in found.iterrows():
             column = row["column_name"]
             kind = self.kind(column)
-            facts = {"distinct": int(row["approx_unique"]), "empty_share": float(str(row["null_percentage"]).rstrip("%") or 0) / 100}
+            facts = {"distinct": int(different[column] if different.get(column) is not None else row["approx_unique"]), "empty_share": float(str(row["null_percentage"]).rstrip("%") or 0) / 100}
             if kind == "number":
                 facts.update(min=_as_number(row["min"]), median=_as_number(medians.get(column)), max=_as_number(row["max"]))
             elif kind.startswith("date") or kind == "time":
@@ -389,28 +394,26 @@ class Table:
                 q = quote(column)
                 top = self.connection.execute(
                     f"SELECT {q}, COUNT(*) AS n FROM {self.quoted_name} WHERE {q} IS NOT NULL GROUP BY 1 ORDER BY n DESC, 1 LIMIT {MOST_TOP_VALUES}").fetchall()
-                exact = self.connection.execute(f"SELECT COUNT(DISTINCT {q}) FROM {self.quoted_name}").fetchone()[0]
-                facts.update(distinct=int(exact), top=[(str(v), int(n)) for v, n in top])
+                facts.update(top=[(str(v), int(n)) for v, n in top])
             stats[column] = facts
         self._summary = stats
         return stats
 
-    def _medians(self):
-        """{number column: its median}, as MEDIAN gives it in a query: the middle value, or halfway between the two
-        middle ones. SUMMARIZE's own middle (q50) is an estimate that can differ from that and from one load to the
-        next, so it is never used. One query for all the columns; if it fails, each column on its own, and a column
-        that still fails has no median (None), never a guess."""
-        columns = [c for c in self.columns if self.kind(c) == "number"]
+    def _each(self, worked_out, columns):
+        """{column: what worked_out ("MEDIAN({})", "COUNT(DISTINCT {})") gives for it}, exactly as a query gives it. The
+        middle and the number of different values in SUMMARIZE are estimates that can differ from that and from one load
+        to the next, so they are not used. One query for many columns; if it fails, each column on its own, and a
+        column that still fails has None, never a guess."""
         found = {}
         for start in range(0, len(columns), MEDIANS_AT_ONCE):
             some = columns[start:start + MEDIANS_AT_ONCE]
             try:
-                row = self.connection.execute(f"SELECT {', '.join(f'MEDIAN({quote(c)})' for c in some)} FROM {self.quoted_name}").fetchone()
+                row = self.connection.execute(f"SELECT {', '.join(worked_out.format(quote(c)) for c in some)} FROM {self.quoted_name}").fetchone()
                 found.update(zip(some, row))
             except duckdb.Error:
                 for column in some:
                     try:
-                        found[column] = self.connection.execute(f"SELECT MEDIAN({quote(column)}) FROM {self.quoted_name}").fetchone()[0]
+                        found[column] = self.connection.execute(f"SELECT {worked_out.format(quote(column))} FROM {self.quoted_name}").fetchone()[0]
                     except duckdb.Error:
                         found[column] = None
         return found
@@ -725,7 +728,104 @@ def _numbers_with_units(connection, name, keep=()):
     return units
 
 
+_ALMOST_A_NUMBER = re.compile(r"\([0-9][0-9,.]*\)|[-+]?[0-9]+,[0-9]{1,2}")      # (500) for minus 500, and 1,5 for 1.5
+
+
+def _say_nearly_numbers(connection, name, keep=()):
+    """A note about a text column that is a column of numbers but for a few cells ("N/A", "(500)", "1,5"): no average of
+    it can be taken, and nobody would see why. The column stays as it is written: what those cells mean is yours to say."""
+    for column, kind, *_ in connection.execute(f'DESCRIBE "{name}"').fetchall():
+        if kind != "VARCHAR" or str(column).lower() in keep:
+            continue
+        q = quote(column)
+        value = f"translate(trim({q}), {_ARABIC_DIGITS})"
+        where = f"FROM \"{name}\" WHERE {q} IS NOT NULL AND trim({q}) <> ''"
+        numbers, codes = connection.execute(f"SELECT COUNT(*) FILTER (WHERE regexp_full_match({value}, '{_WITH_COMMAS}')), "
+                                            f"COUNT(*) FILTER (WHERE regexp_matches({value}, '^[-+]?0[0-9]')) {where}").fetchone()
+        if codes:                                           # 0501234567: a code, not a number
+            continue
+        others = connection.execute(f"SELECT trim({q}), COUNT(*) {where} AND NOT regexp_full_match({value}, '{_WITH_COMMAS}') "
+                                    f"GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 50").fetchall()
+        almost = [bool(_ALMOST_A_NUMBER.fullmatch(text)) for text, _ in others]
+        empty = [text.lower() in words.NO_VALUE for text, _ in others]
+        count = sum(n for _, n in others)
+        if not others or len(others) == 50 and not any(almost) or not (numbers or any(almost)):
+            continue
+        if all(a or b for a, b in zip(almost, empty)) or numbers >= 9 * count and numbers >= 20:
+            shown = ", ".join(f'"{clip(text, 20)}"' for text, _ in others[:3]) + (" ..." if len(others) > 3 else "")
+            print(f"Note: {column} is read as text, because {count:,} of its {numbers + count:,} values {'is' if count == 1 else 'are'} not written as "
+                  f"{'a number' if count == 1 else 'numbers'} ({shown}). To average it or add it up, correct those cells, or leave them empty, and load the data again.")
+
+
 _ZONE_AT_END = r"\s*(Z|UTC|GMT|[+-][0-9]{2}(:?[0-9]{2})?)$"
+
+
+def _plain_frame(frame):
+    """A DataFrame as groupby, to_period and pd.cut leave it, made into plain columns: the names in its index become
+    columns, a period becomes its first day (a quarter "2026-Q1", a year 2026) and a band the text pandas shows for it."""
+    named = [name for name in frame.index.names if name is not None]
+    if named and len(named) == frame.index.nlevels and len(set(map(str, named))) == len(named):
+        taken = {str(c) for c in frame.columns}
+        if not any(str(name) in taken for name in named):
+            frame = frame.reset_index()
+            many = len(named) > 1
+            print(f"Note: {', '.join(map(str, named))} {'were' if many else 'was'} the index of the DataFrame, and {'are columns' if many else 'is a column'} here.")
+    elif not named and not isinstance(frame.index, pd.MultiIndex) and len(frame) and all(isinstance(label, str) for label in frame.index[:100]):
+        print("Note: the names in the index of the DataFrame are not used, because the index has no name. To keep them, load table.reset_index().")
+    changed = {}
+    for place, column in enumerate(frame.columns):
+        values = frame.iloc[:, place]
+        plain = _plain_values(values)
+        if plain is not values:
+            changed[column] = plain
+    if changed:
+        frame = frame.copy(deep=False)
+        for column, plain in changed.items():
+            frame[column] = plain
+    return frame
+
+
+def _plain_values(values):
+    """One column without the kinds of value only pandas has (see _plain_frame), or the very same column."""
+    dtype, inside = values.dtype, None
+    if isinstance(dtype, pd.CategoricalDtype):
+        dtype = dtype.categories.dtype
+    if dtype == object:
+        first = next((value for value in values if not (value is None or value is pd.NaT or isinstance(value, float))), None)
+        inside = pd.Period if isinstance(first, pd.Period) else pd.Interval if isinstance(first, pd.Interval) else None
+        if inside is None or not all(isinstance(value, inside) for value in values.dropna()):
+            return values
+    if isinstance(dtype, pd.IntervalDtype) or inside is pd.Interval:
+        return values.astype(object).map(lambda band: None if pd.isna(band) else str(band)).astype(object)
+    if not isinstance(dtype, pd.PeriodDtype) and inside is not pd.Period:
+        return values
+
+    def one(period):
+        if period is None or pd.isna(period):
+            return None
+        kind = period.freqstr[:1]
+        return period.year if kind in "AY" else f"{period.qyear}-Q{period.quarter}" if kind == "Q" else period.start_time
+    plain = [one(value) for value in values.astype(object)]
+    kinds = {type(value) for value in plain if value is not None}
+    if kinds == {int}:
+        return pd.Series(plain, index=values.index, dtype="Int64")
+    if kinds == {str}:
+        return pd.Series(plain, index=values.index, dtype=object)
+    return pd.Series(pd.to_datetime(plain), index=values.index) if str not in kinds and int not in kinds else values.astype(object).map(
+        lambda value: None if pd.isna(value) else str(value))
+
+
+def _unread_column(frame, problem):
+    """Which column of a DataFrame the database cannot take, in one sentence."""
+    for place, column in enumerate(frame.columns):
+        with duckdb.connect() as alone:
+            try:
+                alone.register("_one", frame.iloc[:, [place]])
+                alone.execute("SELECT * FROM _one").fetchall()
+            except duckdb.Error:
+                return (f"the column {column!r} holds a kind of value Arrawi cannot read ({frame.dtypes.iloc[place]}). Turn it into text, numbers or dates first, "
+                        f"for example df[{column!r}] = df[{column!r}].astype(str).")
+    return f"the DataFrame could not be read: {str(problem).splitlines()[0]}"
 
 
 def _times_as_written(frame):

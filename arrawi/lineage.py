@@ -254,6 +254,94 @@ def amount_of(sql, table, name, position=None, starred=False):
     return None
 
 
+_AGGREGATES = tuple(kind for kind in (exp.AggFunc, exp.Window, getattr(exp, "WithinGroup", None)) if kind)
+_SAME_SUM = tuple(kind for kind in (getattr(exp, name, None) for name in ("Alias", "Paren", "Cast", "TryCast", "Round", "Filter", "Floor", "Ceil")) if kind)
+
+
+def adds_up(sql, table, name, position=None, starred=False):
+    """Whether the numbers of a result column may be added together over its rows, by what the query does: True for
+    totals and counts, False for averages, middles, highest values and ratios, None when the query does not say (a
+    column passed on as it is, or a query that cannot be followed)."""
+    if not sql or table is None:
+        return None
+    with _ONE_AT_A_TIME:
+        node = _top(str(sql).strip().rstrip(";"), str(table.name), tuple(str(c) for c in table.columns), str(name), position, bool(starred))
+        return _adds_up_of(node) if node is not None else None
+
+
+def _adds_up_of(node):
+    if isinstance(node.expression, exp.Table):
+        return None
+    if isinstance(node.source, _SETS) or isinstance(node.expression, _SETS):
+        sides = {_adds_up_of(inner) for inner in node.downstream}
+        return False if False in sides else sides.pop() if len(sides) == 1 else None
+    return _adds_up(node.expression, node)
+
+
+def _adds_up(expression, node):
+    if isinstance(expression, _SAME_SUM):
+        return _adds_up(expression.this, node)
+    if isinstance(expression, exp.Column):
+        inner = _step_inside(expression, node)
+        return _adds_up_of(inner) if inner is not None else None
+    if isinstance(expression, exp.Count):
+        return not isinstance(expression.this, exp.Distinct)
+    if isinstance(expression, exp.Sum):
+        return not isinstance(expression.this, exp.Distinct)
+    if type(expression).__name__ == "CountIf":
+        return True
+    if isinstance(expression, _AGGREGATES):                  # AVG, MEDIAN, MAX, a running total ...
+        return False
+    if isinstance(expression, exp.Coalesce):
+        return _adds_up(expression.this, node)
+    if isinstance(expression, (exp.Add, exp.Sub)):
+        sides = {_adds_up(expression.this, node), _adds_up(expression.expression, node)}
+        return False if False in sides else True if sides == {True} else None
+    if isinstance(expression, exp.Mul):
+        for one, other in ((expression.this, expression.expression), (expression.expression, expression.this)):
+            if _is_constant(other, node):
+                return _adds_up(one, node)
+    if isinstance(expression, exp.Div) and _is_constant(expression.expression, node):
+        return _adds_up(expression.this, node)               # over one number for every row: a share of the whole, or thousands
+    if isinstance(expression, (exp.Mul, exp.Div)):           # a total over another total is a rate
+        return False if any(_adds_up(side, node) is not None for side in (expression.this, expression.expression)) else None
+    grouped = expression.find_ancestor(exp.Select)
+    if any(isinstance(part, _AGGREGATES) for part in expression.find_all(*_AGGREGATES)) or (
+            isinstance(expression, exp.Anonymous) and grouped is not None and grouped.args.get("group") is not None):
+        return False
+    return None
+
+
+def _step_inside(column, node):
+    """The step of the query a column in this step comes from, or None."""
+    wanted = (f"{column.table}.{column.name}" if column.table else column.name).lower()
+    inner = [n for n in node.downstream if str(n.name).replace('"', "").lower() == wanted]
+    return inner[0] if len(inner) == 1 else None
+
+
+def _is_constant(expression, node):
+    """Whether an expression is one number, the same for every row: 100, (SELECT SUM(x) FROM t), SUM(SUM(x)) OVER ()."""
+    while isinstance(expression, _SAME_SUM + (exp.Neg,)) or type(expression).__name__ == "Nullif":
+        expression = expression.this
+    if isinstance(expression, exp.Literal):
+        return not expression.is_string
+    if isinstance(expression, exp.Subquery):
+        select = expression.this
+        return isinstance(select, exp.Select) and select.args.get("group") is None and select.find(exp.AggFunc) is not None \
+            and select.args.get("where") is None
+    if isinstance(expression, exp.Window):
+        return not expression.args.get("partition_by") and not expression.args.get("order") and isinstance(expression.this, (exp.Sum, exp.Count))
+    if isinstance(expression, (exp.Mul, exp.Div)):
+        return _is_constant(expression.this, node) and _is_constant(expression.expression, node)
+    if isinstance(expression, exp.Column):                   # a total worked out in a step of its own, with no groups: one row
+        inner = _step_inside(expression, node)
+        if inner is None or not isinstance(inner.expression, exp.Expression):
+            return False
+        select = inner.source if isinstance(inner.source, exp.Select) else inner.expression.find_ancestor(exp.Select)
+        return select is not None and select.args.get("group") is None and _adds_up_of(inner) is True
+    return False
+
+
 def columns_listed(sql, table):
     """The names of the result's columns as the reader lists them, every star written out (SELECT * FROM t is the
     table's columns in order), in small letters; None for a column the query gave no name. None when the query

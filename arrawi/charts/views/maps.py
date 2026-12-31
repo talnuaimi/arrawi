@@ -18,7 +18,7 @@ from ... import words
 from ...kinds import of_values
 from ..colours import at_value, group_colours
 from ..language import NumberFormat
-from ..places import cities, country_name, country_of, find_city, share_found, world
+from ..places import cities, countries_of, country_name, find_city, share_found, world
 from ..layout import most_point_labels
 from ..plan import ChartProblem
 from .common import categories, need_column, need_kind, numbers
@@ -122,8 +122,9 @@ def _cities(plan, table, kinds, canvas, country):
     if named.empty:
         raise ChartProblem(f"{plan.y!r} has no names in it, so there is nothing to put on the map.")
     rows, lost, several, seen = [], [], [], {}
+    beside = dict(zip(named.index, countries_of(named[country]))) if country else {}
     for index, name in named[plan.y].items():
-        place, same_name = find_city(str(name), country_of(named.at[index, country]) if country else None)
+        place, same_name = find_city(str(name), beside.get(index))
         if place is None:
             lost.append(str(name))
             continue
@@ -220,7 +221,7 @@ def _countries(plan, table, kinds, canvas):
         raise ChartProblem("a map of countries shades each country by a number, and this result has no column of numbers. Name one with value=.")
     features, _ = world()
     frame = pd.DataFrame({"name": table[plan.y], "value": numbers(table, plan.value)}).dropna(subset=["name"])
-    frame["id"] = [country_of(str(name)) for name in frame["name"]]
+    frame["id"] = countries_of(frame["name"])
     lost = [str(name) for name in dict.fromkeys(frame.loc[frame["id"].isna(), "name"])]
     empty = [str(name) for name in dict.fromkeys(frame.loc[frame["id"].notna() & frame["value"].isna(), "name"])]
     frame = frame.dropna(subset=["id", "value"])

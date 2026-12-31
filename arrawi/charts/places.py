@@ -51,9 +51,26 @@ def world():
     return features, names
 
 
+def no_value(name):
+    """Whether a cell says that it has no value ("N/A", "unknown"). See no_value_words in arrawi/words.yaml."""
+    return re.sub(r"\s*([/.])\s*", r"\1", str(name).strip().lower()) in words.NO_VALUE
+
+
 def country_of(name):
-    """The three-letter code of a country, from its name or code in English or Arabic; None when it is not one."""
-    return world()[1].get(plain(name)) if isinstance(name, str) and name.strip() else None
+    """The three-letter code of a country, from its name or code in English or Arabic; None when it is not one. NA alone
+    is Namibia's code; written any other way (N/A, n.a., na) it says that there is no value. See countries_of."""
+    if not isinstance(name, str) or not name.strip() or (no_value(name) and name.strip() != "NA"):
+        return None
+    return world()[1].get(plain(name))
+
+
+def countries_of(values):
+    """The code of each country in a column, as a list. NA is Namibia only where the other cells are two-letter codes as
+    well; in a column of names it says that there is no value."""
+    names = [str(value).strip() if isinstance(value, str) else "" for value in values]
+    others = {name for name in names if name and not no_value(name)}
+    in_codes = bool(others) and sum(bool(re.fullmatch(r"[A-Z]{2}", name)) for name in others) * 2 > len(others)
+    return [None if name == "NA" and not in_codes else country_of(name) for name in names]
 
 
 def country_name(code, lang="en"):
@@ -121,7 +138,7 @@ def _best(found):
 
 def find_city(name, country=None):
     """(the city, how many cities have that name) or (None, 0). country: a three-letter code, when it is known."""
-    if not isinstance(name, str) or not name.strip():
+    if not isinstance(name, str) or not name.strip() or no_value(name):
         return None, 0
     parts = [part.strip() for part in re.split(r"[,،()]| [-–] ", name) if part.strip()]
     if len(parts) > 1 and country_of(parts[-1]):             # "London, Canada"
@@ -137,7 +154,7 @@ def find_city(name, country=None):
 
 def share_found(values):
     """(the share of the names that are cities, the share that are countries), to tell what a column holds."""
-    names = list(dict.fromkeys(str(v) for v in values if isinstance(v, str) and v.strip()))[:500]
+    names = [name for name in dict.fromkeys(str(v) for v in values if isinstance(v, str) and v.strip()) if name == "NA" or not no_value(name)][:500]
     if not names:
         return 0.0, 0.0
-    return sum(find_city(n)[0] is not None for n in names) / len(names), sum(country_of(n) is not None for n in names) / len(names)
+    return sum(find_city(n)[0] is not None for n in names) / len(names), sum(code is not None for code in countries_of(names)) / len(names)

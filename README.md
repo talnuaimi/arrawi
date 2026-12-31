@@ -126,8 +126,8 @@ To make the cards read as one text, `story.reword()` asks the model for an openi
 closing (`story.reword(prompt="shorter")`, `story.reword(answer_in="ar")`). Every
 number is checked against its card, and a card whose new words fail the check keeps its own. In the opening and the
 closing, a sentence may use the numbers of one card only. Put into another language, the title, the subtitle and your
-own words must come back in that language with their numbers. A currency that is dropped or swapped in a translation
-is not noticed, so read every translation. The page of words does not show card titles, so a
+own words must come back in that language with their numbers. A currency that is dropped in a translation, or
+swapped for another one the data names, is not noticed, so read every translation. The page of words does not show card titles, so a
 new text that leaves its number to its title is asked for again, and failing that the card keeps its own words.
 A title or a translation that runs over its word limit is asked for again once and then kept, with a note: length
 never blocks a translation. `show_sources=True` puts the faint dotted line under each traced number on the page of
@@ -174,7 +174,8 @@ page shows it, with the time it was loaded:
 table = arrawi.Table("sales.csv", source="Dubai Land Department, open data")
 ```
 
-`Table()` takes a CSV or Parquet file, or a pandas DataFrame. Anything pandas can read, Arrawi can use:
+`Table()` takes a CSV or Parquet file, or a pandas DataFrame. Anything pandas can read, Arrawi can use. The
+names that `groupby` leaves in the index become a column, months from `to_period` become dates, and bands from `pd.cut` become text:
 
 ```python
 import pandas
@@ -215,8 +216,10 @@ gives no error, only wrong totals, so check the row count before you ask anythin
    A number below zero must keep its minus sign or be called a fall, a loss or a gap in its sentence. A % sign is
    only accepted for a share or a change, or for a column the data says is a percentage, never because a column's
    numbers happen to be small. A currency the data does not name is refused when the data names one.
-   The check catches numbers that come from nowhere. It does not know which name a number belongs to, so read the
-   words against the chart.
+   The check catches most amounts and counts that come from nowhere. It does not know which name a number belongs to, so
+   read the words against the chart. It is weaker for percentages: it accepts any share, difference or ratio of the result's
+   numbers, and a result of twenty rows has so many that most whole percentages match one. A percentage that passes may
+   still be wrong. Point at it on a dashboard to see where it was found.
 4. **Chart (code).** Picked from the chart rule, the same way every time. The model never draws.
 
 **Your own SQL.** `table.ask("Average price by sale type", sql="SELECT sale_type, AVG(price_aed) AS price FROM sales GROUP BY 1")`
@@ -450,7 +453,7 @@ A request redraw cannot meet is answered in a sentence that names what to use in
 
 ```
 pip install -e ".[test]"
-pytest tests                          # no key, no network, no browser; about a minute
+pytest tests                          # no key, no network, no browser; a few minutes
 python examples/try_arrawi.py --recorded   # the whole walk-through on recorded sample replies
 python gallery/build_gallery.py --png # every view in English and Arabic, on simulated numbers
 ```

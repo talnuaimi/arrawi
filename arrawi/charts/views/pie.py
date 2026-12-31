@@ -49,6 +49,10 @@ def prepare(plan, table, kinds, canvas):
     if len(order) > most:
         if "other" in plan.given and not plan.other:
             raise ChartProblem(f"a pie with {len(order)} slices hides the small ones. Use other=True to add them up into one slice, or a bar chart.")
+        entry = (canvas.documentation or {}).get(plan.y)
+        if isinstance(entry, dict) and entry.get("adds_up") is False:
+            raise ChartProblem(f"a pie with {len(order)} slices adds the small ones together, and {plan.y!r} is an average, a middle or highest value, a "
+                               "rate or a count of different things: those do not add up. Use a bar chart.")
         keep = max(1, most - 1) if plan.top is None else most
         biggest = (wanted + [n for n in sorted(names, key=lambda n: -totals[n]) if n not in wanted])[:max(keep, len(wanted))]   # a highlighted slice is always kept
         rest = frame[~frame["cat"].isin(biggest)]

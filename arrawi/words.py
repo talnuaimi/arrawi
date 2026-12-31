@@ -72,6 +72,8 @@ MONEY = {str(word).lower(): set(line["currencies"]) for line in WORDS["money"] f
 CURRENCY_CODES = sorted({str(w).upper() for line in WORDS["money"] for w in line["words"] if re.fullmatch(r"[A-Za-z]{3}", str(w))})
 UNIT_MARKS = tuple(str(w).lower() for w in WORDS["unit_marks"])
 
+NO_VALUE = {str(word).lower() for word in WORDS["no_value_words"]}
+
 # Numbers -------------------------------------------------------------------------------------------------------------
 SCALES = {str(word).lower(): float(size) for size, words in WORDS["numbers"]["scales"].items() for word in words}
 PERCENT = _alternatives(w for w in WORDS["numbers"]["percent_signs"] if not re.fullmatch(r"[A-Za-z ]+", str(w))) + "|" + \
