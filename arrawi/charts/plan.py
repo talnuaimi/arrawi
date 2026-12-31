@@ -271,9 +271,16 @@ def check_option_names(options):
         options[name] = int(value)
 
 
+# An axis a chart does not have: refused with what to write, so a column you name is never left out without a word.
+NOT_SHOWN = {"histogram": {"y": "Its height counts the rows: name the number column with x=."},
+             "interval": {"x": "Name where each line begins and ends with start= and finish=."}}
+
+
 def check_fits(chart_type, options):
     """Refuse an option that does not fit the chart, in one sentence, instead of ignoring it."""
     for name, value in options.items():
+        if value is not None and name in NOT_SHOWN.get(chart_type, ()):
+            raise ChartProblem(f"{name}= does not work on {'an' if chart_type[:1] in 'aeiou' else 'a'} {chart_type} chart. {NOT_SHOWN[chart_type][name]}")
         if name in ("chart_type", "x", "y") or value is None:
             continue
         if name not in ACCEPTS[chart_type]:

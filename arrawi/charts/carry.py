@@ -5,7 +5,8 @@ needs it (a bar's numbers lie on x, a column's stand on y). A column that you na
 the new chart needs a number column that the old one cannot tell it, and the result has several to choose from, the
 change is refused in one sentence that names them, so a chart never moves to another measure without a word.
 """
-from ..words import column_says
+from ..kinds import of_values
+from ..words import column_says, data_type
 from .plan import ROLES, ChartProblem
 from .views.bars import FLAT, UPRIGHT
 
@@ -41,7 +42,9 @@ def measures(plan, kinds):
 def _names(plan):
     """The column of names or dates a chart compares, and a heatmap's second one."""
     kind = plan.chart_type
-    if kind in FLAT or kind in ("interval", "map"):
+    if kind in FLAT:
+        return plan.y, plan.breakdown
+    if kind in ("interval", "map"):
         return plan.y, None
     if kind == "heatmap":
         return plan.x, plan.y
@@ -57,7 +60,30 @@ def _choose(new_type, role, columns, how="one number column"):
                        f"Say which: {listed}.")
 
 
-def carried(plan, new_type, table, kinds, options):
+def _place(column, table, documentation):
+    """What place a column holds, when its documentation, its name or its values say so: "city", "country", "longitude",
+    "latitude", or None."""
+    entry = (documentation or {}).get(column)
+    said = (data_type(entry.get("dataType")) if isinstance(entry, dict) else None) or of_values(column, table[column])
+    if said is None and column_says(column, "emirate"):
+        return "city"
+    return said if said in ("city", "country", "longitude", "latitude") else None
+
+
+def named_measure(options, beside, table, kinds, documentation=None):
+    """The number column typed as x= or y= for a map: a map has no axis of numbers, so a number typed beside a column of
+    places is what its dots or its shades show, the same as value=. beside: the column of names the map has or takes
+    over. None when no such number was typed; refused when value= names another one."""
+    typed = [options[role] for role in ("x", "y") if isinstance(options.get(role), str)]
+    numbers = [c for c in typed if kinds.get(c) == "N" and _place(c, table, documentation) not in ("longitude", "latitude")]
+    if len(numbers) != 1 or not (beside is not None or any(kinds.get(c) == "C" for c in typed)):
+        return None
+    if options.get("value") not in (None, numbers[0]):
+        raise ChartProblem(f"a map shows one number, and this names two: {numbers[0]!r} and value={options['value']!r}. Give one of them.")
+    return numbers[0]
+
+
+def carried(plan, new_type, table, kinds, options, documentation=None):
     """{role: column} for the columns the new chart type takes over from the chart before. options: what was typed in
     the same call. A role that is not in the answer is filled as for a new chart, where there is only one choice."""
     given = {role: options[role] for role in ROLES if options.get(role) is not None}
@@ -104,12 +130,22 @@ def carried(plan, new_type, table, kinds, options):
     elif new_type == "histogram" and "x" not in given:
         roles["x"] = one("x")
     elif new_type == "number" and "value" not in given:
-        roles["value"] = one("value")
-    elif new_type == "map" and "value" not in given:
-        amounts = [c for c in shown or numbers if not (column_says(c, "latitude") or column_says(c, "longitude"))]
-        if len(amounts) > 1:
-            _choose(new_type, "value", amounts)
-        roles["value"] = amounts[0] if amounts else None
+        typed = [given[role] for role in ("x", "y") if role in given and kinds.get(given[role]) == "N"] if not isinstance(given.get("y"), (list, tuple)) else []
+        roles["value"] = typed[0] if len(typed) == 1 else one("value")
+    elif new_type == "map":
+        places = {_place(c, table, documentation) for c in table.columns}
+        level = _place(category, table, documentation) if category is not None else None
+        if "y" not in given and (level == "country" or level == "city" and not {"longitude", "latitude"} <= places) \
+                and not (len(given) and kinds.get(given.get("x")) == "C"):
+            roles["y"] = category                           # a chart of countries becomes a map of countries, and one of cities a map of cities
+        measure = named_measure(options, roles.get("y"), table, kinds, documentation)
+        if measure is not None:
+            roles["value"] = measure
+        elif "value" not in given:
+            amounts = [c for c in shown or numbers if _place(c, table, documentation) not in ("longitude", "latitude")]
+            if len(amounts) > 1:
+                _choose(new_type, "value", amounts)
+            roles["value"] = amounts[0] if amounts else None
     elif new_type == "heatmap":
         if "value" not in given:
             roles["value"] = one("value")

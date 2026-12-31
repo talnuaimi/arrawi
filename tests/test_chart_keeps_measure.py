@@ -103,7 +103,7 @@ def card():
                                                                "unit": "", "highlight": ""})
     table = arrawi.Table(AREAS, name="areas")
     made = table.ask("Which area earned the most?", sql="SELECT area, sales, revenue FROM areas ORDER BY revenue DESC")
-    return made.redraw(chart_type="bar", x="revenue", y="area")
+    return made.redraw(chart_type="bar", x="revenue", y="area").reword(text="a took 900 in revenue.")   # written beside this chart
 
 
 def lines(card):

@@ -50,7 +50,7 @@ SAVED_PARTS = {"question": _TEXT, "status": _TEXT, "reason": _TEXT, "title": _TE
                "check_codes": _LIST, "check_items": _LIST, "currencies": _LIST, "currencies_sent": _LIST, "changes": _LIST, "log": _LIST, "size": _LIST,
                "language_given": _RECORD, "facts": _RECORD, "settings": _RECORD, "data": _RECORD, "context": _RECORD, "words": _RECORD,
                "result": _RECORD, "chart": _RECORD, "percentages": _RECORD, "chart_kinds": _RECORD, "chart_style": _RECORD, "chart_documentation": _RECORD,
-               "told": _RECORD}
+               "told": _RECORD, "written_for": _LIST}
 _PART_NAMES = {_TEXT: "text", _LIST: "a list", _RECORD: "a record of names and values"}
 
 
@@ -220,6 +220,7 @@ class Card:
         self.chart = None
         self.checks, self.log, self.changes = [], [], []
         self.own_settings = {}                               # a model chosen for this card's own ask (ask(model=...))
+        self.written_for = None                              # the number columns the chart showed when the words were written (card_chart.note_measure)
         self.told = None                                     # what the table said about the result (steps.told)
         self.percentages = self.currencies = self.currencies_sent = None   # set on a card loaded from a file: what its result's
                                                               # columns are, kept until a new query replaces the result
@@ -248,6 +249,7 @@ class Card:
 
     def _draw(self, chart_type=None):
         card_chart.first_chart(self, chart_type)
+        card_chart.words_are_new(self)
 
     def _resized(self, size):
         return card_chart.resized(self, size)
@@ -402,6 +404,8 @@ class Card:
                     card._draw(chart_type=card.asked_chart or None)
             if card.chart is not None:                      # the picture leaves room for the words above it
                 card.chart = card.chart.copy(title=card.title, subtitle=f"{card.subtitle} {markup.plain(card.text)}")
+            if "text" in own:
+                card_chart.words_are_new(card)
             return card
         if answer_in is not None:
             card.answer_in = _language(answer_in)
@@ -417,6 +421,7 @@ class Card:
         if card.chart is not None:
             card.chart = card_chart.with_percent(card, card_chart.refreshed(card, card.chart).copy(lang=card.answer_in, title=card.title,
                                                                        subtitle=f"{card.subtitle} {markup.plain(card.text)}"))
+        card_chart.words_are_new(card)
         return card
 
     # ------------------------------------------------------------------------------------------------------------------
@@ -447,6 +452,7 @@ class Card:
                 "told": steps.told(self) if self.result is not None else None,
                 "percentages": steps.percentages_to_save(self), "currencies": steps.currencies_to_save(self),
                 "currencies_sent": steps.currencies_to_save(self, sent_only=True), "changes": self.changes, "settings": self.settings, "data": self.data,
+                "written_for": self.written_for,
                 "log": self.log}
 
     def save(self, path):
@@ -537,6 +543,7 @@ class Card:
         card.percentages = saved.get("percentages")          # which result columns are percentages, and the currencies the
         card.currencies = saved.get("currencies")            # data names: they belong to the saved result, and a table given
         card.currencies_sent = saved.get("currencies_sent")  # now is for the next query
+        card.written_for = [str(c) for c in saved["written_for"]] if saved.get("written_for") is not None else None
         if saved.get("result"):
             try:
                 card.result = table_from_saved(saved["result"])

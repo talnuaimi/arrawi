@@ -137,14 +137,22 @@ def note_measure(card, before):
     """A line for the author when a redraw put another number column on the chart than the one it showed when the words
     were written ("AED 3,000 in revenue" beside a chart of sales). Taken away when the chart shows that column again.
     The words stay as they are: only you know which of the two you meant."""
-    earlier = next((line for line in card.checks if code_of(line) == "chart_measure"), None)
-    listed = getattr(earlier, "items", None)
-    written_for = list(listed[1]) if listed and len(listed) == 2 else measures(before.plan, before.kinds)
+    written_for = card.written_for
+    if written_for is None:                                 # a card from a file that does not keep it
+        earlier = next((line for line in card.checks if code_of(line) == "chart_measure"), None)
+        listed = getattr(earlier, "items", None)
+        written_for = card.written_for = list(listed[1]) if listed and len(listed) == 2 else measures(before.plan, before.kinds)
     card.checks = [line for line in card.checks if code_of(line) != "chart_measure"]
     now = measures(card.chart.plan, card.chart.kinds)
     if now and written_for and not set(now) & set(written_for) and (card.title or card.subtitle or card.text):
         card.checks = card.checks + [Check("chart_measure", f"Review the chart: it now shows {', '.join(now)}, and the words were written when it "
                                                             f"showed {', '.join(written_for)}.", [now, written_for])]
+
+
+def words_are_new(card):
+    """The words on the card were written now: they go with the number columns its chart shows now. A table shows them
+    all and names none, so nothing is kept to compare a later chart with."""
+    card.written_for = measures(card.chart.plan, card.chart.kinds) if card.chart is not None else []
 
 
 def _own_units(card):

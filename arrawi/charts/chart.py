@@ -8,7 +8,7 @@ import pandas as pd
 
 from .. import files
 from . import language, render
-from .carry import carried, turned
+from .carry import carried, named_measure, turned
 from .colours import NAMES, TOO_PALE, chosen_style, colour_choice, colour_value, contrast, same
 from .columns import clean_dates, column_types, looks_like_years
 from .direction import Direction
@@ -326,7 +326,7 @@ class Chart:
         if "chart_type" in options:
             new_type = chart_name(options["chart_type"])
             if new_type != self.plan.chart_type:
-                taken_over = carried(self.plan, new_type, self.table, self.kinds, options)
+                taken_over = carried(self.plan, new_type, self.table, self.kinds, options, self.documentation)
                 for role in ("x", "y", "value", "start", "finish", "bubble_size", "point_labels"):
                     if role not in options:
                         values[role] = taken_over.get(role)
@@ -349,6 +349,11 @@ class Chart:
                 if "breakdown" in taken_over:
                     values["breakdown"] = taken_over["breakdown"]
             options = {**options, "chart_type": new_type}
+        if values["chart_type"] == "map" and options.get("chart_type", "map") == "map":      # the same map of another number, typed as an axis
+            beside = options.get("y", self.plan.y)
+            measure = named_measure(options, beside if self.kinds.get(beside) == "C" else None, self.table, self.kinds, self.documentation)
+            if measure is not None:
+                options = {**{k: v for k, v in options.items() if v != measure or k not in ("x", "y")}, "value": measure}
         for name, value in options.items():
             values[name] = value
             if name not in given and name != "chart_type":

@@ -57,7 +57,9 @@ def _find(plan, table, kinds, canvas):
         plan.y, other = (plan.x, plan.y) if kinds.get(plan.x) == "C" and not (kinds.get(plan.y) == "C" and held.get(plan.y) and not held.get(plan.x)) \
             else (plan.y, plan.x)
         plan.x = None
-        if plan.value is None and kinds.get(other) == "N" and held.get(other) not in ("latitude", "longitude"):
+        if kinds.get(other) == "N" and held.get(other) not in ("latitude", "longitude"):
+            if plan.value not in (None, other):
+                raise ChartProblem(f"a map shows one number, and this names two: {other!r} and value={plan.value!r}. Give one of them.")
             plan.value = other
     city = next((c for c in table.columns if held[c] == "city" and kinds[c] == "C"), None) or next(
         (c for c in table.columns if held[c] is None and kinds[c] == "C" and words.column_says(c, "emirate")), None)
@@ -135,6 +137,9 @@ def _cities(plan, table, kinds, canvas, country):
     frame = pd.DataFrame(rows, columns=["row", "lon", "lat", "name"]).set_index("row")
     if plan.value is not None:
         frame["size"] = numbers(table, plan.value)
+        if (frame["size"].dropna() < 0).any():
+            raise ChartProblem(f"{plan.value!r} has numbers below zero, and the size of a city's dot cannot be negative. Use a bar chart"
+                               + (f", or shade the countries with y={country!r}." if country else "."))
     if plan.breakdown:
         need_column(table, plan.breakdown, "breakdown")
         frame["group"] = categories(table, plan.breakdown, kinds, canvas.lang)[0]
