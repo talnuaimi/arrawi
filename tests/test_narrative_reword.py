@@ -65,7 +65,8 @@ def test_reword_smooths_the_words_and_keeps_the_charts(narrative, tmp_path):
     assert after.cards[0].text.startswith("Over three months") and after.cards[0].by_model
     assert after.cards[-1].text.startswith("A few areas led")
     assert after.cards[1].title == "Al Waha sold the most flats, 420 of 2,031"
-    assert after.cards[1].chart is narrative.cards[0].chart                      # words only: the chart is the same chart
+    assert after.cards[1].chart.code == narrative.cards[0].chart.code            # words only: the same chart, with the new words
+    assert after.cards[1].chart.title == after.cards[1].title != narrative.cards[0].chart.title
     assert after.cards[1].changes[-1] == {"narrative": {"prompt": "shorter, for a busy reader", "answer_in": None}}
     assert narrative.cards[0].title != after.cards[1].title and len(narrative.cards) == 4     # the narrative it came from stays
     assert after.changes == [{"reword": {"prompt": "shorter, for a busy reader"}, "checks": []}]

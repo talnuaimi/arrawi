@@ -163,8 +163,12 @@ def _card_sentences(story):
 
 
 def _notices(before, after):
-    """({sentence: [its notices]}, whether numbers were left unchecked because there is no result to check with)."""
-    cards = _answers(after) or after.checked_against
+    """({sentence: [its notices]}, whether numbers were left unchecked because there is no result to check with).
+
+    A sentence that was there before is not asked again about what it said then: you have seen it. It is looked at when
+    the results have changed, for a number that one of the results before held and none of those left does."""
+    cards, earlier = _answers(after) or after.checked_against, _answers(before) or before.checked_against
+    fewer = bool({id(card.result) for card in earlier} - {id(card.result) for card in cards})
     said, on_cards = set(_loose_sentences(before)), _card_sentences(before)
     kept, unchecked = {}, False
     for sentence in dict.fromkeys(_loose_sentences(after)):
@@ -172,11 +176,12 @@ def _notices(before, after):
         if noticed and not cards:
             kept[sentence] = noticed
             continue
-        if not noticed and sentence in said:                 # yours already, and nothing was said about it: not asked again
-            continue
-        if not noticed and sentence in on_cards:             # a card's own sentence, now yours: what its card said goes with it
-            if on_cards[sentence]:
-                kept[sentence] = on_cards[sentence]
+        if not noticed and (sentence in said or sentence in on_cards):      # yours already, or a card's own sentence that is yours now:
+            lines = on_cards.get(sentence) or [] if sentence not in said else []      # what its card said goes with it
+            if fewer:
+                lines = lines + _lost(sentence, earlier, cards, {item for line in lines for item in line.items or []})
+            if lines:
+                kept[sentence] = lines
             continue
         if not cards:
             unchecked = unchecked or bool(_numbers_at(sentence))
@@ -187,34 +192,48 @@ def _notices(before, after):
     return kept, unchecked
 
 
-def check_sentence(sentence, cards):
-    """The notices for one sentence that belongs to no card, against the results of these cards: a number none of them
-    holds, and a number written with a currency that no card holding that number names."""
-    numbers = _numbers_at(sentence)
-    missing = [set(missing_numbers(sentence, card)) for card in cards]
-    dates = set()                                            # "August to October 2026" over results that hold no years at all: nothing to check with
-    if not any(_holds_years(card) for card in cards):
-        dates = {numbers[i]["written"] for i in _years_said(numbers, set(range(FIRST_YEAR, LAST_YEAR + 1)))}
-        dates |= set(_HEADING_YEAR.findall(normalise_digits(sentence)))
-    nowhere = list(dict.fromkeys(n["written"] for n in numbers if n["written"] not in dates and all(n["written"] in misses for misses in missing)))
-    says = [data_says(card) for card in cards]
-    named = [set().union(*currencies_in(text).values()) for text in says]
-    wrong, _ = unsourced_currencies(sentence, " ".join(says))
-    text, beside = normalise_digits(markup.plain(sentence)).replace("\u2212", "-"), []
-    for number in numbers:
-        if number["written"] in nowhere:
-            continue
+def _lost(sentence, earlier, cards, said=()):
+    """The notices for what a sentence says that the results before accounted for and the results now do not."""
+    then = {item for line in check_sentence(sentence, earlier) for item in line.items} | set(said)
+    return check_sentence(sentence, cards, without=then)
+
+
+def money_apart(sentence, cards, missing=None, but=()):
+    """["GBP 70"]: the numbers written with a currency that no one of these cards holds in that currency. A number of
+    one card in the currency of another is a price nobody gave. missing: for each card, the numbers it does not hold;
+    left out, every card is taken to hold them all. but: currency words that are said about already."""
+    text, found = normalise_digits(markup.plain(sentence)).replace("\u2212", "-"), []
+    if not currencies_in(text):
+        return found
+    missing = missing if missing is not None else [set() for _ in cards]
+    named = [set().union(*currencies_in(data_says(card)).values()) for card in cards]
+    for number in _numbers_at(sentence):
         near = " ".join(re.findall(r"\S+\s*$", number["before"]) + re.findall(r"^\s*\S+", text[number["end"]:]))
         money = currencies_in(near)
         codes = set().union(*money.values()) if money else set()
-        if codes and not set(money) & set(wrong) and not any(codes & names for names, misses in zip(named, missing) if number["written"] not in misses):
-            beside.append(f"{next(iter(money))} {number['written']}")
+        if codes and not set(money) & set(but) and not any(codes & names for names, misses in zip(named, missing) if number["written"] not in misses):
+            found.append(f"{next(iter(money))} {number['written']}")
+    return found
+
+
+def check_sentence(sentence, cards, without=()):
+    """The notices for one sentence that belongs to no card, against the results of these cards: a number none of them
+    holds, and a number written with a currency that no card holding that number names. without: what is not said."""
+    numbers = _numbers_at(sentence)
+    missing = [set(missing_numbers(sentence, card)) for card in cards]
+    dates = set()                                            # "August to October 2026" over results that hold no years at all: nothing to check with
+    if cards and not any(_holds_years(card) for card in cards):
+        dates = {numbers[i]["written"] for i in _years_said(numbers, set(range(FIRST_YEAR, LAST_YEAR + 1)))}
+        dates |= set(_HEADING_YEAR.findall(normalise_digits(sentence)))
+    nowhere = list(dict.fromkeys(n["written"] for n in numbers if n["written"] not in dates and all(n["written"] in misses for misses in missing)))
+    wrong, _ = unsourced_currencies(sentence, " ".join(data_says(card) for card in cards))
+    beside = [said for said in money_apart(sentence, cards, missing, but=wrong) if not any(said.endswith(f" {number}") for number in nowhere)]
+    nowhere, wrong, beside = ([item for item in dict.fromkeys(items) if item not in without] for items in (nowhere, wrong, beside))
     notices = []
     if nowhere:
         many = len(nowhere) > 1
         notices.append(Check("numbers", f"Review {', '.join(nowhere)}: {'these numbers were' if many else 'this number was'} not found in this narrative's results.", nowhere))
     if wrong:
-        wrong = list(dict.fromkeys(wrong))
         notices.append(Check("currency", f"Review {', '.join(wrong)}: this currency is not named in this narrative's results.", wrong))
     if beside:
         notices.append(Check("currency", f"Review {', '.join(beside)}: no single result has this number in this currency.", beside))
@@ -223,13 +242,26 @@ def check_sentence(sentence, cards):
 
 def carried_notices(before, pairs):
     """The notices of words that were put into another language: pairs is [(the old text, the new text)]. A number that
-    could not be found before is the same number after, so the sentence that now holds it keeps the notice."""
+    could not be found before is the same number after, and a currency the results do not name is the same currency
+    under another word, so the sentence that now holds it keeps the notice. A notice is never lost on the way: one
+    whose number or currency is not recognised in the new words stays with their first sentence."""
     kept = {}
     for old, new in pairs:
         lines = [line for sentence in sentences(old or "") for line in before.notices.get(sentence, [])]
-        for sentence in sentences(new or "") if lines else ():
-            values = {n["value"] for n in _numbers_at(sentence)}
-            held = [line for line in lines if any(n["value"] in values for item in line.items or [] for n in _numbers_at(str(item)))]
-            if held:
-                kept[sentence] = held
+        into = sentences(new or "")
+        for line in lines if into else ():
+            items = [str(item) for item in line.items or []]
+            homes = [sentence for sentence in into if any(_says(sentence, item) for item in items)] or into[:1]
+            for sentence in homes:
+                kept.setdefault(sentence, []).append(line)
     return kept
+
+
+def _says(sentence, item):
+    """Whether a sentence says what a notice is about: its number, its currency under any name, or both together."""
+    values = {n["value"] for n in _numbers_at(item)}
+    codes = [codes for codes in currencies_in(item).values()]
+    if values and not values & {n["value"] for n in _numbers_at(sentence)}:
+        return False
+    said = set().union(*currencies_in(markup.plain(sentence)).values()) if currencies_in(markup.plain(sentence)) else set()
+    return bool(values or codes) and (not codes or any(code & said for code in codes))
