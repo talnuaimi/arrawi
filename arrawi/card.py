@@ -514,6 +514,8 @@ class Card:
         """A saved card (.json). Give table= to requery it."""
         if not os.path.exists(str(path)):
             raise ArrawiProblem(f"there is no file at {path}.")
+        if table is not None and not hasattr(table, "fingerprint"):
+            raise ArrawiProblem("table= takes the arrawi.Table the card is about, for example Card.load(\"card.json\", table=arrawi.Table(\"sales.csv\")).")
         try:
             with open(path, encoding="utf-8") as file:
                 saved = json.load(file)

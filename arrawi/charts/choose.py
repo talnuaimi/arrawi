@@ -7,6 +7,7 @@ import os
 import yaml
 
 from .. import words
+from .columns import is_month_column
 from .plan import ChartProblem, Plan
 
 RULES_FILE = os.path.join(os.path.dirname(__file__), "chart_rules.yaml")
@@ -131,7 +132,7 @@ def _check_pie(plan, table, kinds, task, documentation=None):
         plan.notes.append(f"Bars, not a pie: a pie needs {most} parts or fewer, all zero or more.")
     elif _not_parts(measures[0], documentation):
         plan.chart_type = "bar"
-        plan.notes.append(f"Bars, not a pie: {measures[0]!r} looks like an average or a rate, and those are not parts of a whole.")
+        plan.notes.append(f"Bars, not a pie: {measures[0]!r} looks like an average, a rate or a count of different things, and those are not parts of a whole.")
 
 
 def _not_parts(column, documentation=None):
@@ -190,6 +191,8 @@ def _from_shape(table, kinds):
         if unique[name] == rows:
             if (table[measures[0]].dropna() < 0).any() and (table[measures[0]].dropna() > 0).any():
                 return Plan(chart_type="deviation", y=name, x=measures[0])
+            if is_month_column(name, table, name):           # January to December from left to right, every month shown
+                return Plan(chart_type="column", x=name, y=measures[0])
             return Plan(chart_type="bar", y=name, x=measures[0])
         return Plan(chart_type="table")
     if measures and not names and rows > 1:

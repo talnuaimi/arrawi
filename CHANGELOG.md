@@ -48,7 +48,7 @@ Fixed
   a band its text. A column Arrawi cannot read is named in one sentence.
 - A note says when a column of numbers is read as text because of a few cells, such as "N/A" or "(500)".
 - `table.summary()` counts the different values of every column exactly. For numbers and dates it was an estimate.
-- Months written 1 to 12 are drawn as columns or bars in their order, not as a scatter.
+- A result with one row for each month, written 1 to 12, is drawn as columns from January to December, not as a scatter.
 - A saved card with a damaged part is refused with that part named, and a histogram of numbers too close together with a sentence.
 - A currency changed by hand in a card's words is checked again.
 - A file that cannot be written (no permission, a full disk, a name that is too long) is said in one sentence.

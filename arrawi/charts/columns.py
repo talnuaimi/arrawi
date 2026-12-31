@@ -52,6 +52,15 @@ def is_clock_column(name, values):
             and bool(present.between(0, 60).all()))
 
 
+def is_month_column(called, table, column):
+    """Month 1 to 12 beside one measurement, a row for each month: a name in its own order. Months in any other result (a
+    length in months, several rows for one month) stay numbers. called: the column's name, or the one it had in the data."""
+    values = table[column]
+    return (len(table.columns) == 2 and len(values) > 1 and not values.duplicated().any() and is_clock_column(called, values)
+            and bool(set(words.words_of(called)) & set(map(str, words.WORDS["column_names"]["month"]))) and bool(values.dropna().between(1, 12).all())
+            and all(pd.api.types.is_numeric_dtype(table[other]) for other in table.columns))
+
+
 def column_type(table, column, documentation=None):
     """C, N or T for one column of a result table."""
     values = table[column]

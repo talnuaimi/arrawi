@@ -10,6 +10,7 @@ from .common import need_kind, number_axis, numbers
 
 NAMES = ["histogram"]
 PANELS = False
+UNFIT = "the numbers are too large, or too close together for how large they are, to be put in that many bands. Leave bins= and log= out, or draw a table."
 
 
 def fill(plan, table, kinds):
@@ -23,8 +24,7 @@ def _edges(values, bins):
     try:
         return numpy.histogram_bin_edges(values, bins)
     except ValueError as problem:
-        raise ChartProblem("the numbers are too close together, for how large they are, to be put in that many bands. Leave bins= out, or draw a "
-                           "table.") from problem
+        raise ChartProblem(UNFIT) from problem
 
 
 def prepare(plan, table, kinds, canvas):
@@ -53,6 +53,8 @@ def prepare(plan, table, kinds, canvas):
         if plan.bin_width:
             raise ChartProblem("log=True makes bands that widen as the numbers grow, so bin_width= cannot be used with it. Use bins=.")
         edges = numpy.geomspace(low, high if high > low else low * 10, int(plan.bins or 20) + 1)
+        if not (numpy.diff(edges) > 0).all():
+            raise ChartProblem(UNFIT)
     elif plan.bin_width:
         start = math.floor(low / plan.bin_width) * plan.bin_width
         count = max(1, math.ceil((high - start) / plan.bin_width) + (1 if high == start + math.ceil((high - start) / plan.bin_width) * plan.bin_width else 0))

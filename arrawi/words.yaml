@@ -19,6 +19,7 @@ column_names:
   city: [city, town, municipality, مدينة, المدينة, بلدية, البلدية]
   # A part of time, drawn in its own order (hour 0, 1, 2 ... 23), not as a measurement.
   clock: [hour, hr, month, mon, day, weekday, dow, week, quarter, qtr, minute, ساعة, الساعة, شهر, الشهر, يوم, اليوم, أسبوع, الأسبوع, ربع, الربع]
+  month: [month, mon, شهر, الشهر]
   # A percentage or a share: its numbers may be written with a % sign.
   share: [percent, percentage, pct, share, rate, ratio, growth, change, "%", "٪", نسبة, حصة, معدل, تغير]
   # An average, a rate or a price: adding its rows together means nothing, so no pie and no "Other" bar.

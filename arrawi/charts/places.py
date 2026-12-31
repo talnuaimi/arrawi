@@ -59,7 +59,7 @@ def no_value(name):
 def country_of(name):
     """The three-letter code of a country, from its name or code in English or Arabic; None when it is not one. NA alone
     is Namibia's code; written any other way (N/A, n.a., na) it says that there is no value. See countries_of."""
-    if not isinstance(name, str) or not name.strip() or (no_value(name) and name.strip() != "NA"):
+    if not isinstance(name, str) or not name.strip() or ((no_value(name) or plain(name) == "na") and name.strip() != "NA"):
         return None
     return world()[1].get(plain(name))
 
@@ -69,7 +69,7 @@ def countries_of(values):
     well; in a column of names it says that there is no value."""
     names = [str(value).strip() if isinstance(value, str) else "" for value in values]
     others = {name for name in names if name and not no_value(name)}
-    in_codes = bool(others) and sum(bool(re.fullmatch(r"[A-Z]{2}", name)) for name in others) * 2 > len(others)
+    in_codes = sum(bool(re.fullmatch(r"[A-Z]{2,3}", name)) for name in others) * 2 > len(others)
     return [None if name == "NA" and not in_codes else country_of(name) for name in names]
 
 
@@ -138,7 +138,7 @@ def _best(found):
 
 def find_city(name, country=None):
     """(the city, how many cities have that name) or (None, 0). country: a three-letter code, when it is known."""
-    if not isinstance(name, str) or not name.strip() or no_value(name):
+    if not isinstance(name, str) or not name.strip() or (no_value(name) and name.strip() != "Nan"):     # a town in Thailand
         return None, 0
     parts = [part.strip() for part in re.split(r"[,،()]| [-–] ", name) if part.strip()]
     if len(parts) > 1 and country_of(parts[-1]):             # "London, Canada"

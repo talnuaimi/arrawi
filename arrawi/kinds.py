@@ -183,7 +183,7 @@ def for_chart(card):
     if kept is not None and "chart" in kept:
         return dict(kept["chart"]) or None
     table = getattr(card, "source", None)
-    from .charts.columns import is_clock_column
+    from .charts.columns import is_month_column
     documentation = dict(table.documentation) if table is not None and table.documentation else {}
     result = getattr(card, "result", None)
     for name in ([] if result is None else map(str, result.columns)):      # a documented column keeps its documentation
@@ -192,7 +192,7 @@ def for_chart(card):
             documentation[name] = documentation[source]
         elif (source is not None and source not in table.kinds and name not in documentation
               and list(result.columns).count(name) == 1 and pd.api.types.is_numeric_dtype(result[name])
-              and not is_clock_column(source, result[name])):              # month 1 to 12 stays a name, in its own order
+              and not is_month_column(source, result, name)):              # month 1 to 12 stays a name, in its own order
             documentation[name] = {"dataType": "number"}                    # the table's plain number, whatever the query
     for name, kind in of_result(card).items():
         if kind in ("year", "identifier", "latitude", "longitude", "country", "city"):

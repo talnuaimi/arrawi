@@ -728,33 +728,41 @@ def _numbers_with_units(connection, name, keep=()):
     return units
 
 
-_ALMOST_A_NUMBER = re.compile(r"\([0-9][0-9,.]*\)|[-+]?[0-9]+,[0-9]{1,2}")      # (500) for minus 500, and 1,5 for 1.5
+_ALMOST_A_NUMBER = r"\([1-9][0-9,.]*\)|[-+]?[0-9]+,[0-9]{1,2}"      # (500) for minus 500, and 1,5 for 1.5
+MOST_DIGITS_OF_AN_AMOUNT = 11  # a longer number is a phone or an identity number
 
 
 def _say_nearly_numbers(connection, name, keep=()):
-    """A note about a text column that is a column of numbers but for a few cells ("N/A", "(500)", "1,5"): no average of
-    it can be taken, and nobody would see why. The column stays as it is written: what those cells mean is yours to say."""
+    """One note about the text columns that are columns of numbers but for a few cells ("N/A", "(500)", "1,5"): no average
+    of them can be taken, and nobody would see why. They stay as they are written: what those cells mean is yours to say."""
+    found = []
     for column, kind, *_ in connection.execute(f'DESCRIBE "{name}"').fetchall():
-        if kind != "VARCHAR" or str(column).lower() in keep:
+        if not (kind == "VARCHAR" or kind.startswith("ENUM")) or str(column).lower() in keep:
             continue
-        q = quote(column)
+        q = f"CAST({quote(column)} AS VARCHAR)"
         value = f"translate(trim({q}), {_ARABIC_DIGITS})"
+        number = f"regexp_full_match({value}, '{_WITH_COMMAS}')"
         where = f"FROM \"{name}\" WHERE {q} IS NOT NULL AND trim({q}) <> ''"
-        numbers, codes = connection.execute(f"SELECT COUNT(*) FILTER (WHERE regexp_full_match({value}, '{_WITH_COMMAS}')), "
-                                            f"COUNT(*) FILTER (WHERE regexp_matches({value}, '^[-+]?0[0-9]')) {where}").fetchone()
-        if codes:                                           # 0501234567: a code, not a number
+        total, numbers, almost, codes = connection.execute(
+            f"SELECT COUNT(*), COUNT(*) FILTER (WHERE {number}), COUNT(*) FILTER (WHERE NOT {number} AND regexp_full_match({value}, '{_ALMOST_A_NUMBER}')), "
+            f"COUNT(*) FILTER (WHERE regexp_matches({value}, '^[-+(]*0[0-9]') OR ({number} AND length(regexp_replace({value}, '[^0-9]', '', 'g')) "
+            f"> {MOST_DIGITS_OF_AN_AMOUNT})) {where}").fetchone()
+        count = total - numbers
+        if codes or not count or not numbers + almost:       # 0501234567: a code, not a number
             continue
-        others = connection.execute(f"SELECT trim({q}), COUNT(*) {where} AND NOT regexp_full_match({value}, '{_WITH_COMMAS}') "
-                                    f"GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 50").fetchall()
-        almost = [bool(_ALMOST_A_NUMBER.fullmatch(text)) for text, _ in others]
-        empty = [text.lower() in words.NO_VALUE for text, _ in others]
-        count = sum(n for _, n in others)
-        if not others or len(others) == 50 and not any(almost) or not (numbers or any(almost)):
-            continue
-        if all(a or b for a, b in zip(almost, empty)) or numbers >= 9 * count and numbers >= 20:
-            shown = ", ".join(f'"{clip(text, 20)}"' for text, _ in others[:3]) + (" ..." if len(others) > 3 else "")
-            print(f"Note: {column} is read as text, because {count:,} of its {numbers + count:,} values {'is' if count == 1 else 'are'} not written as "
-                  f"{'a number' if count == 1 else 'numbers'} ({shown}). To average it or add it up, correct those cells, or leave them empty, and load the data again.")
+        few = numbers >= 9 * count and numbers >= 20
+        others = [text for text, in connection.execute(f"SELECT trim({q}) {where} AND NOT {number} GROUP BY 1 ORDER BY COUNT(*) DESC, 1 LIMIT 50").fetchall()]
+        if not few:                                          # then every other cell must be a number written another way, or say it is empty
+            empty = [text for text in others if text.lower() in words.NO_VALUE]
+            without = connection.execute(f"SELECT COUNT(*) {where} AND list_contains(?, trim({q}))", [empty]).fetchone()[0] if empty else 0
+            if almost + without < count:
+                continue
+        shown = ", ".join(f'"{clip(text, 20)}"' for text in others[:3]) + (" ..." if len(others) > 3 else "")
+        found.append(f"{column} ({count:,} of {total:,}: {shown})")
+    if found:
+        one = len(found) == 1
+        print(f"Note: {', '.join(found[:5])}{f' and {len(found) - 5:,} more columns' if len(found) > 5 else ''} {'is' if one else 'are'} read as text, because "
+              "those values are not written as numbers. If you want to average or add up the column, correct them or leave them empty, and load the data again.")
 
 
 _ZONE_AT_END = r"\s*(Z|UTC|GMT|[+-][0-9]{2}(:?[0-9]{2})?)$"
@@ -762,15 +770,20 @@ _ZONE_AT_END = r"\s*(Z|UTC|GMT|[+-][0-9]{2}(:?[0-9]{2})?)$"
 
 def _plain_frame(frame):
     """A DataFrame as groupby, to_period and pd.cut leave it, made into plain columns: the names in its index become
-    columns, a period becomes its first day (a quarter "2026-Q1", a year 2026) and a band the text pandas shows for it."""
-    named = [name for name in frame.index.names if name is not None]
-    if named and len(named) == frame.index.nlevels and len(set(map(str, named))) == len(named):
-        taken = {str(c) for c in frame.columns}
-        if not any(str(name) in taken for name in named):
+    columns, a period becomes its first day (a quarter "2026Q1", a year 2026) and a band the text pandas shows for it."""
+    index = frame.index
+    named = [str(name) for name in index.names if name is not None]
+    several = isinstance(index, pd.MultiIndex)
+    if len(named) == index.nlevels:
+        every = [name.lower() for name in named + list(map(str, frame.columns))]            # Price and price are one name in a query
+        if len(set(every)) == len(every):
             frame = frame.reset_index()
-            many = len(named) > 1
-            print(f"Note: {', '.join(map(str, named))} {'were' if many else 'was'} the index of the DataFrame, and {'are columns' if many else 'is a column'} here.")
-    elif not named and not isinstance(frame.index, pd.MultiIndex) and len(frame) and all(isinstance(label, str) for label in frame.index[:100]):
+            print(f"Note: {', '.join(named)} {'were' if several else 'was'} the index of the DataFrame, and {'are columns' if several else 'is a column'} here.")
+        else:
+            print(f"Note: the index of the DataFrame ({', '.join(named)}) is not used, because a column has the same name. To keep it, give it another "
+                  "name first, for example table.rename_axis(" + (repr([f"group_{n}" for n in range(1, len(named) + 1)]) if several else repr(f"{named[0]}_group"))
+                  + ").")
+    elif len(frame) and (several or isinstance(index, (pd.DatetimeIndex, pd.PeriodIndex)) or all(isinstance(label, str) for label in index[:100])):
         print("Note: the names in the index of the DataFrame are not used, because the index has no name. To keep them, load table.reset_index().")
     changed = {}
     for place, column in enumerate(frame.columns):
@@ -786,33 +799,25 @@ def _plain_frame(frame):
 
 
 def _plain_values(values):
-    """One column without the kinds of value only pandas has (see _plain_frame), or the very same column."""
-    dtype, inside = values.dtype, None
+    """One column without the kinds of value only pandas has (see _plain_frame), or the very same column. Each different
+    value is worked out once."""
+    dtype = values.dtype
     if isinstance(dtype, pd.CategoricalDtype):
         dtype = dtype.categories.dtype
-    if dtype == object:
-        first = next((value for value in values if not (value is None or value is pd.NaT or isinstance(value, float))), None)
-        inside = pd.Period if isinstance(first, pd.Period) else pd.Interval if isinstance(first, pd.Interval) else None
-        if inside is None or not all(isinstance(value, inside) for value in values.dropna()):
-            return values
-    if isinstance(dtype, pd.IntervalDtype) or inside is pd.Interval:
-        return values.astype(object).map(lambda band: None if pd.isna(band) else str(band)).astype(object)
-    if not isinstance(dtype, pd.PeriodDtype) and inside is not pd.Period:
+    if not isinstance(dtype, (pd.IntervalDtype, pd.PeriodDtype)):
         return values
-
-    def one(period):
-        if period is None or pd.isna(period):
-            return None
-        kind = period.freqstr[:1]
-        return period.year if kind in "AY" else f"{period.qyear}-Q{period.quarter}" if kind == "Q" else period.start_time
-    plain = [one(value) for value in values.astype(object)]
-    kinds = {type(value) for value in plain if value is not None}
-    if kinds == {int}:
-        return pd.Series(plain, index=values.index, dtype="Int64")
-    if kinds == {str}:
-        return pd.Series(plain, index=values.index, dtype=object)
-    return pd.Series(pd.to_datetime(plain), index=values.index) if str not in kinds and int not in kinds else values.astype(object).map(
-        lambda value: None if pd.isna(value) else str(value))
+    places, different = pd.factorize(values)                 # -1 for an empty cell
+    kind = "" if isinstance(dtype, pd.IntervalDtype) else pd.Series(different).astype(object).iloc[0].freqstr[:1] if len(different) else "D"
+    if kind in ("", "Q"):
+        plain = pd.Series([str(value) for value in different], dtype=object)
+    elif kind in ("A", "Y"):
+        plain = pd.Series([value.year for value in different], dtype="Int64")
+    else:
+        try:
+            plain = pd.Series(pd.to_datetime([value.start_time for value in different]))
+        except (ValueError, OverflowError):                  # a month before 1677, in an older pandas
+            plain = pd.Series([str(value) for value in different], dtype=object)
+    return plain.reindex(places).set_axis(values.index)
 
 
 def _unread_column(frame, problem):

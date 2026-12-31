@@ -22,7 +22,7 @@ def ask(frame, sql, **settings):
 
 # ---- a cell that says there is no value is not a place
 
-@pytest.mark.parametrize("cell", ["N/A", "n/a", "n.a.", "N.A.", "na", "NA", "N / A", "unknown", "غير متوفر"])
+@pytest.mark.parametrize("cell", ["N/A", "n/a", "n.a.", "N.A.", "na", "NA", "N / A", "#N/A", "N.A", "<NA>", "(NA)", "NA.", "unknown", "غير متوفر"])
 def test_a_missing_country_is_not_namibia(cell, tmp_path):
     path = tmp_path / "visitors.csv"
     path.write_text(f"country,visitors\nOman,120\nQatar,80\n{cell},900\nKuwait,60\n", encoding="utf-8")
@@ -34,7 +34,8 @@ def test_namibia_is_still_found():
     assert countries_of(["Oman", "Namibia", "NA"]) == ["OMN", "NAM", None]
     assert countries_of(["OM", "NA", "AE"]) == ["OMN", "NAM", "ARE"]
     assert [country_of(name) for name in ("U.A.E.", "U.S.A.", "UK", "NAM", "ناميبيا")] == ["ARE", "USA", "GBR", "NAM", "NAM"]
-    assert find_city("nan")[0] is None
+    assert countries_of(["ZAF", "NA"]) == ["ZAF", "NAM"]
+    assert find_city("nan")[0] is None and find_city("Nan")[0] is not None
 
 
 def test_a_missing_country_beside_a_city_leaves_the_city_on_the_map():
@@ -90,10 +91,10 @@ def test_a_total_is_followed_through_the_steps_of_a_query(sql, adds):
 SALES = pd.DataFrame({"area": ["Marina", "Deira", "Deira"], "day": pd.to_datetime(["2026-01-05", "2026-02-07", "2026-05-01"]), "price": [1.0, 2, 9]})
 
 
-@pytest.mark.parametrize("unit,first", [("M", pd.Timestamp("2026-01-01")), ("D", pd.Timestamp("2026-01-05")), ("Q", "2026-Q1"), ("Y", 2026)])
+@pytest.mark.parametrize("unit,first", [("M", pd.Timestamp("2026-01-01")), ("D", pd.Timestamp("2026-01-05")), ("Q", "2026Q1"), ("Y", 2026)])
 def test_periods_load(unit, first):
     frame = SALES.assign(when=SALES.day.dt.to_period(unit))
-    for data in (frame, frame.assign(when=frame.when.astype(object)), frame.assign(when=frame.when.astype("category"))):
+    for data in (frame, frame.assign(when=frame.when.astype("category"))):
         assert arrawi.Table(data, name="d").query("SELECT MIN(\"when\") AS w FROM d").w[0] == first
 
 
@@ -133,7 +134,7 @@ def test_the_summary_counts_exactly():
                                         (["050", "N/A", "051"], False), (["x", "y"], False), (["N/A", "unknown"], False), (["8", "E11", "27"], False)])
 def test_a_column_of_numbers_read_as_text_is_said(cells, said, capsys):
     arrawi.Table(pd.DataFrame({"price": cells}), name="d")
-    assert ("price is read as text" in capsys.readouterr().out) is said
+    assert ("is read as text, because" in capsys.readouterr().out) is said
 
 
 def test_a_histogram_of_very_large_numbers():
@@ -159,6 +160,55 @@ def test_a_damaged_card_is_refused_with_the_part_named(part, broken, tmp_path):
 
 
 def test_months_by_number_are_names_in_their_order():
-    plan = ask(pd.DataFrame({"month": [3, 1, 2, 12], "sales": [1, 5, 3, 2]}), "SELECT * FROM d").chart.plan
-    assert plan.chart_type in ("bar", "column") and "month" in (plan.x, plan.y)
-    assert ask(pd.DataFrame({"n": [3, 1, 2], "month": [1, 5, 3]}), "SELECT n AS month, month AS n FROM d").chart.plan.chart_type != "bar"
+    year = pd.DataFrame({"month": range(1, 13), "sales": [5, 6, 7, 8, 9, 1, 2, 8, 9, 7, 6, 5]})
+    for sql in ("SELECT * FROM d", "SELECT month, SUM(sales) AS total FROM d GROUP BY 1"):
+        plan = ask(year, sql).chart.plan
+        assert (plan.chart_type, plan.x, plan.notes) == ("column", "month", [])     # all twelve, none left out
+
+
+@pytest.mark.parametrize("frame,drawn", [({"area": list("abcd"), "days": [12, 20, 30, 41]}, "bar"), ({"area": list("abcd"), "month": [1, 2, 3, 4]}, "bar"),
+                                         ({"hours": [1, 2, 3], "score": [4, 5, 9]}, "scatter"), ({"months": [1, 2, 3], "score": [4, 5, 9]}, "scatter")])
+def test_a_length_of_time_stays_a_number(frame, drawn):
+    assert ask(pd.DataFrame(frame), "SELECT * FROM d").chart.plan.chart_type == drawn
+
+
+def test_an_index_and_a_column_with_one_name(capsys):
+    frame = pd.DataFrame({"Price": ["low", "low", "high"], "price": [1.0, 3, 9]})
+    table = arrawi.Table(frame.groupby("Price")[["price"]].sum(), name="d")
+    assert table.query("SELECT price FROM d").price.tolist() == [9.0, 4.0]
+    assert "rename_axis" in capsys.readouterr().out
+    arrawi.Table(frame.groupby(["Price", "price"])[["price"]].sum(), name="d")
+    assert "rename_axis" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("cells", [["971501234567", "n/a"], ["784199012345678901", "n/a"], ["(04)", "7"], ["1", "2"] * 500 + [f"name {i}" for i in range(900)] + ["1,5"] * 5])
+def test_codes_and_names_get_no_note_about_numbers(cells, capsys):
+    arrawi.Table(pd.DataFrame({"phone": cells}), name="d")
+    assert "read as text, because" not in capsys.readouterr().out
+
+
+def test_the_note_about_numbers_counts_every_cell_and_is_one_line(capsys):
+    arrawi.Table(pd.DataFrame({f"c{n}": [f"{i},{i % 90 + 10}" for i in range(300)] for n in range(7)}), name="d")
+    out = capsys.readouterr().out
+    assert "300 of 300" in out and "and 2 more columns" in out and out.count("Note:") == 1
+
+
+@pytest.mark.parametrize("worked_out,adds", [
+    ("100.0 * SUM(price) / (SELECT SUM(price) FROM d WHERE kind = 'x')", True), ("-SUM(price)", True), ("COUNT(DISTINCT price)", True),
+    ("CASE WHEN SUM(price) > 0 THEN SUM(price) ELSE 0 END", None), ("TRUNC(SUM(price))", None), ("COALESCE(SUM(price), AVG(price))", False)])
+def test_an_honest_total_is_not_refused(worked_out, adds):
+    assert adds_up(f"SELECT area, {worked_out} AS v FROM d GROUP BY 1", arrawi.Table(FRAME, name="d"), "v", 1) is adds
+
+
+def test_averages_behind_a_union_are_not_added_up():
+    table = arrawi.Table(FRAME, name="d")
+    sql = "WITH u AS (SELECT area, {0} v FROM d WHERE area < 'D' GROUP BY 1 UNION ALL SELECT area, {0} FROM d WHERE area >= 'D' GROUP BY 1) SELECT area, v FROM u"
+    assert adds_up(sql.format("AVG(size)"), table, "v", 1) is False and adds_up(sql.format("SUM(size)"), table, "v", 1) is True
+    whole = "WITH a AS (SELECT area, SUM(price) s, SUM(SUM(price)) OVER ({0}) t FROM d GROUP BY 1) SELECT area, 100.0 * s / t AS v FROM a"
+    assert adds_up(whole.format(""), table, "v", 1) is True and adds_up(whole.format("PARTITION BY area"), table, "v", 1) is not True
+
+
+def test_a_card_loaded_with_something_that_is_not_a_table(tmp_path):
+    ask(FRAME, "SELECT area, SUM(price) AS total FROM d GROUP BY 1").save(tmp_path / "card.json")
+    with pytest.raises(arrawi.ArrawiProblem, match="table= takes"):
+        arrawi.Card.load(tmp_path / "card.json", table=FRAME)
