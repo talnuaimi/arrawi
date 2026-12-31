@@ -141,6 +141,11 @@ def draw(table, chart_type=None, *, task=None, size=(2, 1), lang="en", documenta
         setattr(plan, name, value)
         if name not in plan.given:
             plan.given.append(name)
+    if plan.chart_type == "number":
+        for name, value in with_one_number(plan, "number", options, table, kinds).items():
+            setattr(plan, name, value)
+    columns = one_column_each(plan.chart_type, {"x": plan.x, "y": plan.y})
+    plan.x, plan.y = columns["x"], columns["y"]
     check_fits(plan.chart_type, {k: v for k, v in options.items()})
     chart = Chart(table, plan, kinds=kinds, documentation=documentation, style=style, title=title, subtitle=subtitle)
     chart.check_colours(options)
@@ -252,8 +257,8 @@ class Chart:
         self.style, self._named = chosen_style(self.base_style, plan, self.colours)
         self.groups_coloured = False
         view = VIEWS[plan.chart_type]
-        columns = one_column_each(plan.chart_type, {"x": plan.x, "y": plan.y})
-        plan.x, plan.y = columns["x"], columns["y"]
+        if plan.chart_type in ("table", "number"):              # they have no axes: a plan from a file may still name some
+            plan.x = plan.y = None
         view.fill(plan, self.table, self.kinds)
         check_fits(plan.chart_type, {k: getattr(plan, k) for k in plan.given if k in ACCEPTS.get(plan.chart_type, ()) or k not in ROLES}
                    | {k: getattr(plan, k) for k in ("breakdown", "panels", "bubble_size", "point_labels", "start", "finish", "value") if getattr(plan, k) is not None})

@@ -111,7 +111,6 @@ fall_words:
 money:
   - {words: [aed], currencies: [AED]}
   - {words: [dirham, dirhams, درهم, دراهم, درهما, درهماً], currencies: [AED, MAD]}
-  - {words: [dhs, dh], currencies: [AED, MAD]}
   - {words: [mad], currencies: [MAD]}
   - {words: [sar], currencies: [SAR]}
   - {words: [qar], currencies: [QAR]}
@@ -127,6 +126,11 @@ money:
   - {words: [usd, dollar, dollars, "$", دولار, دولارات], currencies: [USD]}
   - {words: [eur, euro, euros, "€", يورو], currencies: [EUR]}
   - {words: [gbp, sterling, "£"], currencies: [GBP]}
+# Words that are money only sometimes (a pound is a weight too, and DHS is an agency). They never start a review line; they
+# only let a translation of your own words say the same money: "70 pounds" may come back as 70 جنيه.
+money_in_translation:
+  - {words: [pound, pounds], currencies: [GBP, EGP, SDG]}
+  - {words: [dhs, dh], currencies: [AED, MAD]}
 # Endings an Arabic money word takes in a sentence: درهما (also written درهمًا), درهمان, درهمين. Read as the word itself.
 money_endings: [ا, ان, ين]
 # Marks beside a number in the file itself ("45%", "AED 1200", "1200 د.إ"): the column is read as numbers.

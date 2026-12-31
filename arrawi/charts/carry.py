@@ -81,27 +81,26 @@ def with_one_number(plan, new_type, options, table, kinds, documentation=None):
             raise ChartProblem(f"a number card shows one number, and this names {len(typed)}: {', '.join(map(repr, typed))}. Give one of them.")
         measure = typed[0] if typed else None
     else:
+        held = {c: _place(c, table, documentation) for c in table.columns}
+        dots = plan.chart_type == "map" and plan.x is not None
+        spots = {c for c, place in held.items() if place in ("longitude", "latitude")} | ({plan.x, plan.y} if dots else set())
+        known = {"longitude", "latitude"} <= set(held.values())                  # the result says where its places are
+        typed = [c for role in ("x", "y") for c in _several(options.get(role))]
+        numbers = [c for c in dict.fromkeys(typed) if kinds.get(c) == "N" and c not in spots]
         category = _names(plan)[0]
-        held = [_place(c, table, documentation) for c in table.columns]
-        places = options.get("y") if kinds.get(options.get("y")) == "C" else category if kinds.get(category) == "C" else None
-        on_a_known_map = {"longitude", "latitude"} <= set(held) and (plan.chart_type != "map" or plan.x is None or _place(plan.x, table, documentation) == "longitude")
-        measure = named_measure(options, places or (on_a_known_map or None), table, kinds, documentation)
+        by_name = any(kinds.get(c) == "C" for c in typed) or not dots and kinds.get(category) == "C"
+        if len(numbers) > 1 and not known and not by_name:                       # two columns nobody knows: a longitude and a latitude of your own
+            return options
+        if options.get("value") is not None and numbers:
+            numbers = list(dict.fromkeys(numbers + [options["value"]]))
+        if len(numbers) > 1:
+            raise ChartProblem(f"a map shows one number, and this names {len(numbers)}: {', '.join(map(repr, numbers))}. Give one of them.")
+        measure = numbers[0] if numbers and (by_name or dots or known) else None
+        if measure is not None:                                                  # half of a place typed beside it changes nothing: the map has its places
+            return {**{k: v for k, v in options.items() if k not in ("x", "y") or kinds.get(v) == "C"}, "value": measure}
     if measure is None:
         return options
-    return {**{k: v for k, v in options.items() if k not in ("x", "y") or measure not in _several(v)}, "value": measure}
-
-
-def named_measure(options, beside, table, kinds, documentation=None):
-    """The number column typed as x= or y= for a map: a map has no axis of numbers, so a number typed beside its places
-    is what its dots or its shades show, the same as value=. beside: what tells the map its places: the column of names it
-    has or takes over, or True for a longitude and a latitude. None when no such number was typed; refused when value= names another one."""
-    typed = [options[role] for role in ("x", "y") if isinstance(options.get(role), str)]
-    numbers = [c for c in typed if kinds.get(c) == "N" and _place(c, table, documentation) not in ("longitude", "latitude")]
-    if len(numbers) != 1 or not (beside is not None or any(kinds.get(c) == "C" for c in typed)):
-        return None
-    if options.get("value") not in (None, numbers[0]):
-        raise ChartProblem(f"a map shows one number, and this names two: {numbers[0]!r} and value={options['value']!r}. Give one of them.")
-    return numbers[0]
+    return {**{k: v for k, v in options.items() if k not in ("x", "y")}, "value": measure}
 
 
 def carried(plan, new_type, table, kinds, options, documentation=None):

@@ -281,7 +281,7 @@ def one_column_each(chart_type, options):
     """The options with y=["sales"] read as y="sales". Only a line and an area chart take a list of several columns."""
     for role in ("x", "y"):
         columns = options.get(role)
-        if not isinstance(columns, (list, tuple)) or role == "y" and chart_type in ("line", "area"):
+        if not isinstance(columns, (list, tuple)) or role == "y" and chart_type in ("line", "area", "number") or chart_type == "table":
             continue
         if len(columns) != 1:
             raise ChartProblem(f"{role}= takes one column on a {chart_type.replace('_', ' ')} chart, not a list. Several number columns together go on a "

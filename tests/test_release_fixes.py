@@ -197,7 +197,6 @@ def test_the_note_about_left_out_documentation_stays_until_you_ask_again(tmp_pat
 @pytest.mark.parametrize("typed,values,notes,arabic", [
     ("Fees were 70 pounds.", [70], "Price in GBP", "بلغت الرسوم 70 جنيها."),
     ("Fees were Dhs 70.", [70], "Price in AED", "بلغت الرسوم 70 درهما."),
-    ("Fees were 70.", [70], "Price in AED", "بلغت الرسوم 70 درهما."),
     ("Profit was -26.", [-26], "Profit", "بلغت الخسارة 26."),
 ])
 def test_a_correct_translation_of_your_words_is_taken(typed, values, notes, arabic):
@@ -210,6 +209,9 @@ def test_a_correct_translation_of_your_words_is_taken(typed, values, notes, arab
     ("Fees were USD 70.", [70], "Price in AED", "بلغت الرسوم 70 درهما."),
     ("Fees were 70.", [70], "Price in AED", "بلغت الرسوم 70 دولارا."),
     ("Profit was 26.", [26], "Profit", "بلغ الربح -26."),
+    ("Profit was -26, against 30.", [-26, 30], "Profit", "بلغ الربح 26، أقل من 30."),
+    ("Fees were 70 rupees.", [70], "Price in AED", "بلغت الرسوم 70 درهما."),
+    ("There were 70 flats.", [70], "Price in AED", "كان هناك 70 درهما."),
 ])
 def test_a_wrong_translation_of_your_words_is_refused(typed, values, notes, arabic):
     card = _card({"n": values}, f"It is {values[0]}.", {"n": notes}).reword(text=typed)
@@ -267,3 +269,46 @@ def test_a_list_of_columns_is_refused_in_a_sentence(new):
 
 def test_wrong_documentation_does_not_stop_an_answer():
     assert _card({"g": [0.32, 0.1]}, "It is 0.32.", {"g": {"description": "A year", "dataType": "year"}}).status == "answered"
+
+
+@pytest.mark.parametrize("notes,own,arabic", [("Price in SAR", "Fees were 70 riyals.", "بلغت الرسوم OMR 70."), ("Price in AED", "Fees were 70 dirhams.", "بلغت الرسوم MAD 70.")])
+def test_a_translation_does_not_move_money_to_another_country(notes, own, arabic):
+    with pytest.raises(arrawi.ArrawiProblem):
+        arrawi.Narrative(cards=[_card({"n": [70]}, own, {"n": notes})]).reword(answer_in="ar", model=_says(arabic)[0])
+
+
+def test_an_agency_is_not_a_currency():
+    assert not _card({"agency": ["DHS", "FBI"], "staff": [70, 30]}, "DHS has 70 staff.").checks
+
+
+def test_a_number_card_named_by_an_axis_can_be_changed():
+    one = pd.DataFrame({"sales": [5], "revenue": [900]})
+    number = draw(one, "number", x="revenue")
+    assert number.redraw(value="sales").plan.value == number.redraw(y="sales").plan.value == "sales"
+
+
+def test_a_saved_card_whose_plan_names_axes_it_never_had_still_loads(tmp_path):
+    import json
+    for values, chart_type, axes in (({"sales": [5], "revenue": [900]}, "number", {"x": "sales", "y": "revenue"}),
+                                     ({"area": ["a", "b"], "sales": [5, 9], "revenue": [1, 2]}, "table", {"y": ["sales", "revenue"]})):
+        card = _card(values, "It is 5.").redraw(chart_type=chart_type)
+        path = tmp_path / f"{chart_type}.json"
+        card.save(path)
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        saved["chart"].update(axes)                         # as 0.1.4 wrote them
+        path.write_text(json.dumps(saved), encoding="utf-8")
+        assert arrawi.Card.load(path).chart.plan.chart_type == chart_type
+    assert draw(pd.DataFrame({"a": ["x", "y"], "n": [1, 2], "m": [3, 4]}), "table", y=["n", "m"]).plan.chart_type == "table"
+
+
+def test_a_map_never_uses_half_a_place():
+    frame = pd.DataFrame({"city": ["Dubai", "Doha"], "longitude": [55.3, 51.5], "latitude": [25.2, 25.3], "sales": [5, 10], "revenue": [900, 100]})
+    dots = draw(frame, "map", x="longitude", y="latitude", value="sales")
+    for options in (dict(x="latitude", y="revenue"), dict(x="revenue", y="longitude"), dict(y="revenue")):
+        plan = dots.redraw(**options).plan
+        assert (plan.x, plan.y, plan.value) == ("longitude", "latitude", "revenue")
+    with pytest.raises(ChartProblem, match="one number"):
+        dots.redraw(x="revenue", y="sales")
+    own = frame.rename(columns={"longitude": "px", "latitude": "py"})
+    plan = draw(own, "map", x="px", y="py", value="sales").redraw(x="revenue").plan
+    assert (plan.x, plan.y, plan.value) == ("px", "py", "revenue")
