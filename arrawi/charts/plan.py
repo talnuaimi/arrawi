@@ -273,7 +273,21 @@ def check_option_names(options):
 
 # An axis a chart does not have: refused with what to write, so a column you name is never left out without a word.
 NOT_SHOWN = {"histogram": {"y": "Its height counts the rows: name the number column with x=."},
+             "date_range": dict.fromkeys(("x", "y"), "Name the columns of dates with start= and finish=."),
              "interval": {"x": "Name where each line begins and ends with start= and finish=."}}
+
+
+def one_column_each(chart_type, options):
+    """The options with y=["sales"] read as y="sales". Only a line and an area chart take a list of several columns."""
+    for role in ("x", "y"):
+        columns = options.get(role)
+        if not isinstance(columns, (list, tuple)) or role == "y" and chart_type in ("line", "area"):
+            continue
+        if len(columns) != 1:
+            raise ChartProblem(f"{role}= takes one column on a {chart_type.replace('_', ' ')} chart, not a list. Several number columns together go on a "
+                               "line chart: chart_type=\"line\", y=[...].")
+        options = {**options, role: columns[0]}
+    return options
 
 
 def check_fits(chart_type, options):

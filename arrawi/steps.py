@@ -144,10 +144,10 @@ def write(card):
         if has(problems, "language"):
             raise ArrawiProblem(f"the model wrote in another language, not {LANGUAGE_NAMES[card.answer_in]}, three times. "
                                 "Try again; if it keeps happening, try another model with arrawi.use(model=...).")
-    if card.unit and money_problems((card.unit,), card):   # a currency the data does not name never goes on the chart's numbers
-        card.unit = None
     if as_sent(card) is not card:                          # the lines the author reads come from everything the table knows
         problems = word_problems(card)
+    if card.unit and money_problems((card.unit,), card):   # a currency the data does not name never goes on the chart's numbers
+        card.unit = None
     problems = _within_words(card, problems)
     card.checks = [c for c in card.checks if code_of(c) not in WORD_CODES]      # found again by their codes (checks.CODES)
     card.checks += problems
@@ -270,18 +270,15 @@ def as_sent(card):
     sent would let it out by the back door. The lines the author reads come from the card, which knows everything."""
     if card.context.get("documentation", True) or card.result is None:
         return card
-    kept = told(card)
-    if not kept.get("sent"):
-        return card
+    kept = told(card)                                       # a card from an older file has no "sent": what the documentation said is taken out here
     seen = copy.copy(card)
     seen.__dict__.pop("_said_numbers", None)                # worked out for the card's own words, with all it knows
     seen.told = {**kept, "documentation": {}, "documented_as": {}, "row_line": "", "numbers": _without_the_documented(kept.get("numbers")),
-                 **kept["sent"], "sent": None}
+                 **(kept.get("sent") or {}), "sent": None}
     if card.source is not None:
         seen.source = card.source.without_documentation()
     seen.percentages = None
-    if card.currencies_sent is not None:
-        seen.currencies = card.currencies_sent
+    seen.currencies = card.currencies_sent or []
     return seen
 
 

@@ -61,6 +61,11 @@ def _find(plan, table, kinds, canvas):
             if plan.value not in (None, other):
                 raise ChartProblem(f"a map shows one number, and this names two: {other!r} and value={plan.value!r}. Give one of them.")
             plan.value = other
+    for role in ("x", "y"):                                  # a number alone: what the map shows, and never half of a place
+        alone = getattr(plan, role)
+        if (plan.x is None) != (plan.y is None) and kinds.get(alone) == "N" and held.get(alone) not in ("latitude", "longitude") and plan.value in (None, alone):
+            plan.value = alone
+            setattr(plan, role, None)
     city = next((c for c in table.columns if held[c] == "city" and kinds[c] == "C"), None) or next(
         (c for c in table.columns if held[c] is None and kinds[c] == "C" and words.column_says(c, "emirate")), None)
     country = next((c for c in table.columns if held[c] == "country" and kinds[c] == "C"), None)

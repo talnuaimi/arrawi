@@ -149,6 +149,16 @@ def note_measure(card, before):
                                                             f"showed {', '.join(written_for)}.", [now, written_for])]
 
 
+def with_words(chart, title, subtitle, **changes):
+    """The chart drawn with other words above it. What was said about how it came to be ("a map does not fit this result")
+    is still true, so it stays; what the drawing itself says is said afresh."""
+    drawn = chart.copy(title=title, subtitle=subtitle, **changes)
+    if chart.plan.notes and "lang" not in changes:
+        own = chart.copy().plan.notes
+        drawn.plan.notes = [note for note in chart.plan.notes if note not in own and note not in drawn.plan.notes] + drawn.plan.notes
+    return drawn
+
+
 def words_are_new(card):
     """The words on the card were written now: they go with the number columns its chart shows now. A table shows them
     all and names none, so nothing is kept to compare a later chart with."""

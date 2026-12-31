@@ -70,10 +70,31 @@ def _place(column, table, documentation):
     return said if said in ("city", "country", "longitude", "latitude") else None
 
 
+def with_one_number(plan, new_type, options, table, kinds, documentation=None):
+    """The options with the number that a map or a number card shows under value=, when it was typed as x= or y=: neither
+    has an axis of numbers. Two different numbers are refused."""
+    if new_type == "number":
+        typed = list(dict.fromkeys(c for role in ("x", "y") for c in _several(options.get(role)) if kinds.get(c) == "N"))
+        if options.get("value") is not None and typed:
+            typed = list(dict.fromkeys(typed + [options["value"]]))
+        if len(typed) > 1:
+            raise ChartProblem(f"a number card shows one number, and this names {len(typed)}: {', '.join(map(repr, typed))}. Give one of them.")
+        measure = typed[0] if typed else None
+    else:
+        category = _names(plan)[0]
+        held = [_place(c, table, documentation) for c in table.columns]
+        places = options.get("y") if kinds.get(options.get("y")) == "C" else category if kinds.get(category) == "C" else None
+        on_a_known_map = {"longitude", "latitude"} <= set(held) and (plan.chart_type != "map" or plan.x is None or _place(plan.x, table, documentation) == "longitude")
+        measure = named_measure(options, places or (on_a_known_map or None), table, kinds, documentation)
+    if measure is None:
+        return options
+    return {**{k: v for k, v in options.items() if k not in ("x", "y") or measure not in _several(v)}, "value": measure}
+
+
 def named_measure(options, beside, table, kinds, documentation=None):
-    """The number column typed as x= or y= for a map: a map has no axis of numbers, so a number typed beside a column of
-    places is what its dots or its shades show, the same as value=. beside: the column of names the map has or takes
-    over. None when no such number was typed; refused when value= names another one."""
+    """The number column typed as x= or y= for a map: a map has no axis of numbers, so a number typed beside its places
+    is what its dots or its shades show, the same as value=. beside: what tells the map its places: the column of names it
+    has or takes over, or True for a longitude and a latitude. None when no such number was typed; refused when value= names another one."""
     typed = [options[role] for role in ("x", "y") if isinstance(options.get(role), str)]
     numbers = [c for c in typed if kinds.get(c) == "N" and _place(c, table, documentation) not in ("longitude", "latitude")]
     if len(numbers) != 1 or not (beside is not None or any(kinds.get(c) == "C" for c in typed)):
@@ -130,18 +151,14 @@ def carried(plan, new_type, table, kinds, options, documentation=None):
     elif new_type == "histogram" and "x" not in given:
         roles["x"] = one("x")
     elif new_type == "number" and "value" not in given:
-        typed = [given[role] for role in ("x", "y") if role in given and kinds.get(given[role]) == "N"] if not isinstance(given.get("y"), (list, tuple)) else []
-        roles["value"] = typed[0] if len(typed) == 1 else one("value")
+        roles["value"] = one("value")
     elif new_type == "map":
         places = {_place(c, table, documentation) for c in table.columns}
         level = _place(category, table, documentation) if category is not None else None
         if "y" not in given and (level == "country" or level == "city" and not {"longitude", "latitude"} <= places) \
                 and not (len(given) and kinds.get(given.get("x")) == "C"):
             roles["y"] = category                           # a chart of countries becomes a map of countries, and one of cities a map of cities
-        measure = named_measure(options, roles.get("y"), table, kinds, documentation)
-        if measure is not None:
-            roles["value"] = measure
-        elif "value" not in given:
+        if "value" not in given:
             amounts = [c for c in shown or numbers if _place(c, table, documentation) not in ("longitude", "latitude")]
             if len(amounts) > 1:
                 _choose(new_type, "value", amounts)

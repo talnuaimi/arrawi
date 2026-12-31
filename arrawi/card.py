@@ -95,8 +95,8 @@ def _documentation_wanted(card):
     when nobody can tell. A card saved by 0.1.4 or before wrote the same thing for "no" and for "there is none", so when
     its table had no documentation then, it does not say."""
     asked = card.context.get("documentation_asked")
-    if asked is not None:
-        return bool(asked)
+    if "documentation_asked" in card.context:                # None: a requery of a card that did not say
+        return None if asked is None else bool(asked)
     if card.context.get("documentation"):
         return True
     return None if "documentation" not in card.context or (card.data or {}).get("documentation") in (None, "none") else False
@@ -327,8 +327,7 @@ class Card:
         wanted = _documentation_wanted(self)                 # the documentation the table has now, unless you switched it off
         there = _documentation_there(self.source)
         card.context["documentation"] = bool(wanted) and there
-        if wanted is not None:
-            card.context["documentation_asked"] = wanted
+        card.context["documentation_asked"] = wanted
         card.facts, card.context["sent"] = {}, {}            # the row counts and what the models were sent belong to the
         card._data_now()                                     # old attempt: the new card holds only its own
         if wanted is None and there:                         # never sent on a guess
@@ -403,7 +402,7 @@ class Card:
                 if card.chart is None:
                     card._draw(chart_type=card.asked_chart or None)
             if card.chart is not None:                      # the picture leaves room for the words above it
-                card.chart = card.chart.copy(title=card.title, subtitle=f"{card.subtitle} {markup.plain(card.text)}")
+                card.chart = card_chart.with_words(card.chart, card.title, f"{card.subtitle} {markup.plain(card.text)}")
             if "text" in own:
                 card_chart.words_are_new(card)
             return card

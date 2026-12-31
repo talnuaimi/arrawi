@@ -135,6 +135,7 @@ def clean_dates(table):
 def as_dates(column, values):
     """A time column as timestamps. Whole years become 1 January of that year."""
     if pd.api.types.is_numeric_dtype(values):
+        values = values.astype("float64").where(lambda years: years % 1 == 0)      # 2024.5 is no year
         return pd.to_datetime(values.astype("Int64").astype(str).where(values.notna()), format="%Y", errors="coerce")
     if pd.api.types.is_datetime64_any_dtype(values):
         return pd.to_datetime(values).dt.tz_localize(None) if getattr(values.dt, "tz", None) is not None else pd.to_datetime(values)

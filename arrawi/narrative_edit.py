@@ -194,7 +194,7 @@ def _notices(before, after):
 
 def _lost(sentence, earlier, cards, said=()):
     """The notices for what a sentence says that the results before accounted for and the results now do not."""
-    then = {item for line in check_sentence(sentence, earlier) for item in line.items} | set(said)
+    then = {item for line in check_sentence(sentence, earlier, all_years=True) for item in line.items} | set(said)
     return check_sentence(sentence, cards, without=then)
 
 
@@ -216,13 +216,14 @@ def money_apart(sentence, cards, missing=None, but=()):
     return found
 
 
-def check_sentence(sentence, cards, without=()):
+def check_sentence(sentence, cards, without=(), all_years=False):
     """The notices for one sentence that belongs to no card, against the results of these cards: a number none of them
-    holds, and a number written with a currency that no card holding that number names. without: what is not said."""
+    holds, and a number written with a currency that no card holding that number names. without: what is not said.
+    all_years: a year counts as not found also where no result holds years to check it with."""
     numbers = _numbers_at(sentence)
     missing = [set(missing_numbers(sentence, card)) for card in cards]
     dates = set()                                            # "August to October 2026" over results that hold no years at all: nothing to check with
-    if cards and not any(_holds_years(card) for card in cards):
+    if not all_years and cards and not any(_holds_years(card) for card in cards):
         dates = {numbers[i]["written"] for i in _years_said(numbers, set(range(FIRST_YEAR, LAST_YEAR + 1)))}
         dates |= set(_HEADING_YEAR.findall(normalise_digits(sentence)))
     nowhere = list(dict.fromkeys(n["written"] for n in numbers if n["written"] not in dates and all(n["written"] in misses for misses in missing)))

@@ -29,7 +29,7 @@ def fill(plan, table, kinds):
         plan.x = (times or names or [None])[0]
     if plan.y is None:
         measures = [c for c in table.columns if kinds[c] == "N" and c not in used]
-        plan.y = measures[0] if len(measures) == 1 or plan.breakdown else (measures or [None])[0]
+        plan.y = (measures or [None])[0]
     if isinstance(plan.y, (list, tuple)) and len(plan.y) == 1:
         plan.y = plan.y[0]
     return plan

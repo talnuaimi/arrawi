@@ -15,6 +15,11 @@ PANELS = False
 
 
 def fill(plan, table, kinds):
+    typed = [c for c in dict.fromkeys((plan.x, plan.y)) if kinds.get(c) == "N"] if plan.chart_type == "number" else []
+    if len(set(typed) | ({plan.value} - {None} if typed else set())) > 1:
+        raise ChartProblem("a number card shows one number. Name it with value=.")
+    if typed:
+        plan.value = typed[0]
     if plan.chart_type == "number" and plan.value is None:
         plan.value = next((c for c in table.columns if kinds[c] == "N"), None)
     if plan.chart_type == "date_range":

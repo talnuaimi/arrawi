@@ -155,3 +155,115 @@ def test_a_translation_is_asked_for_once_more_when_a_typed_number_changes():
                 "items": [{"title": "المبيعات", "subtitle": "", "text": f"باع الغرب {30 if len(asked) == 1 else 70}."}]}
     card = _card({"area": ["West", "East"], "sales": [70, 30]}, "Sales reached 70.").reword(text="The West sold 70.")
     assert "70" in arrawi.Narrative(cards=[card]).reword(answer_in="ar", model=model).body and len(asked) == 2
+
+
+# ---- found by the check of the fixes themselves
+
+def _says(*texts):
+    """A model that writes these texts one after the other, and the messages it got."""
+    asked = []
+
+    def model(system, message, form, step=None):
+        asked.append(message)
+        item = {"title": "Result", "subtitle": "", "text": texts[min(len(asked), len(texts)) - 1]}
+        item["title"] = "Result" if item["text"].isascii() else "نتيجة"
+        return {"title": "", "subtitle": "", "opening": "", "closing": "", "items": [item]} if step == "narrator" else {**item, "unit": "", "highlight": ""}
+    return model, asked
+
+
+@pytest.mark.parametrize("how", ["card", "narrative"])
+def test_an_old_card_with_hidden_documentation_keeps_it_hidden(how):
+    from pathlib import Path
+    card = arrawi.Card.load(Path(__file__).parent / "fixtures" / "card_saved_by_014_documentation_off.json")
+    model, asked = _says("It was USD 70.", "It was 70.")
+    arrawi.use(model=model)
+    card.reword(max_words=30) if how == "card" else arrawi.Narrative(cards=[card]).reword()
+    assert len(asked) == 2 and "USD" in asked[1].split("could not be used")[-1]
+    assert "Fee in" not in asked[1] and "AED" not in asked[1].split("could not be used")[-1]
+
+
+def test_the_note_about_left_out_documentation_stays_until_you_ask_again(tmp_path):
+    from pathlib import Path
+    with arrawi.Table(pd.DataFrame({"fee": [70]}), name="t", documentation={"fee": "The fee"}) as table:
+        table.use(model=_says("It was 70.")[0])
+        card = arrawi.Card.load(Path(__file__).parent / "fixtures" / "card_saved_by_014.json", table=table)
+        for _ in range(3):
+            card = card.requery(sql="SELECT fee FROM t")
+            assert "documentation" in [code_of(line) for line in card.checks]
+            card.save(tmp_path / "card.json")
+            card = arrawi.Card.load(tmp_path / "card.json", table=table)
+
+
+@pytest.mark.parametrize("typed,values,notes,arabic", [
+    ("Fees were 70 pounds.", [70], "Price in GBP", "بلغت الرسوم 70 جنيها."),
+    ("Fees were Dhs 70.", [70], "Price in AED", "بلغت الرسوم 70 درهما."),
+    ("Fees were 70.", [70], "Price in AED", "بلغت الرسوم 70 درهما."),
+    ("Profit was -26.", [-26], "Profit", "بلغت الخسارة 26."),
+])
+def test_a_correct_translation_of_your_words_is_taken(typed, values, notes, arabic):
+    card = _card({"n": values}, f"It is {values[0]}.", {"n": notes}).reword(text=typed)
+    model, asked = _says(arabic)
+    assert arrawi.Narrative(cards=[card]).reword(answer_in="ar", model=model).body == arabic and len(asked) == 1
+
+
+@pytest.mark.parametrize("typed,values,notes,arabic", [
+    ("Fees were USD 70.", [70], "Price in AED", "بلغت الرسوم 70 درهما."),
+    ("Fees were 70.", [70], "Price in AED", "بلغت الرسوم 70 دولارا."),
+    ("Profit was 26.", [26], "Profit", "بلغ الربح -26."),
+])
+def test_a_wrong_translation_of_your_words_is_refused(typed, values, notes, arabic):
+    card = _card({"n": values}, f"It is {values[0]}.", {"n": notes}).reword(text=typed)
+    with pytest.raises(arrawi.ArrawiProblem):
+        arrawi.Narrative(cards=[card]).reword(answer_in="ar", model=_says(arabic)[0])
+
+
+def test_a_currency_on_a_card_with_hidden_documentation_can_be_translated():
+    with arrawi.Table(pd.DataFrame({"z": [70, 30]}), name="t", documentation={"z": "Price in AED"}) as table:
+        card = table.ask("Price?", sql="SELECT z FROM t", documentation=False, model=_says("It cost AED 70.")[0])
+    assert "درهم" in arrawi.Narrative(cards=[card]).reword(answer_in="ar", model=_says("كلف 70 درهم.")[0]).body
+
+
+def test_a_reword_keeps_what_was_said_about_the_chart():
+    frame = pd.DataFrame({"product": ["Bread", "Milk"], "sales": [5, 9]})
+    model = _says("Milk sold 9.")[0]
+    with arrawi.Table(frame, name="t") as table:
+        card = table.ask("Sales?", sql="SELECT product, sales FROM t", chart_type="map", model=model)
+    assert card.chart.plan.notes
+    for after in (card.reword(text="Milk sold 9 of them."), arrawi.Narrative(cards=[card]).reword(model=model).cards[0]):
+        assert after.chart.plan.notes == card.chart.plan.notes
+
+
+def test_a_year_no_card_ever_held_is_not_asked_about_when_cards_change():
+    first, years = _card({"n": [70]}, "It is 70."), _card({"year": [2024, 2025], "n": [5, 9]}, "It was 9 in 2025.")
+    story = arrawi.Narrative(cards=[arrawi.TextCard("In 2026 they grew."), first], title="Flats in Dubai, 2026")
+    assert not story.edit(cards=[story.cards[0], years]).review()
+
+
+def test_a_number_card_draws_the_number_you_name():
+    one = pd.DataFrame({"sales": [5], "revenue": [900]})
+    number = draw(one, "number", value="sales")
+    assert [number.redraw(**o).plan.value for o in (dict(x="revenue"), dict(y="revenue"), dict(y=["revenue"]))] == ["revenue"] * 3
+    assert draw(one, "number", y="revenue").plan.value == "revenue"
+    for refused in (lambda: number.redraw(y="revenue", value="sales"), lambda: number.redraw(x="sales", y="revenue"),
+                    lambda: draw(one, "number", y="revenue", value="sales")):
+        with pytest.raises(ChartProblem):
+            refused()
+
+
+def test_a_map_of_places_takes_the_number_you_name():
+    frame = pd.DataFrame({"city": ["Dubai", "Doha"], "longitude": [55.3, 51.5], "latitude": [25.2, 25.3], "sales": [5, 10], "revenue": [900, 100]})
+    dots = draw(frame, "map", x="longitude", y="latitude", value="sales").redraw(x="revenue").plan
+    assert (dots.x, dots.y, dots.value) == ("longitude", "latitude", "revenue")
+    assert draw(frame, "bar", x="sales", y="city").redraw(chart_type="map", x="revenue").plan.value == "revenue"
+    assert draw(frame, "map", x="revenue").plan.value == "revenue"
+
+
+@pytest.mark.parametrize("new", [t for t in TYPES if t not in ("line", "area")])
+def test_a_list_of_columns_is_refused_in_a_sentence(new):
+    frame = pd.DataFrame({"city": ["Dubai", "Doha"], "sales": [5, 10], "revenue": [900, 100]})
+    with pytest.raises(ChartProblem):
+        draw(frame, "bar", x="sales", y="city").redraw(chart_type=new, y=["sales", "revenue"])
+
+
+def test_wrong_documentation_does_not_stop_an_answer():
+    assert _card({"g": [0.32, 0.1]}, "It is 0.32.", {"g": {"description": "A year", "dataType": "year"}}).status == "answered"

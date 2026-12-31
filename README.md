@@ -284,7 +284,8 @@ What the two switches mean, at every step and every retry:
   a mistake in the query itself is told in full, and anything else only as its kind and the columns the query uses.
 - A `%` or currency sign the file writes on a column of numbers (`45%`, `AED 1200`) counts as part of the column's kind, so it is always sent.
 - The chart is drawn by code, so it still uses the documentation (for the order of ordered categories). `card.redraw(prompt=...)`
-  sends the model the settings of the chart as it is drawn.
+  is the one exception to `documentation=False`: it sends the model the chart as it is drawn, and a unit or a kind of column there
+  can come from the documentation. To avoid that, write the settings yourself, such as `redraw(chart_type="line")`.
 - `card.context["sent"]` lists what each step was sent, and the workings show it. `card.log` holds the full messages.
 
 ## What each column holds
@@ -421,7 +422,8 @@ What goes in a file:
 | Picture (`.png`, `.svg`) | the latest | what is drawn | no | no |
 | Chart saved as `.html` | the latest | the rows it draws | no | no |
 | Dashboard as `.html` | the latest | what the cards show | no | no |
-| Card, or narrative with `workings=True`, as `.html` | the latest | the result | yes | no |
+| Card as `.html` | the latest | the result | yes | no |
+| Narrative with `workings=True`, as `.html` | the latest | what the text says, and row counts | yes | no |
 | Narrative as `.html` | the latest | what the text says | no | no |
 | Chart as `.json` | the latest | the result, and the documentation of its columns | no | no |
 | Card as `.json` | all | the result | yes | yes: keep it to yourself |

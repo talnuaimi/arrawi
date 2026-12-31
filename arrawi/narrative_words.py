@@ -196,7 +196,9 @@ def _checked_card(item, title, subtitle, text, lang, translating=False, typed=()
         problems += number_problems(item, missing)
     if not (translating and any(code_of(c) == "percentage_points" for c in item.checks)):   # said on the card already: it goes with it
         problems += [str(line) for line in points.values() if line is not None]
-    problems += money_problems((title, subtitle, text), item)
+    named = set().union(*currencies_in(" ".join(markup.plain(str(part or "")) for part in (item.title, item.subtitle, item.text))).values()) if translating else set()
+    problems += [line for line in money_problems((title, subtitle, text), item)      # a currency its own words already name goes with them too
+                 if any(not codes & named for codes in currencies_in(" ".join(line.items)).values())]
     names = _names_in(item.result)                      # place and column names in either language, as the card's own check
     if any(markup.plain(part).strip() and language_of(markup.plain(part), names) not in (None, lang) for part in (title, text)):
         problems.append(f"Not in {LANGUAGE_NAMES[lang]}.")
@@ -344,11 +346,26 @@ def _checked_frame(text, cards, most, lang, name, own=()):
     return problems
 
 
+def _turned_signs(before, after):
+    """Whether the numbers are the same once "-26" and "a loss of 26" count as one: a minus sign on one side, a word for
+    a fall beside the number on the other."""
+    def entries(text):
+        return [(quantities(n["written"]), n["value"], n["percent"], _falls(n)) for n in _numbers_at(text)]
+    left = entries(after)
+    for said in sorted(entries(before), key=lambda n: not n[1] < 0):
+        match = next((n for n in left if n[0] == said[0]), None) or next(
+            (n for n in left if n[2] == said[2] and n[1] == -said[1] and (n[3] if said[1] < 0 else said[3])), None)
+        if match is None:
+            return False
+        left.remove(match)
+    return not left
+
+
 def _same_numbers(before, after, name, cards=None, own=()):
     """Words put into another language must say the same numbers: the same values, the same percentages, as often.
     cards: for the narrative's title and subtitle, a number added in the new language is let through when a card
     (or the title's own numbers) accounts for it; a number that was dropped or changed is never let through."""
-    if quantities(before) == quantities(after):
+    if quantities(before) == quantities(after) or _turned_signs(before, after):
         return []
     if cards is not None:
         nowhere, none_lost = _added_numbers(before, after, cards, own)
@@ -359,12 +376,13 @@ def _same_numbers(before, after, name, cards=None, own=()):
     return [f"{name}: the numbers changed when it was put into another language (they were: {was}; they came back: {now}). Keep every number as it was."]
 
 
-def _same_money(before, after, name):
+def _same_money(before, after, name, cards=()):
     """Words put into another language must name the same money. A currency word in the new words must be one the
-    old words could mean: "AED 120" may come back as 120 درهم, never as 120 دولار."""
+    old words could mean: "AED 120" may come back as 120 درهم, never as 120 دولار. Old words with no currency word Arrawi knows ("70 pounds" may be a weight) may
+    get the currency of the card that holds the number."""
     was = set().union(*currencies_in(markup.plain(before)).values()) if currencies_in(markup.plain(before)) else set()
     changed = [word for word, codes in currencies_in(markup.plain(after)).items() if not codes & was]
-    if not changed:
+    if not changed or not was and cards and not any(code_of(line) == "currency" for part in sentences(after) for line in check_sentence(part, cards)):
         return []
     return [f"{name}: the currency changed when it was put into another language ({', '.join(changed)} was not in it). Keep the currency as it was."]
 
@@ -443,7 +461,7 @@ def reword(narrative, prompt=None, answer_in=None, file=None):
             new = _clean(reply.get(name), cards=known, lang=lang, english=english, model_words=False, terms=terms)
             old = str(getattr(narrative, name) or "")
             if new:
-                found += _same_numbers(old, new, f"The narrative's {name}", known, own) + _same_money(old, new, f"The narrative's {name}")
+                found += _same_numbers(old, new, f"The narrative's {name}", known, own) + _same_money(old, new, f"The narrative's {name}", known)
             if markup.plain(old).strip() and (not new or language_of(markup.plain(new), names) not in (None, lang)):
                 found.append(f"The narrative's {name} (the first two fields) must be given in {LANGUAGE_NAMES[lang]}: it is \"{old}\".")
         for number, (item, entry) in enumerate(zip(items, written), start=1):
@@ -453,13 +471,13 @@ def reword(narrative, prompt=None, answer_in=None, file=None):
                         continue
                     old, label = str(getattr(item, name)), f"Item {number}'s {name} (the author's own words)"
                     if new:
-                        found += _same_numbers(old, new, label) + _same_money(old, new, label)
+                        found += _same_numbers(old, new, label) + _same_money(old, new, label, [seen[id(item)]])
                     if not new or language_of(markup.plain(new), names) not in (None, lang):
                         found.append(f"{label} must be given in {LANGUAGE_NAMES[lang]}: it is \"{clip(old, LONGEST_NOTE)}\".")
                 continue
             new, label = own_words(entry), f"Item {number} (the author's own words)"
             if new:
-                found += _same_numbers(item.text, new, label) + _same_money(item.text, new, label)
+                found += _same_numbers(item.text, new, label) + _same_money(item.text, new, label, known)
             if markup.plain(item.text).strip() and (not new or language_of(markup.plain(new), names) not in (None, lang)):
                 found.append(f"{label} must be given in {LANGUAGE_NAMES[lang]}: it is \"{clip(item.text, LONGEST_NOTE)}\".")
         return found
@@ -559,7 +577,7 @@ def reword(narrative, prompt=None, answer_in=None, file=None):
             chart = card.chart
             if translating:                                 # the unit in the new language too ("pp" is not Arabic)
                 chart = card_chart.refreshed(card, chart).copy(lang=lang)
-            chart = chart.copy(title=title, subtitle=f"{subtitle} {markup.plain(text)}")
+            chart = card_chart.with_words(chart, title, f"{subtitle} {markup.plain(text)}")
             card.chart = card_chart.with_percent(card, chart) if translating else chart
         if not translating:                                 # a translation says what the words said, about the same numbers
             card_chart.words_are_new(card)

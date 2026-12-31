@@ -111,6 +111,7 @@ fall_words:
 money:
   - {words: [aed], currencies: [AED]}
   - {words: [dirham, dirhams, درهم, دراهم, درهما, درهماً], currencies: [AED, MAD]}
+  - {words: [dhs, dh], currencies: [AED, MAD]}
   - {words: [mad], currencies: [MAD]}
   - {words: [sar], currencies: [SAR]}
   - {words: [qar], currencies: [QAR]}

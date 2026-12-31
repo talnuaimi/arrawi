@@ -8,13 +8,13 @@ import pandas as pd
 
 from .. import files
 from . import language, render
-from .carry import carried, named_measure, turned
+from .carry import carried, turned, with_one_number
 from .colours import NAMES, TOO_PALE, chosen_style, colour_choice, colour_value, contrast, same
 from .columns import clean_dates, column_types, looks_like_years
 from .direction import Direction
 from .layout import card_size, chart_space
 from .saved import documentation_of, table_from_saved, table_to_saved
-from .plan import ACCEPTS, ROLES, ChartProblem, Plan, chart_name, check_fits, check_option_names
+from .plan import ACCEPTS, ROLES, ChartProblem, Plan, chart_name, check_fits, check_option_names, one_column_each
 from .style import Style, read_style
 from .views import VIEWS
 from .views.common import Canvas, config
@@ -252,6 +252,8 @@ class Chart:
         self.style, self._named = chosen_style(self.base_style, plan, self.colours)
         self.groups_coloured = False
         view = VIEWS[plan.chart_type]
+        columns = one_column_each(plan.chart_type, {"x": plan.x, "y": plan.y})
+        plan.x, plan.y = columns["x"], columns["y"]
         view.fill(plan, self.table, self.kinds)
         check_fits(plan.chart_type, {k: getattr(plan, k) for k in plan.given if k in ACCEPTS.get(plan.chart_type, ()) or k not in ROLES}
                    | {k: getattr(plan, k) for k in ("breakdown", "panels", "bubble_size", "point_labels", "start", "finish", "value") if getattr(plan, k) is not None})
@@ -323,8 +325,12 @@ class Chart:
         values = self.plan.to_dict()
         values["notes"] = []
         given = list(values.get("given", []))
+        becomes = chart_name(options["chart_type"]) if "chart_type" in options else self.plan.chart_type
+        options = one_column_each(becomes, options)
+        if becomes in ("map", "number"):
+            options = with_one_number(self.plan, becomes, options, self.table, self.kinds, self.documentation)
         if "chart_type" in options:
-            new_type = chart_name(options["chart_type"])
+            new_type = becomes
             if new_type != self.plan.chart_type:
                 taken_over = carried(self.plan, new_type, self.table, self.kinds, options, self.documentation)
                 for role in ("x", "y", "value", "start", "finish", "bubble_size", "point_labels"):
@@ -349,11 +355,6 @@ class Chart:
                 if "breakdown" in taken_over:
                     values["breakdown"] = taken_over["breakdown"]
             options = {**options, "chart_type": new_type}
-        if values["chart_type"] == "map" and options.get("chart_type", "map") == "map":      # the same map of another number, typed as an axis
-            beside = options.get("y", self.plan.y)
-            measure = named_measure(options, beside if self.kinds.get(beside) == "C" else None, self.table, self.kinds, self.documentation)
-            if measure is not None:
-                options = {**{k: v for k, v in options.items() if v != measure or k not in ("x", "y")}, "value": measure}
         for name, value in options.items():
             values[name] = value
             if name not in given and name != "chart_type":
