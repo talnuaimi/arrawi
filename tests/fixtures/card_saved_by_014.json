@@ -1,0 +1,174 @@
+{
+  "arrawi_card": 3,
+  "made": "2026-12-31 06:17:14",
+  "question": "How much?",
+  "asked_in": "en",
+  "answer_in": "en",
+  "language_given": {
+    "asked_in": false,
+    "answer_in": false
+  },
+  "status": "answered",
+  "reason": "",
+  "missing_columns": [],
+  "nearest_columns": [],
+  "title": "Fees",
+  "subtitle": "",
+  "text": "It was 70.",
+  "highlight": null,
+  "unit": null,
+  "outline": [],
+  "sql": "SELECT fee FROM t",
+  "task": null,
+  "asked_chart": null,
+  "query_by": "you",
+  "failed_step": null,
+  "facts": {
+    "rows_in_table": 1,
+    "rows_in_result": 1,
+    "result_cut": false
+  },
+  "result": {
+    "columns": [
+      "fee"
+    ],
+    "types": [
+      "int"
+    ],
+    "data": [
+      [
+        70
+      ]
+    ]
+  },
+  "chart": {
+    "chart_type": "number",
+    "x": null,
+    "y": null,
+    "breakdown": null,
+    "panels": null,
+    "value": "fee",
+    "bubble_size": null,
+    "point_labels": null,
+    "start": null,
+    "finish": null,
+    "sort": null,
+    "ascending": null,
+    "top": null,
+    "other": false,
+    "labels": null,
+    "highlight": null,
+    "percent": false,
+    "donut": false,
+    "trend": false,
+    "log": false,
+    "from_zero": null,
+    "gridlines": null,
+    "grey_others": null,
+    "panel_notes": null,
+    "colour": null,
+    "highlight_colour": null,
+    "colours": null,
+    "bins": null,
+    "bin_width": null,
+    "unit": null,
+    "compact": null,
+    "decimals": null,
+    "x_title": null,
+    "y_title": null,
+    "lang": "en",
+    "size": [
+      2,
+      1
+    ],
+    "notes": [],
+    "given": []
+  },
+  "chart_kinds": {
+    "fee": "N"
+  },
+  "chart_style": {},
+  "chart_colours": null,
+  "chart_documentation": {
+    "fee": {
+      "dataType": "number"
+    }
+  },
+  "size": [
+    2,
+    1
+  ],
+  "words": {
+    "title": 12,
+    "subtitle": 15,
+    "text": 40
+  },
+  "context": {
+    "documentation": false,
+    "stats": false,
+    "sent": {
+      "writer": [
+        "question, plan and query",
+        "result (up to 60 rows: the first and last 30, with a summary of all of them)",
+        "number of rows in the table and used by the query"
+      ]
+    }
+  },
+  "checks": [],
+  "check_codes": [],
+  "check_items": [],
+  "told": {
+    "documentation": {},
+    "documented_as": {},
+    "date_spans": {},
+    "years": {},
+    "year_columns": [],
+    "name_columns": [],
+    "key_columns": [],
+    "code_columns": [],
+    "shape_line": "",
+    "row_line": "",
+    "copies": null,
+    "rows_with_data": null,
+    "kinds": {},
+    "chart": {
+      "fee": {
+        "dataType": "number"
+      }
+    },
+    "numbers": [
+      {
+        "column": "fee",
+        "what": "number",
+        "scale": null,
+        "currency": null,
+        "unit": null,
+        "by": "data"
+      }
+    ]
+  },
+  "percentages": {
+    "columns": [],
+    "points": [],
+    "fractions": [],
+    "unread": []
+  },
+  "currencies": [],
+  "currencies_sent": [],
+  "changes": [],
+  "settings": {
+    "model": "your own function",
+    "provider": "anthropic",
+    "key": "ANTHROPIC_API_KEY",
+    "effort": "low",
+    "arrawi": "0.1.4"
+  },
+  "data": {
+    "source": "a DataFrame",
+    "named_source": null,
+    "as_of": "2026-12-31 06:17",
+    "fingerprint": "2e8284d8b95a387c",
+    "documentation": "none"
+  },
+  "log": []
+}

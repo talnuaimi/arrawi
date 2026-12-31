@@ -64,6 +64,7 @@ def test_gallery_has_no_crash():
     for lang in ("en", "ar"):
         data = tables(lang)
         for section, chart_type, name, size, options in entries(lang):
+            draw(data[name][0], chart_type, size=size, lang=lang, **options)      # at its own size every example is drawn
             for other_size in SIZES:
                 try:
                     draw(data[name][0], chart_type, size=other_size, lang=lang, **options)

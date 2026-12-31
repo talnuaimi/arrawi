@@ -23,7 +23,9 @@ Python 3.10 or newer. Asking questions needs a model key: put it in an environme
 - up to 60 rows of each query's result. When a query lists rows instead of adding them up, those are rows of your table.
 
 `stats=False` leaves the summary out, and `documentation=False` the documentation (see [Ask settings](#ask-settings)). The
-result is always sent. If a column must not leave your computer, take it out before you load the table.
+result is always sent. `max_unique_values=0` does not hide the names in a column: the summary still shows its most common
+values, and in a short column those can be all of them. If a column must not leave your computer, take it out before you load
+the table.
 
 ## Your first card
 
@@ -270,15 +272,19 @@ and can still be reworded, redrawn and saved; only a new `ask` or `requery` need
 
 What the two switches mean, at every step and every retry:
 
-- **Always sent:** column names and kinds, the number of rows, and (to the model that writes the words) the result of the query.
-- **`documentation=False`:** the documentation is sent to no step.
+- **Always sent:** column names and basic kinds (number, text, date), the number of rows, and (to the model that writes the
+  words) the result of the query.
+- **`documentation=False`:** the documentation is sent to no step, and it does not decide whether a model is asked again or what
+  it is told then. Arrawi still uses it for the review lines, which only you see. A card saved by 0.1.4 or earlier may
+  not say which you chose; then `requery` leaves the documentation out and says so. Ask the question again to use it.
 - **`stats=False`:** no summary of the table's values is sent to any step: no ranges, no common values, no date range,
-  and no spelling hint when a text value matches nothing. The model that writes the words still gets the result of the query. So a misspelt value (`'flat'` for `'Flat'`) is less likely to
+  no kind that Arrawi guessed ("a year", "an identifier"; what your documentation says is still sent), and no spelling hint when a text value matches nothing. The model that writes the words still gets the result of the query. So a misspelt value (`'flat'` for `'Flat'`) is less likely to
   be corrected, and the card may come back with no rows. That is the cost of asking without the summary.
   When a query fails and the model is asked again, the reason it is given has no value from the table in it either:
   a mistake in the query itself is told in full, and anything else only as its kind and the columns the query uses.
 - A `%` or currency sign the file writes on a column of numbers (`45%`, `AED 1200`) counts as part of the column's kind, so it is always sent.
-- The chart is drawn by code, so it still uses the documentation (for the order of ordered categories).
+- The chart is drawn by code, so it still uses the documentation (for the order of ordered categories). `card.redraw(prompt=...)`
+  sends the model the settings of the chart as it is drawn.
 - `card.context["sent"]` lists what each step was sent, and the workings show it. `card.log` holds the full messages.
 
 ## What each column holds
@@ -408,8 +414,17 @@ A colour Arrawi does not know, or a name that is not on the chart, is refused in
 A dashboard and a narrative are saved with `.save("sales.html")`, or as they are made with `file="sales.html"`.
 `page.html()` gives the page as text.
 
-What goes in a file: a page, a picture and a card saved as `.html` hold the final words, the query and the result, and never
-your earlier drafts, your requests to the model or the review notes. A `.json` holds everything, so keep it to yourself.
+What goes in a file:
+
+| File | Words | Numbers | Query | Drafts, requests and review notes |
+| --- | --- | --- | --- | --- |
+| Picture (`.png`, `.svg`) | the latest | what is drawn | no | no |
+| Chart saved as `.html` | the latest | the rows it draws | no | no |
+| Dashboard as `.html` | the latest | what the cards show | no | no |
+| Card, or narrative with `workings=True`, as `.html` | the latest | the result | yes | no |
+| Narrative as `.html` | the latest | what the text says | no | no |
+| Chart as `.json` | the latest | the result, and the documentation of its columns | no | no |
+| Card as `.json` | all | the result | yes | yes: keep it to yourself |
 
 Every file is written all or nothing: the new page is written beside the old one and swapped in when it is complete, so a
 run that fails half way leaves the page that was there, whole.

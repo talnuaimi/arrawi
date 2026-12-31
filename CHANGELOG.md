@@ -10,6 +10,10 @@ Changed: you may need to do something
   narrative it started from.
 - **A narrative is words only.** `charts=True` is refused with a sentence that says what to do: put the cards on a dashboard,
   with the story as `arrawi.TextCard(story.body)`. The chart settings of a narrative do nothing.
+- `card.review(workings=...)` is gone: the setting no longer did anything. Use `card.review()`, or `card.review(say=True)` to print.
+- With `stats=False`, a model is no longer sent the kinds Arrawi guessed ("a year", "an identifier"). They came with the
+  documentation in 0.1.4, so prompts differ between the two versions.
+- `requery` on a card saved by 0.1.4 or earlier that does not say whether you allowed the documentation leaves it out, and says so.
 - `documentation=` and `stats=` on `ask` take only `True` or `False`. The text `"False"` counted as true.
 
 Added
@@ -26,6 +30,17 @@ Fixed
   still spoke of revenue. When you choose another number yourself, a review line says so (`chart_measure`).
 - `card.requery` uses the documentation the table has now. Documentation added after the first question was ignored.
 - Earlier drafts, requests to the model and review notes are no longer in a narrative's page or a card saved as `.html`.
+- With `documentation=False`, hidden documentation no longer changes whether a model is asked again or what it is told then.
+- `redraw(chart_type="map", x="sales", y="city")` draws sales. It could draw another number. Two numbers that contradict each
+  other are refused, and so is `y=` on a histogram.
+- A card remembers which number its words are about, so the review line also comes after a table or a scatter in between.
+- A map made from a bar chart stays at the level of the bars (cities or countries), and a heatmap made from grouped bars keeps both groups.
+- A chart taken from a reworded narrative shows the new words. It could bring back the old ones.
+- A translation must keep every number you typed, or it is refused. An opening may not put one card's amount in another card's currency.
+- When a card leaves a narrative, or changes, sentences that relied on it get a review line.
+- A card's currency is fixed when its result is made; new documentation counts from the next `requery`.
+- Totals of a result of more than 10,000 rows were wrong when two columns had names that differ only in capitals.
+- An apostrophe in a query (`'O'Brien'`) gets a second try, or a failed card with the reason, instead of an error.
 - A currency changed by hand in a card's words is checked again.
 - A file that cannot be written (no permission, a full disk, a name that is too long) is said in one sentence.
 - A page's title may be a number, such as `title=2026`.

@@ -74,10 +74,9 @@ def test_documentation_form_takes_awkward_column_names():
 def test_redraw_form_takes_awkward_column_names(chart_type):
     frame = pd.DataFrame({"n.total": [3.0, 5.0, 2.0], "سعر المتر": [1.0, 2.0, 4.0], "Total Sales (AED)": [10, 20, 30],
                           "when": pd.to_datetime(["2026-01-01", "2026-02-01", "2026-03-01"]), "name's": ["a", "b", "c"]})
-    try:
-        chart = draw(frame, chart_type)
-    except Exception:                                   # a chart that does not fit these columns is not this test's business
-        pytest.skip(f"{chart_type} does not fit")
+    if chart_type == "number":                          # a number card holds one row
+        frame = frame.head(1)
+    chart = draw(frame, chart_type)
     assert form_problems(redraw_form(chart)) == []
 
 
