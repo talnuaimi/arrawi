@@ -130,7 +130,7 @@ def test_the_summary_counts_exactly():
     assert arrawi.Table(frame, name="d").summary()["different values"].tolist() == [9311, 9311]
 
 
-@pytest.mark.parametrize("cells,said", [(["100", "N/A", "300"], True), (["100", "(500)", "7"], True), (["1,5", "2,7"], True), (["A1", "7", "9"], False),
+@pytest.mark.parametrize("cells,said", [(["100", "N/A", "300"], True), (["100", "(500)", "7"], True), (["1,5", "2,7"], True), (["3.141592653589793", "2.5", "N/A"], True), (["100", "(0.5)", "7"], True), (["A1", "7", "9"], False),
                                         (["050", "N/A", "051"], False), (["x", "y"], False), (["N/A", "unknown"], False), (["8", "E11", "27"], False)])
 def test_a_column_of_numbers_read_as_text_is_said(cells, said, capsys):
     arrawi.Table(pd.DataFrame({"price": cells}), name="d")
@@ -166,6 +166,13 @@ def test_months_by_number_are_names_in_their_order():
         assert (plan.chart_type, plan.x, plan.notes) == ("column", "month", [])     # all twelve, none left out
 
 
+@pytest.mark.parametrize("size", [(2, 1), (1, 1), (1, 2)])
+@pytest.mark.parametrize("low", [1, -4])
+def test_no_month_is_left_out(size, low):
+    chart = ask(pd.DataFrame({"month": range(1, 13), "profit": range(low, low + 12)}), "SELECT * FROM d", size=size).chart
+    assert chart.plan.chart_type == "column" and chart.plan.notes == []
+
+
 @pytest.mark.parametrize("frame,drawn", [({"area": list("abcd"), "days": [12, 20, 30, 41]}, "bar"), ({"area": list("abcd"), "month": [1, 2, 3, 4]}, "bar"),
                                          ({"hours": [1, 2, 3], "score": [4, 5, 9]}, "scatter"), ({"months": [1, 2, 3], "score": [4, 5, 9]}, "scatter")])
 def test_a_length_of_time_stays_a_number(frame, drawn):
@@ -179,6 +186,13 @@ def test_an_index_and_a_column_with_one_name(capsys):
     assert "rename_axis" in capsys.readouterr().out
     arrawi.Table(frame.groupby(["Price", "price"])[["price"]].sum(), name="d")
     assert "rename_axis" in capsys.readouterr().out
+
+
+def test_an_index_that_is_a_column_already_or_stands_beside_two_level_names(capsys):
+    frame = pd.DataFrame({"area": ["a", "b"], "price": [1, 2]})
+    assert arrawi.Table(frame.set_index("area", drop=False), name="d").rows == 2 and not capsys.readouterr().out
+    both = frame.groupby("area").agg({"price": ["sum", "mean"]}).reset_index()
+    assert arrawi.Table(both.set_index("area", drop=False), name="d").rows == 2
 
 
 @pytest.mark.parametrize("cells", [["971501234567", "n/a"], ["784199012345678901", "n/a"], ["(04)", "7"], ["1", "2"] * 500 + [f"name {i}" for i in range(900)] + ["1,5"] * 5])
@@ -195,7 +209,10 @@ def test_the_note_about_numbers_counts_every_cell_and_is_one_line(capsys):
 
 @pytest.mark.parametrize("worked_out,adds", [
     ("100.0 * SUM(price) / (SELECT SUM(price) FROM d WHERE kind = 'x')", True), ("-SUM(price)", True), ("COUNT(DISTINCT price)", True),
-    ("CASE WHEN SUM(price) > 0 THEN SUM(price) ELSE 0 END", None), ("TRUNC(SUM(price))", None), ("COALESCE(SUM(price), AVG(price))", False)])
+    ("CASE WHEN SUM(price) > 0 THEN SUM(price) ELSE 0 END", True), ("TRUNC(SUM(price))", True), ("CASE WHEN SUM(size) > 0 THEN SUM(price) / SUM(size) END", False),
+    ("SUM(price) // 1000", True), ("SUM(price) // SUM(size)", False),
+    ("CASE WHEN COUNT(*) > 1 THEN AVG(price) END", False), ("ABS(SUM(price) / SUM(size))", False), ("LN(SUM(price))", False),
+    ("100.0 * SUM(price) / (SELECT SUM(s) FROM (SELECT area, SUM(price) s FROM d GROUP BY 1) x)", True), ("COALESCE(SUM(price), AVG(price))", False)])
 def test_an_honest_total_is_not_refused(worked_out, adds):
     assert adds_up(f"SELECT area, {worked_out} AS v FROM d GROUP BY 1", arrawi.Table(FRAME, name="d"), "v", 1) is adds
 
@@ -205,6 +222,7 @@ def test_averages_behind_a_union_are_not_added_up():
     sql = "WITH u AS (SELECT area, {0} v FROM d WHERE area < 'D' GROUP BY 1 UNION ALL SELECT area, {0} FROM d WHERE area >= 'D' GROUP BY 1) SELECT area, v FROM u"
     assert adds_up(sql.format("AVG(size)"), table, "v", 1) is False and adds_up(sql.format("SUM(size)"), table, "v", 1) is True
     whole = "WITH a AS (SELECT area, SUM(price) s, SUM(SUM(price)) OVER ({0}) t FROM d GROUP BY 1) SELECT area, 100.0 * s / t AS v FROM a"
+    assert adds_up("SELECT area, SUM(SUM(price)) OVER w AS v FROM d GROUP BY 1 WINDOW w AS (ORDER BY area)", table, "v", 1) is False
     assert adds_up(whole.format(""), table, "v", 1) is True and adds_up(whole.format("PARTITION BY area"), table, "v", 1) is not True
 
 

@@ -8,6 +8,7 @@ import pandas as pd
 
 from .. import language
 from ..colours import fixed_colour, group_colours
+from ..columns import is_month_column
 from ..language import NumberFormat
 from ..layout import most_columns, most_date_columns, most_flat_bars
 from ..plan import ChartProblem
@@ -132,6 +133,8 @@ def prepare(plan, table, kinds, canvas):
     limit = _limit(plan, canvas, max(1, len(groups)))
     if dates is not None and plan.chart_type not in FLAT and not grouped:
         limit = max(limit, most_date_columns(canvas.width - 40))       # dates are never trimmed while thin columns still fit
+    if is_month_column(category, table, category):
+        limit = max(limit, 12)                                         # nor are the twelve months
     keep = plan.top if plan.top is not None else (limit if len(order) > limit else None)
     if keep is not None and keep < 1:
         raise ChartProblem("top= needs a whole number of 1 or more.")

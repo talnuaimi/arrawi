@@ -728,7 +728,7 @@ def _numbers_with_units(connection, name, keep=()):
     return units
 
 
-_ALMOST_A_NUMBER = r"\([1-9][0-9,.]*\)|[-+]?[0-9]+,[0-9]{1,2}"      # (500) for minus 500, and 1,5 for 1.5
+_ALMOST_A_NUMBER = r"\(([1-9][0-9,.]*|0[.,][0-9]+)\)|[-+]?[0-9]+,[0-9]{1,2}"      # (500) for minus 500, and 1,5 for 1.5
 MOST_DIGITS_OF_AN_AMOUNT = 11  # a longer number is a phone or an identity number
 
 
@@ -745,7 +745,7 @@ def _say_nearly_numbers(connection, name, keep=()):
         where = f"FROM \"{name}\" WHERE {q} IS NOT NULL AND trim({q}) <> ''"
         total, numbers, almost, codes = connection.execute(
             f"SELECT COUNT(*), COUNT(*) FILTER (WHERE {number}), COUNT(*) FILTER (WHERE NOT {number} AND regexp_full_match({value}, '{_ALMOST_A_NUMBER}')), "
-            f"COUNT(*) FILTER (WHERE regexp_matches({value}, '^[-+(]*0[0-9]') OR ({number} AND length(regexp_replace({value}, '[^0-9]', '', 'g')) "
+            f"COUNT(*) FILTER (WHERE regexp_matches({value}, '^[-+(]*0[0-9]') OR ({number} AND length(regexp_replace({value}, '[.].*|[^0-9]', '', 'g')) "
             f"> {MOST_DIGITS_OF_AN_AMOUNT})) {where}").fetchone()
         count = total - numbers
         if codes or not count or not numbers + almost:       # 0501234567: a code, not a number
@@ -775,16 +775,19 @@ def _plain_frame(frame):
     named = [str(name) for name in index.names if name is not None]
     several = isinstance(index, pd.MultiIndex)
     if len(named) == index.nlevels:
-        every = [name.lower() for name in named + list(map(str, frame.columns))]            # Price and price are one name in a query
-        if len(set(every)) == len(every):
+        taken = {part.lower() for column in frame.columns for part in ([str(column)] + (list(map(str, column)) if isinstance(column, tuple) else []))}
+        lower = [name.lower() for name in named]             # Price and price are one name in a query
+        if len(set(lower)) == len(lower) and not taken & set(lower):
             frame = frame.reset_index()
             print(f"Note: {', '.join(named)} {'were' if several else 'was'} the index of the DataFrame, and {'are columns' if several else 'is a column'} here.")
-        else:
+        elif several or not any(str(column) == named[0] and frame.iloc[:, place].tolist() == index.tolist() for place, column in enumerate(frame.columns)):
             print(f"Note: the index of the DataFrame ({', '.join(named)}) is not used, because a column has the same name. To keep it, give it another "
                   "name first, for example table.rename_axis(" + (repr([f"group_{n}" for n in range(1, len(named) + 1)]) if several else repr(f"{named[0]}_group"))
                   + ").")
     elif len(frame) and (several or isinstance(index, (pd.DatetimeIndex, pd.PeriodIndex)) or all(isinstance(label, str) for label in index[:100])):
-        print("Note: the names in the index of the DataFrame are not used, because the index has no name. To keep them, load table.reset_index().")
+        print("Note: the names in the index of the DataFrame are not used, because "
+              + ("some of them have no name. To keep them, name them first with table.rename_axis([...])." if named else
+                 "the index has no name. To keep them, load table.reset_index()."))
     changed = {}
     for place, column in enumerate(frame.columns):
         values = frame.iloc[:, place]
@@ -814,7 +817,7 @@ def _plain_values(values):
         plain = pd.Series([value.year for value in different], dtype="Int64")
     else:
         try:
-            plain = pd.Series(pd.to_datetime([value.start_time for value in different]))
+            plain = pd.Series(pd.PeriodIndex(different).start_time)
         except (ValueError, OverflowError):                  # a month before 1677, in an older pandas
             plain = pd.Series([str(value) for value in different], dtype=object)
     return plain.reindex(places).set_axis(values.index)

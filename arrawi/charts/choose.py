@@ -189,10 +189,10 @@ def _from_shape(table, kinds):
     if names and measures:
         name = names[0]
         if unique[name] == rows:
-            if (table[measures[0]].dropna() < 0).any() and (table[measures[0]].dropna() > 0).any():
-                return Plan(chart_type="deviation", y=name, x=measures[0])
             if is_month_column(name, table, name):           # January to December from left to right, every month shown
                 return Plan(chart_type="column", x=name, y=measures[0])
+            if (table[measures[0]].dropna() < 0).any() and (table[measures[0]].dropna() > 0).any():
+                return Plan(chart_type="deviation", y=name, x=measures[0])
             return Plan(chart_type="bar", y=name, x=measures[0])
         return Plan(chart_type="table")
     if measures and not names and rows > 1:

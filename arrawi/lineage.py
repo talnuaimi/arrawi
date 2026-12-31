@@ -296,7 +296,8 @@ def _adds_up(expression, node, table):
         return not isinstance(expression.this, exp.Distinct)
     if type(expression).__name__ == "CountIf":
         return True
-    if isinstance(expression, exp.Window) and isinstance(expression.this, (exp.Sum, exp.Count)) and not expression.args.get("order"):
+    if isinstance(expression, exp.Window) and isinstance(expression.this, (exp.Sum, exp.Count)) and not expression.args.get("order") \
+            and not expression.args.get("alias"):
         return None                                          # the total of a group, written beside its rows
     if isinstance(expression, _AGGREGATES):                  # AVG, MEDIAN, MAX, a running total ...
         return False
@@ -310,13 +311,20 @@ def _adds_up(expression, node, table):
         for one, other in ((expression.this, expression.expression), (expression.expression, expression.this)):
             if _is_constant(other, node, table):
                 return _adds_up(one, node, table)
-    if isinstance(expression, exp.Div) and _is_constant(expression.expression, node, table):
+    if isinstance(expression, (exp.Div, exp.IntDiv)) and _is_constant(expression.expression, node, table):
         return _adds_up(expression.this, node, table)               # over one number for every row: a share of the whole, or thousands
-    if isinstance(expression, (exp.Mul, exp.Div)):           # a total over another total is a rate
+    if isinstance(expression, (exp.Mul, exp.Div, exp.IntDiv)):   # a total over another total is a rate
         return False if any(_adds_up(side, node, table) is not None for side in (expression.this, expression.expression)) else None
-    inside = list(expression.find_all(*_AGGREGATES))
-    if inside:                                               # CASE WHEN SUM(x) > 0 ..., TRUNC(SUM(x)): not known, unless no part of it adds up
-        return None if any(isinstance(part, (exp.Sum, exp.Count)) for part in inside) else False
+    if isinstance(expression, (exp.Case, exp.If)):           # what it gives, not what it asks
+        given = [part.args.get("true") for part in expression.args.get("ifs") or [expression]]
+        given += [expression.args.get("default") or expression.args.get("false")]
+        made = {_adds_up(part, node, table) for part in given if part is not None and not isinstance(part, (exp.Literal, exp.Null))}
+        return False if False in made else made.pop() if len(made) == 1 else None
+    if type(expression).__name__ in ("Abs", "Trunc") or str(expression.this).lower() == "trunc":
+        parts = list(expression.expressions) if isinstance(expression, exp.Anonymous) else [expression.this]
+        return _adds_up(parts[0], node, table) if parts else None
+    if expression.find(*_AGGREGATES):                         # LN(SUM(x)), GREATEST(AVG(x), 1)
+        return False
     grouped = expression.find_ancestor(exp.Select)
     return False if isinstance(expression, exp.Anonymous) and grouped is not None and grouped.args.get("group") is not None else None
 
@@ -349,7 +357,7 @@ def _is_constant(expression, node, table):
         select = expression.this
         if not isinstance(select, exp.Select) or select.args.get("group") is not None or select.find(exp.AggFunc) is None:
             return False
-        own = {source.alias_or_name.lower() for source in select.find_all(exp.Table)}
+        own = {source.alias_or_name.lower() for source in select.find_all(exp.Table, exp.Subquery)}
         return all(not column.table or column.table.lower() in own for column in select.find_all(exp.Column))
     if isinstance(expression, exp.Window):
         return not expression.args.get("partition_by") and not expression.args.get("order") and not expression.args.get("alias") \
