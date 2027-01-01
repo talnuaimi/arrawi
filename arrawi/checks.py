@@ -671,8 +671,8 @@ def money_said(sentence):
         return []
     begin, end = len(amounts[0]["before"]), amounts[0]["end"]
     word = "|".join(map(re.escape, everything))
-    joined = re.search(rf"(?:{word})(?:\s+[^\W\d_]+){{0,4}}\s*$", text[:begin]) or re.match(rf"\s*[^\W\d_]+\s+(?:{word})(?!\w)", text[end:])
-    return [(amounts[0], everything)] if joined else []      # nothing but a few words between them: "a cost in GBP, and a fee of 70" is two things
+    joined = re.search(rf"(?:{word})(?:\s+[^\W\d_]+){{0,2}}\s*$", text[:begin]) or re.match(rf"\s*[^\W\d_]{{1,2}}\s+(?:{word})(?!\w)", text[end:])
+    return [(amounts[0], everything)] if joined else []      # "70 in GBP". Further apart they may be two things: "its budget is in GBP and the fee is 70"
 
 
 def unsourced_currencies(text, data_says):

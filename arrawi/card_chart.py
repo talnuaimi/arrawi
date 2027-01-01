@@ -198,10 +198,10 @@ def speaks_of_the_chart(card, earlier):
     beside = card.result.iloc[:, [place for place, name in enumerate(names) if name in now]]
     for number in numbers_at(said(card)):
         value, near = number["value"], number["tolerance"]
-        if value == len(card.result) or re.fullmatch(r"(19|20)\d\d", number["written"]):      # a count of rows or a year is no measure
-            continue
         if any(abs(v - value) <= near for v in shown):
             return True
+        if value == int(value) and 0 <= value <= len(card.result) or re.fullmatch(r"(19|20)\d\d", number["written"]):      # a rank, a count of rows or a year is no measure
+            continue
         if not any(abs(v - value) <= near for v in hidden) and not unsourced_numbers(number["written"], beside):
             return True                                     # a total, a difference or a share of what the chart shows
     return False

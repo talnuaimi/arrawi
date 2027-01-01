@@ -123,8 +123,14 @@ def held_words(item):
     """Which parts are your own words put into another language, with nothing written over them since: the next
     translation is held to their numbers too. They may be smoothed by a model: the words are its own by now."""
     changes = [change for change in getattr(item, "changes", None) or [] if isinstance(change, dict) and {"requery", "reword", "narrative"} & set(change)]
-    last = changes[-1].get("narrative") if changes else None
-    return set((last or {}).get("held") or ())
+    held = set()
+    for change in changes:
+        if isinstance(change.get("reword"), dict):           # what you typed since is typed_words; a model's new words hold nothing of yours
+            own = {"title", "subtitle", "text"} & set(change["reword"])
+            held = held - own if own else set()
+        else:
+            held = set((change.get("narrative") or {}).get("held") or ())
+    return held
 
 
 def _result_text(card):

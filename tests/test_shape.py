@@ -152,4 +152,4 @@ def test_a_currency_still_named_after_the_retry_is_kept_on_the_card_for_the_auth
     model = StandIn("SELECT film, gross FROM data ORDER BY gross DESC", [("A leads with $19.7 billion", "A has $19.7 billion.")])
     arrawi.use(model=model)
     card = arrawi.Table(frame).ask("Which film grossed most?")
-    assert [c for c in card.checks if c.startswith("Currency not in the data: $. The data names no currency")]
+    assert [c for c in card.checks if c.startswith("Currency not in the data: $. The columns used here name no currency")]

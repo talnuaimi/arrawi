@@ -6,6 +6,8 @@ import re
 from numbers import Real
 
 import pandas as pd
+import sqlglot
+from sqlglot import exp
 
 from . import guard, markup, quantity
 from .checks import AVERAGING_MAYBE, AVERAGING_RULE, NO_TEXT, NOT_FOUND, PERCENT_UNREAD, POINT_CHANGE, POINT_SCALE, TEXT_SAYS, not_matched, NO_ROWS_CODES, TOO_MANY, WORD_CODES, Check, _named_share, code_of, currencies_in, language_of, money_said, numbers_in, sentences, unsourced_currencies, unsourced_numbers
@@ -15,7 +17,6 @@ from .table import _documentation_words, clip, number_for_model
 from .prompts import ANALYST, LANGUAGE_NAMES, WRITER, analyst_form, task_list, writer_form
 from . import words
 from .kinds import for_chart, of_result
-from .words import column_says
 from .lineage import averaging, distinct_values_query
 from .terms import glossary, steady, term_problems
 
@@ -256,9 +257,18 @@ def data_says(card):
     return " ".join(parts + _table_says(card.source, card))
 
 
-# A query that can use a column without writing its name: COLUMNS('price.*'), UNPIVOT ... IN (*), #2, FROM t AS x(a, b), WITH x(a, b) AS (...).
-_NAMES_COLUMNS_OTHERWISE = re.compile(r"\bcolumns\s*\(|\bin\s*\(\s*\*|#\d|\bas\s+(?!decimal|numeric|varchar|char)\w+\s*\(|(?:\bwith|,)\s*\w+\s*\([^()]*\)\s+as\s*\("
-                                      r"|\bfrom\s+[\w\"]+\s+\w+\s*\(")
+_CURRENCY_COLUMN = {str(word).lower() for word in words.WORDS["column_names"]["currency"]}      # a column of this name speaks for the others
+
+
+def _every_column(sql):
+    """Whether a query can use a column without writing its name: COLUMNS('price.*'), UNPIVOT ... IN (*), #2,
+    FROM t AS x(a, b), WITH x(a, b) AS (...). Also when it cannot be read."""
+    if re.search(r"\bcolumns\s*\(|\bin\s*\(\s*\*|#\d", sql, re.I):
+        return True
+    try:
+        return any(alias.args.get("columns") for alias in sqlglot.parse_one(sql, read="duckdb").find_all(exp.TableAlias))
+    except Exception:
+        return True
 
 
 def _table_says(table, card=None):
@@ -269,8 +279,8 @@ def _table_says(table, card=None):
         return []
     asked = str(getattr(card, "sql", None) or "").lower()
     shown = {str(c).lower() for c in card.result.columns} if card is not None and card.result is not None else set()
-    every = not asked or _NAMES_COLUMNS_OTHERWISE.search(asked) is not None
-    used = {str(c) for c in table.columns if every or str(c).lower() in shown or column_says(c, "currency")
+    every = not asked or _every_column(card.sql)
+    used = {str(c) for c in table.columns if every or str(c).lower() in shown or str(c).strip().lower() in _CURRENCY_COLUMN
             or re.search(r"(?<!\w)" + re.escape(str(c).lower().replace('"', '""')) + r"(?!\w)", asked)}
     columns = {str(c) for c in table.columns}
     parts = sorted(used) + [str(u) for c, u in (getattr(table, "units", {}) or {}).items() if str(c) in used]
@@ -381,8 +391,14 @@ def money_problems(texts, card):
 def _foreign_unit(card):
     """The unit the model gave the chart when it names a currency the table names nowhere. The currency of another column
     is only left off the chart (write), with no line about it: nobody has seen it."""
-    everywhere = " ".join([data_says(card)] + _table_says(card.source, None))
+    everywhere = " ".join([data_says(card)] + [str(code) for code in told(card).get("table_currencies") or []])
     return card.unit if card.unit and unsourced_currencies(card.unit, everywhere)[0] else ""
+
+
+def _limits(card, column):
+    """The numbers the query compares a column with: 50 in WHERE budget > 50."""
+    compared = re.findall(rf"(?<!\w){re.escape(str(column))}\"?\s*(?:[<>=!]+|between)\s*(\d+(?:\.\d+)?)(?:\s+and\s+(\d+(?:\.\d+)?))?", str(card.sql or ""), re.I)
+    return [float(value) for pair in compared for value in pair if value]
 
 
 def _in_another_currency(text, card):
@@ -394,13 +410,14 @@ def _in_another_currency(text, card):
     amounts = {place: entry["currency"] for place, entry in enumerate(entries) if entry["what"] == quantity.AMOUNT and entry.get("currency")}
     if len(set(amounts.values())) < 2:
         return []
-    given = {value for part in (card.question, card.sql) for _, value, _, _ in numbers_in(str(part or ""))}     # "over GBP 50": a limit you set
+    asked = [(number["value"], set().union(*money.values())) for sentence in sentences(str(card.question or "")) for number, money in money_said(sentence)]
     whole, found = card.facts.get("whole_result") or {}, []
     for sentence in sentences(text):
         for number, money in money_said(sentence):
-            if number["value"] in given:
-                continue
             codes = set().union(*money.values())
+            limits = [value for place, currency in amounts.items() if currency in codes for value in _limits(card, entries[place]["column"])]
+            if number["value"] in limits or any(number["value"] == value and codes & named for value, named in asked):
+                continue                                     # "over GBP 50": a limit you set
             other = [place for place, currency in amounts.items() if currency not in codes]
             rest = card.result.iloc[:, [place for place in range(len(entries)) if place not in other]]
             worked_out = [v for column in rest.columns for v in (whole.get(str(column)) or {}).values() if isinstance(v, Real)]
@@ -457,7 +474,7 @@ def sent_to(step, card, described=False):
 # file with another table (given for the next query) never has old numbers explained with the new table's words. A
 # file saved before this was kept has nothing to go by, and says nothing, in place of borrowing.
 def nothing_told():
-    return {"documentation": {}, "documented_as": {}, "date_spans": {}, "years": {}, "year_columns": [], "name_columns": [], "key_columns": [], "code_columns": [], "shape_line": "", "row_line": "", "copies": None, "rows_with_data": None, "kinds": {}, "chart": {}, "numbers": None}
+    return {"documentation": {}, "documented_as": {}, "date_spans": {}, "years": {}, "year_columns": [], "name_columns": [], "key_columns": [], "code_columns": [], "shape_line": "", "row_line": "", "copies": None, "rows_with_data": None, "kinds": {}, "chart": {}, "numbers": None, "table_currencies": []}
 
 
 _GUESSED_ROW = re.compile(r"One row of the table is one pair of .*$", re.S)
@@ -490,6 +507,7 @@ def told(card):
         if card.context.get("documentation", True):             # the author's line: what one row is. Kept only when it was sent
             found["row_line"] = writer_row_line(table, stats=card.context.get("stats", True))
         found["rows_with_data"] = rows["rows_with_data"] if rows["empty_rows"] else None
+    found["table_currencies"] = sorted(unsourced_currencies("", " ".join(_table_says(table)))[1])
     if getattr(card, "currencies", None) is None:
         card.currencies = _codes(card, table)
         card.currencies_sent = card.currencies

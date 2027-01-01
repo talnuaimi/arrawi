@@ -120,7 +120,10 @@ def _ask_money(sql, text, **more):
     ("SELECT fee, budget FROM d", "Together the budgets are GBP 75.", False), ("SELECT COUNT(*) AS n FROM d WHERE fee > 50", "One area pays over AED 50.", False),
     ("SELECT area, flats FROM d", "A has 3 flats, GBP 3 each.", True), ("SELECT area, fee, budget FROM d", "Against its budget in GBP, A charges 70 in fees.", False),
     ("SELECT area, fee, budget FROM d", "A's fee (70) is over twice its GBP budget.", False), ("SELECT * FROM d WHERE budget > 20", "Both have budgets over GBP 20.", False),
-    ("SELECT a, b FROM d AS t(a, b, c, e)", "A pays AED 70.", False), ("SELECT fee, budget FROM d", "In 2026 the fee in AED reached 70.", False)])
+    ("SELECT a, b FROM d AS t(a, b, c, e)", "A pays AED 70.", False), ("SELECT fee FROM d WHERE (fee > 50)", "The fee is GBP 70.", True),
+    ("WITH t AS MATERIALIZED (SELECT fee FROM d) SELECT fee FROM t", "The fee is GBP 70.", True), ("SELECT area, fee, budget FROM d WHERE fee >= 70", "A's fee is GBP 70.", True),
+    ("SELECT area, fee, budget FROM d", "Budgets are in GBP and the fee is 70.", False), ("SELECT area, fee, budget FROM d", "A's fee of 70 exceeds GBP budgets.", False),
+    ("SELECT fee, budget FROM d", "In 2026 the fee in AED reached 70.", False)])
 def test_a_currency_goes_with_the_columns_of_the_query(sql, text, flagged):
     card = _ask_money(sql, text)
     assert any(c.code == "currency" for c in card.checks) is flagged, card.checks
@@ -132,6 +135,11 @@ def test_a_currency_said_of_the_whole_table():
         assert not card.checks
 
 
+def test_the_currency_column_of_another_amount_does_not_count():
+    card = ask(dict(fee=[70], budget=[30], budget_currency=["y"]), "SELECT fee FROM d", "The fee is GBP 70.", docs={"fee": "Fee in AED", "budget_currency": "Always GBP"})
+    assert any(c.code == "currency" for c in card.checks)
+
+
 def test_a_title_number_without_a_currency():
     a = ask({"n": [70]}, "SELECT n FROM d", "The price was AED 70.", docs={"n": "Price in AED"})
     b = ask({"n": [30]}, "SELECT n FROM d", "The price was GBP 30.", docs={"n": "Price in GBP"})
@@ -139,6 +147,13 @@ def test_a_title_number_without_a_currency():
         return arrawi.Narrative(cards=[a, b], title=title).reword(model=narrator(("Price", a.text), ("Price", b.text), opening=text)).body
     assert "AED 500" in opening("A target of 500", "The target was AED 500.")
     assert "GBP 70" not in opening("Fees reached 70", "Fees reached GBP 70.")
+
+
+def test_a_new_title_does_not_free_the_number_you_typed():
+    card = ask(dict(area=["West", "East"], sales=[70, 30]), "SELECT * FROM d", "Sales reached 70.", chart="bar").reword(text="The West sold 70.")
+    arabic = arrawi.Narrative(cards=[card]).reword(answer_in="ar", model=narrator(("المبيعات", "باع الغرب 70."))).cards[0].reword(title="عنواني")
+    with pytest.raises(arrawi.ArrawiProblem):
+        arrawi.Narrative(cards=[arabic]).reword(answer_in="en", model=narrator(("My title", "The West sold 30.")))
 
 
 def test_your_words_can_be_smoothed_after_a_translation():
@@ -161,7 +176,7 @@ def test_a_year_in_a_title_and_its_own_amount_may_be_repeated():
     assert "GBP 500" not in story.reword(model=narrator(("Price", a.text), opening="The target was GBP 500.")).body
 
 
-@pytest.mark.parametrize("words,settled", [("North took 900 in revenue.", False), ("South leads on sales with 10.", True), ("North is ahead.", False), ("The 2 areas sold 15 together.", True),
+@pytest.mark.parametrize("words,settled", [("North took 900 in revenue.", False), ("South leads on sales with 10.", True), ("North is ahead.", False), ("North took 900, ahead of 1 other.", False), ("The 2 areas sold 15 together.", True),
                                            ("South leads on sales, though North has the revenue.", True)])
 def test_new_words_clear_the_warning_only_when_they_tell_of_the_chart(words, settled):
     card = ask(dict(area=["North", "South"], revenue=[900, 100], sales=[5, 10]), "SELECT area, revenue, sales FROM d", "North took 900.", chart="bar", title="Revenue")

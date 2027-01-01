@@ -93,9 +93,9 @@ def _find(plan, table, kinds, canvas):
     again = chosen and plan.y == country and "y" not in (plan.given or [])       # the same map, drawn again after another change
     if city and country and (again or not chosen and (not in_cities or below)):
         unknown = not share_found(table[city])[0]
-        plan.notes.append(f"Countries, not cities: {f'no city in {city!r} was found' if unknown else 'a dot cannot show a number below zero'}. "
-                          "Each country is shaded by the number of its city." if canvas.lang != "ar" else
-                          "الخريطة بالدول لا بالمدن: " + ("لم يُعثر على أي مدينة." if unknown else "لا تُظهر النقطة رقمًا أقل من الصفر.") + " لُوّنت كل دولة برقم مدينتها.")
+        why = f": no city in {city!r} was found" if unknown else ": a dot cannot show a number below zero" if below else ""
+        plan.notes.append(f"Countries, not cities{why}. Each country is shaded by the number of its city." if canvas.lang != "ar" else
+                          "الخريطة بالدول لا بالمدن" + (": لم يُعثر على أي مدينة." if unknown else ": لا تُظهر النقطة رقمًا أقل من الصفر." if below else ".") + " لُوّنت كل دولة برقم مدينتها.")
         plan.y = country                                     # none of the cities is known, or a dot cannot show the number: the countries can
         return "countries", None
     said = held.get(plan.y)
