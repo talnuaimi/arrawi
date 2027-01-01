@@ -41,8 +41,8 @@ def prepare(plan, table, kinds, canvas):
     if frame["value"].sum() <= 0:
         raise ChartProblem("the slices add up to zero, so there is no whole to divide. Use a bar chart.")
     from ..choose import not_parts
-    if not_parts(plan.y, canvas.documentation):
-        raise DoesNotAddUp(f"a pie shows parts of one whole, and {plan.y!r} is an average, a middle or highest value, a rate or a count of different things: "
+    if not_parts(plan.y, canvas.documentation, frame["value"]):
+        raise DoesNotAddUp(f"a pie shows parts of one whole, and {plan.y!r} is an average, a middle or highest value, a rate, a count of different things, or percentages that do not come to 100% together: "
                            "those do not add up to a whole. Use a bar chart.")
     totals = dict(zip(frame["cat"], frame["value"]))
     names = list(frame["cat"])

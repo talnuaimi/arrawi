@@ -26,7 +26,7 @@ from .dashboard import TextCard, page_file
 from .kinds import FIRST_YEAR, LAST_YEAR
 from .model import ArrawiProblem
 from .words import WORDS
-from .steps import data_says, missing_numbers, told
+from .steps import _in_another_currency, data_says, missing_numbers, told
 
 MONTHS = WORDS["months"]["en_short"]
 NOT_CHECKED = "Not checked: this narrative has no results."
@@ -208,12 +208,15 @@ def money_apart(sentence, cards, missing=None, but=(), said=()):
         return found
     missing = missing if missing is not None else [set() for _ in cards]
     named = [set().union(*currencies_in(data_says(card)).values()) for card in cards]
+    swapped = [set(_in_another_currency(sentence, card)) for card in cards]      # a card that has both currencies, and this number in the other one
     for number, money in amounts:
         codes = set().union(*money.values())
         if any(value == number["value"] and codes & named_there for value, named_there in said):
             continue
-        if not set(money) & set(but) and not any(codes & names for names, misses in zip(named, missing) if number["written"] not in misses):
-            found.append(f"{next(iter(money))} {number['written']}")
+        said_as = f"{next(iter(money))} {number['written']}"
+        if not set(money) & set(but) and not any(codes & names for names, misses, wrong in zip(named, missing, swapped)
+                                                 if number["written"] not in misses and said_as not in wrong):
+            found.append(said_as)
     return found
 
 

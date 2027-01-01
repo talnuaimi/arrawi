@@ -401,15 +401,26 @@ def _limits(card, column):
     return [float(value) for pair in compared for value in pair if value]
 
 
+def _other_limits(card, columns):
+    """The numbers written in the query that are not limits of these columns."""
+    written = [float(value.replace("_", "")) for value in re.findall(r"(?<![\w.])\d[\d_]*(?:\.\d+)?(?:[eE][+-]?\d+)?", str(card.sql or ""))]
+    for value in [value for column in columns for value in _limits(card, column)]:
+        if value in written:
+            written.remove(value)
+    return written
+
+
 def _in_another_currency(text, card):
     """["GBP 70"]: numbers that stand in the result only in columns of another currency than the one they are written with.
-    Said only when the result has amounts in more than one currency, and the number cannot come from any other column."""
+    Said only when the number cannot come from any other column. A currency no column of the result has (GBP named by a
+    budget the query only filters on) belongs to none of its amounts, nor to a total or a difference of them."""
     if card.result is None or not currencies_in(text or ""):
         return []
     entries = quantity.record(card)
     amounts = {place: entry["currency"] for place, entry in enumerate(entries) if entry["what"] == quantity.AMOUNT and entry.get("currency")}
-    if len(set(amounts.values())) < 2:
+    if not amounts:
         return []
+    by_row = any(re.search(rf"(?<!\w){re.escape(word)}(?!\w)", str(card.sql or "").lower()) for word in _CURRENCY_COLUMN)      # each row names its currency
     asked = [(number["value"], set().union(*money.values())) for sentence in sentences(str(card.question or "")) for number, money in money_said(sentence)]
     whole, found = card.facts.get("whole_result") or {}, []
     for sentence in sentences(text):
@@ -419,10 +430,17 @@ def _in_another_currency(text, card):
             if number["value"] in limits or any(number["value"] == value and codes & named for value, named in asked):
                 continue                                     # "over GBP 50": a limit you set
             other = [place for place, currency in amounts.items() if currency not in codes]
+            held = len(other) < len(amounts)
+            if not held and by_row:
+                continue
+            if not held and number["value"] in _other_limits(card, [entries[place]["column"] for place in other]):
+                continue                                     # "budgets over GBP 50", of a column that is only filtered on
             rest = card.result.iloc[:, [place for place in range(len(entries)) if place not in other]]
             worked_out = [v for column in rest.columns for v in (whole.get(str(column)) or {}).values() if isinstance(v, Real)]
             cells = [card.result.iloc[:, place].dropna().astype(float) for place in other]
-            if any((abs(values - number["value"]) <= number["tolerance"]).any() for values in cells) and unsourced_numbers(number["written"], rest, worked_out):
+            theirs = any((abs(values - number["value"]) <= number["tolerance"]).any() for values in cells) or not unsourced_numbers(
+                number["written"], card.result.iloc[:, other], [v for place in other for v in (whole.get(str(card.result.columns[place])) or {}).values() if isinstance(v, Real)])
+            if theirs and unsourced_numbers(number["written"], rest, worked_out):
                 found.append(f"{next(iter(money))} {number['written']}")
     return found
 

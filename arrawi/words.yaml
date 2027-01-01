@@ -26,6 +26,8 @@ column_names:
   share: [percent, percentage, pct, share, rate, ratio, growth, change, "%", "٪", نسبة, حصة, معدل, تغير]
   # An average, a rate or a price: adding its rows together means nothing, so no pie and no "Other" bar.
   not_additive: [avg, average, mean, median, rate, ratio, percent, percentage, pct, share, per, price, متوسط, معدل, نسبة]
+  # A number that turns one amount into another: amount / fx and orders / pack_size are amounts, not rates.
+  factor: [fx, exchange, unit, pack, vat]
   # A share is still a part of a whole, so these are taken out of not_additive when a pie is considered.
   parts_of_a_whole: [share, percent, percentage, pct, نسبة]
   # An identifier is a name, not a measurement, even when it is written in digits (a licence number, a plot code).

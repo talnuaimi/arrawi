@@ -3,6 +3,7 @@ otherwise from the shape of the result (which kinds of columns, in which order, 
 The model never picks the first chart.
 """
 import os
+import re
 
 import yaml
 
@@ -130,17 +131,27 @@ def _check_pie(plan, table, kinds, task, documentation=None):
     if len(table) > most or not measures or (table[measures[0]] < 0).any():
         plan.chart_type = "bar"
         plan.notes.append(f"Bars, not a pie: a pie needs {most} parts or fewer, all zero or more.")
-    elif not_parts(measures[0], documentation):
+    elif not_parts(measures[0], documentation, table[measures[0]]):
         plan.chart_type = "bar"
-        plan.notes.append(f"Bars, not a pie: {measures[0]!r} looks like an average, a rate or a count of different things, and those are not parts of a whole.")
+        plan.notes.append(f"Bars, not a pie: {measures[0]!r} looks like an average, a rate, a count of different things, or percentages that do not come to 100% together, and those are not parts of a whole.")
 
 
-def not_parts(column, documentation=None):
-    """An average, a rate or a price: not parts of a whole. A share is, so a column named for one may be a pie."""
+def not_parts(column, documentation=None, values=None):
+    """An average, a rate or a price: not parts of a whole. What the query does decides. Where it does not say, the
+    column's name does, and a column named for a share or a percentage is a whole when its values come to 100% together:
+    the occupancy of two hotels, 10% and 40%, does not."""
     entry = (documentation or {}).get(column)
     if isinstance(entry, dict) and isinstance(entry.get("adds_up"), bool):
-        return not entry["adds_up"] and not words.column_says(column, "parts_of_a_whole")
-    return words.column_says(column, "not_additive") and not words.column_says(column, "parts_of_a_whole")
+        return not entry["adds_up"]
+    if not words.column_says(column, "not_additive"):
+        return False
+    if not words.column_says(column, "parts_of_a_whole"):
+        return True
+    unit = str(entry.get("unit") or "") if isinstance(entry, dict) else ""
+    if values is None or float(values.max()) > 100 or unit and not re.search(r"[%٪]", unit):        # an amount: a share of the profit in AED, 500 shares
+        return False
+    total, rounded = float(values.sum()), 0.5 * max(1, len(values))
+    return not any(abs(total - whole) <= rounded * whole / 100 + 1e-9 for whole in (1, 100))
 
 
 def _from_shape(table, kinds):

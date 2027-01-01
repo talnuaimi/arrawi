@@ -6,7 +6,7 @@ import re
 import pandas as pd
 
 from . import markup, quantity
-from .checks import Check, _numbers_at as numbers_at, code_of, currencies_in, numbers_in, unsourced_numbers
+from .checks import Check, _numbers_at as numbers_at, code_of, currencies_in, numbers_in, sentences, unsourced_numbers
 from .words import WORDS
 from .charts import draw
 from .charts.carry import measures
@@ -177,7 +177,9 @@ def asks_for_the_chart(card):
 def speaks_of_the_chart(card, earlier):
     """Whether a card's new words go with the number its chart shows. Asked only of a card that says the chart shows
     another number than the words (chart_measure). Words that are the same as on the earlier card do not settle it; new
-    words do when they name a column on the chart, or give a number of it that the columns shown before do not hold."""
+    words do when they name a column on the chart, or give a number of it. A number that only the columns shown before
+    account for keeps the line, whatever the title says; unless the words name that column, and give a number of the
+    chart too ("sales fell to 5, while revenue reached 900")."""
     if card.chart is None or not any(code_of(line) == "chart_measure" for line in card.checks):
         return True
 
@@ -188,23 +190,44 @@ def speaks_of_the_chart(card, earlier):
     words_now, names = said(card).lower(), [str(c) for c in card.result.columns]
     now = measures(card.chart.plan, card.chart.kinds)
     before = [name for name in card.written_for or [] if name not in now]
-    if any(re.search(r"(?<!\w)" + re.escape(form) + r"(?!\w)", words_now) for name in now for form in {str(name).lower(), str(name).lower().replace("_", " ")}):
-        return True
+
+    def named(columns, text):
+        return any(re.search(r"(?<!\w)" + re.escape(form) + r"(?!\w)", text) for name in columns for form in {str(name).lower(), str(name).lower().replace("_", " ")})
 
     def cells(columns):
         return [float(v) for place, name in enumerate(names) if name in columns
                 for v in pd.to_numeric(card.result.iloc[:, place], errors="coerce").dropna().unique()[:5000]]
     shown, hidden = cells(now), cells(before)
     beside = card.result.iloc[:, [place for place, name in enumerate(names) if name in now]]
+
+    def fits(number, values):
+        return any(abs(v - number["value"]) <= number["tolerance"] for v in values)
+    def of(columns):                                        # with the names beside them: the 66 of Route 66 is no measure
+        return card.result.iloc[:, [place for place, name in enumerate(names) if name in columns or not pd.api.types.is_numeric_dtype(card.result.iloc[:, place])]]
+    figures = [number for part in (card.title, card.subtitle, card.text) for sentence in sentences(markup.plain(str(part or "")))
+               for number in numbers_at(sentence) if not _a_count(number, card.result)]
+    limits = [value for _, value, _, _ in numbers_in(f"{card.sql or ''} {card.question or ''}")]
+    beside_it = any(fits(number, shown) for number in numbers_at(said(card))) and (      # column names in another language than the words cannot be looked for
+        named(before, words_now) or card.answer_in == "ar" and all(str(name).isascii() for name in before))
+    for number in figures if before and not beside_it else ():
+        if number["value"] not in limits and unsourced_numbers(number["written"], of(now)) and not unsourced_numbers(number["written"], of(before)):
+            return False                                     # a figure the earlier words told of
+    if named(now, words_now):
+        return True
     for number in numbers_at(said(card)):
         value, near = number["value"], number["tolerance"]
         if any(abs(v - value) <= near for v in shown):
             return True
-        if value == int(value) and 0 <= value <= len(card.result) or re.fullmatch(r"(19|20)\d\d", number["written"]):      # a rank, a count of rows or a year is no measure
+        if _a_count(number, card.result):
             continue
         if not any(abs(v - value) <= near for v in hidden) and not unsourced_numbers(number["written"], beside):
             return True                                     # a total, a difference or a share of what the chart shows
     return False
+
+
+def _a_count(number, result):
+    """A rank, a count of rows or a year: no measure."""
+    return number["value"] == int(number["value"]) and 0 <= number["value"] <= len(result) or re.fullmatch(r"(19|20)\d\d", number["written"]) is not None
 
 
 def _own_units(card):

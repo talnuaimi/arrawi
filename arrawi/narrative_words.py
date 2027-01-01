@@ -120,8 +120,8 @@ def typed_words(item):
 
 
 def held_words(item):
-    """Which parts are your own words put into another language, with nothing written over them since: the next
-    translation is held to their numbers too. They may be smoothed by a model: the words are its own by now."""
+    """Which parts are your own words put into another language, with nothing written over them since but a reword of
+    the narrative: the words may be smoothed by a model, and the numbers stay the ones you typed."""
     changes = [change for change in getattr(item, "changes", None) or [] if isinstance(change, dict) and {"requery", "reword", "narrative"} & set(change)]
     held = set()
     for change in changes:
@@ -157,6 +157,8 @@ def _message(narrative, items, lang, prompt, translating=False):
                   f"Words now: title: {item.title} | subtitle: {item.subtitle} | text: {item.text}",
                   *([f"The author wrote the {' and the '.join(n for n in ('title', 'subtitle', 'text') if n in typed_words(item))} by hand: "
                      "give it back exactly as it is."] if typed_words(item) and not translating else []),
+                  *([f"The {' and the '.join(n for n in ('title', 'subtitle', 'text') if n in held_words(item))}: the author's own words, translated. "
+                     "Keep every number and currency in them as it is, and add none."] if held_words(item) and not translating else []),
                   *([card_chart.asks_for_the_chart(item)] if card_chart.asks_for_the_chart(item) and not translating else []),
                   f"Words allowed: title at most {item.words['title']}, subtitle at most {item.words['subtitle']}, "
                   f"text at most {item.words['text'] + LINK_WORDS}",
@@ -384,7 +386,7 @@ def _turned_signs(before, after):
     return not left
 
 
-def _same_numbers(before, after, name, cards=None, own=()):
+def _same_numbers(before, after, name, cards=None, own=(), when=" when it was put into another language"):
     """Words put into another language must say the same numbers: the same values, the same percentages, as often.
     cards: for the narrative's title and subtitle, a number added in the new language is let through when a card
     (or the title's own numbers) accounts for it; a number that was dropped or changed is never let through."""
@@ -396,10 +398,10 @@ def _same_numbers(before, after, name, cards=None, own=()):
             return []
     was = ", ".join(n[0] for n in numbers_in(before)) or "none"
     now = ", ".join(n[0] for n in numbers_in(after)) or "none"
-    return [f"{name}: the numbers changed when it was put into another language (they were: {was}; they came back: {now}). Keep every number as it was."]
+    return [f"{name}: the numbers changed{when} (they were: {was}; they came back: {now}). Keep every number as it was."]
 
 
-def _same_money(before, after, name):
+def _same_money(before, after, name, when=" when it was put into another language"):
     """Words put into another language must name the same money. A currency word in the new words must be one the
     old words could mean: "AED 120" may come back as 120 درهم, never as 120 دولار."""
     was = set().union(*currencies_in(markup.plain(before)).values()) if currencies_in(markup.plain(before)) else set()
@@ -407,7 +409,7 @@ def _same_money(before, after, name):
     changed = [word for word, codes in currencies_in(markup.plain(after)).items() if not codes & was]
     if not changed:
         return []
-    return [f"{name}: the currency changed when it was put into another language ({', '.join(changed)} was not in it). Keep the currency as it was."]
+    return [f"{name}: the currency changed{when} ({', '.join(changed)} was not in it). Keep the currency as it was."]
 
 
 def _clean(text, card=None, cards=(), lang="en", english="", model_words=True, terms=()):
@@ -461,12 +463,26 @@ def reword(narrative, prompt=None, answer_in=None, file=None):
         return set() if translating else typed_words(item)
 
     def typed(item):
-        """The parts of a card you typed that are being put into another language: they are held to what you wrote."""
-        return {name for name in typed_words(item) | held_words(item) if markup.plain(str(getattr(item, name) or "")).strip()} if translating else set()
+        """The parts of a card that are your words in another language, from now or from before: they are held to the numbers you wrote."""
+        return {name for name in (typed_words(item) if translating else set()) | held_words(item) if markup.plain(str(getattr(item, name) or "")).strip()}
+
+    def smoothed_problems(number, item, entry):
+        """Your own words, translated before and smoothed now: the same numbers as before."""
+        found = []
+        for name, new in zip(("title", "subtitle", "text"), card_words(entry, item)):
+            if not translating and name in typed(item):
+                old, label = str(getattr(item, name)), f"Item {number}'s {name} (the author's own words)"
+                found += _same_numbers(old, new, label, when="") + _same_money(old, new, label, when="")
+        return found
 
     def card_words(entry, item):
-        return tuple(str(getattr(item, k) or "") if k in yours(item) else _clean(entry.get(k), seen[id(item)], lang=lang, english=english, model_words=k not in typed(item), terms=terms)
-                     for k in ("title", "subtitle", "text"))
+        new = {k: str(getattr(item, k) or "") if k in yours(item) else _clean(entry.get(k), seen[id(item)], lang=lang, english=english, model_words=k not in typed(item), terms=terms)
+               for k in ("title", "subtitle", "text")}
+        for k in () if translating else {"title", "subtitle"} & typed(item):       # not on the page: the one there was stays, and the new text is not lost for it
+            old = str(getattr(item, k))
+            if _same_numbers(old, new[k], k) or _same_money(old, new[k], k):
+                new[k] = old
+        return tuple(new.values())
 
     def _open(item):
         return tuple(k for k in ("title", "subtitle", "text") if k not in yours(item))
@@ -541,6 +557,7 @@ def reword(narrative, prompt=None, answer_in=None, file=None):
                 if isinstance(item, Card):
                     problems += [f"Item {number}: {p}" for p in _checked_card(seen[id(item)], *card_words(entry, item), lang, translating, yours(item) | typed(item))
                                  + (_too_long(item, *card_words(entry, item), parts=_open(item)) if attempt == 0 else [])]
+                    problems += smoothed_problems(number, item, entry)
             problems += _checked_frame(frame("opening"), known, OPENING_WORDS, lang, "opening", own, money)
             problems += _checked_frame(frame("closing"), known, CLOSING_WORDS, lang, "closing", own, money)
             problems += translated_problems(written)
@@ -573,6 +590,7 @@ def reword(narrative, prompt=None, answer_in=None, file=None):
         if not translating:
             subtitle = subtitle or item.subtitle
         found = _checked_card(seen[id(item)], title, subtitle, text, lang, translating, yours(item) | typed(item))
+        found += smoothed_problems(number, item, entry)
         if not translating:                             # a text still too long after being asked again: the card's own words stay
             found += _too_long(item, title, subtitle, text, parts=("text",))
         long = [] if found else _too_long(item, title, subtitle, text, parts=_open(item))
@@ -591,8 +609,9 @@ def reword(narrative, prompt=None, answer_in=None, file=None):
         card.title, card.subtitle, card.text = title, subtitle, text
         stays = translating or not card_chart.speaks_of_the_chart(card, item)     # the line about a chart that shows another number than the words
         card.checks = [c for c in card.checks if code_of(c) not in WORD_CODES or stays and code_of(c) == "chart_measure"]
-        if yours(item):                                 # what was said about the words you typed still holds
-            card.checks += [line for line in item.checks if code_of(line) in ABOUT_NUMBERS]
+        if yours(item) or typed(item) and not translating:      # what was said about the words you typed still holds
+            card.checks += [line for line in item.checks if code_of(line) in ABOUT_NUMBERS and not (      # a currency the new words left out is not said about
+                code_of(line) == "currency" and line.items and not any(str(said) in f"{title} {subtitle} {text}" for said in line.items))]
         if translating:
             card.checks += _not_found(item, title, subtitle, text)      # a number not checked before is not checked now
             card.answer_in = lang

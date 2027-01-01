@@ -17,6 +17,8 @@ from sqlglot.lineage import lineage
 from sqlglot.optimizer import qualify
 from sqlglot.optimizer.scope import build_scope
 
+from . import words
+
 
 class Trace:
     """One result column followed back through the query.
@@ -301,7 +303,7 @@ def _adds_up(expression, node, table):
         return None                                          # the total of a group, written beside its rows
     if isinstance(expression, _AGGREGATES):                  # AVG, MEDIAN, MAX, a running total ...
         return False
-    if isinstance(expression, exp.Coalesce):
+    if isinstance(expression, exp.Coalesce) or isinstance(expression, (exp.Greatest, exp.Least)) and not expression.find(*_AGGREGATES):
         made = {_adds_up(part, node, table) for part in [expression.this, *expression.expressions] if not isinstance(part, exp.Literal)}
         return False if False in made else made.pop() if len(made) == 1 else None
     if isinstance(expression, (exp.Add, exp.Sub)):
@@ -314,7 +316,9 @@ def _adds_up(expression, node, table):
     if isinstance(expression, (exp.Div, exp.IntDiv)) and _is_constant(expression.expression, node, table):
         return _adds_up(expression.this, node, table)               # over one number for every row: a share of the whole, or thousands
     if isinstance(expression, (exp.Mul, exp.Div, exp.IntDiv)):   # a total over another total is a rate
-        return False if any(_adds_up(side, node, table) is not None for side in (expression.this, expression.expression)) else None
+        if any(_adds_up(side, node, table) is not None and not _is_row_ratio(side, node, table) for side in (expression.this, expression.expression)):
+            return None if _over_its_group(expression) else False
+        return False if _is_row_ratio(expression, node, table) else None
     if isinstance(expression, (exp.Case, exp.If)):           # what it gives, not what it asks
         given = [part.args.get("true") for part in expression.args.get("ifs") or [expression]]
         given += [expression.args.get("default") or expression.args.get("false")]
@@ -327,6 +331,56 @@ def _adds_up(expression, node, table):
         return False
     grouped = expression.find_ancestor(exp.Select)
     return False if isinstance(expression, exp.Anonymous) and grouped is not None and grouped.args.get("group") is not None else None
+
+
+def _bare(expression):
+    while isinstance(expression, _SAME_SUM) or type(expression).__name__ == "Nullif":
+        expression = expression.this
+    return expression
+
+
+def _is_row_ratio(expression, node, table):
+    """orders / visits, worked out on each row from two of its own numbers: a rate, as SUM(orders) / SUM(visits) is. Not over
+    a price or a rate (revenue / price is a number of things), nor over the total of a group written beside its rows."""
+    expression = _bare(expression)
+    if not isinstance(expression, (exp.Div, exp.IntDiv)) or _is_constant(expression.expression, node, table) or expression.expression.find(exp.Window):
+        return False
+    if any(_adds_up(side, node, table) is not None for side in (expression.this, expression.expression)) or not expression.this.find(exp.Column):
+        return False
+    above = _bare(expression.this)
+    if isinstance(above, exp.Mul) and not any(_is_constant(side, node, table) for side in (above.this, above.expression)):
+        return False                                         # amount * days / total: an amount shared out, or a rate. Not said
+    return not _turns_amounts(expression.expression, node)
+
+
+def _turns_amounts(divisor, node):
+    """Whether a divisor is a price, a rate or a factor (by its column's name at any step of the query), or 1 + tax: what it divides
+    is an amount still."""
+    bare = _bare(divisor)
+    if isinstance(bare, (exp.Add, exp.Sub)) and any(isinstance(side, exp.Literal) for side in (bare.this, bare.expression)):
+        return True
+    for step in divisor.find_all(exp.Column):
+        at = node
+        while isinstance(step, exp.Column):
+            if words.column_says(step.name, "not_additive") or words.column_says(step.name, "factor"):
+                return True
+            at = _step_inside(step, at)
+            if at is None or isinstance(at.expression, exp.Table):
+                break
+            step = _bare(at.expression)
+    return False
+
+
+def _over_its_group(expression):
+    """SUM(x) / SUM(SUM(x)) OVER (PARTITION BY year): each row's share of its own group. Whether the rows make one whole
+    depends on how many groups the result has, which the query does not say."""
+    if not isinstance(expression, (exp.Div, exp.IntDiv)):
+        return False
+    above, below = _bare(expression.this), _bare(expression.expression)
+    while isinstance(above, exp.Mul) and isinstance(above.expression, exp.Literal) or isinstance(above, exp.Mul) and isinstance(above.this, exp.Literal):
+        above = _bare(above.this if isinstance(above.expression, exp.Literal) else above.expression)
+    return isinstance(below, exp.Window) and isinstance(below.this, exp.Sum) and not below.args.get("order") \
+        and _bare(below.this.this).sql() == above.sql()
 
 
 def _never_repeats(distinct, node, table):
@@ -349,19 +403,21 @@ def _step_inside(column, node):
 
 def _is_constant(expression, node, table):
     """Whether an expression is one number, the same for every row: 100, (SELECT SUM(x) FROM t), SUM(SUM(x)) OVER ()."""
-    while isinstance(expression, _SAME_SUM + (exp.Neg,)) or type(expression).__name__ == "Nullif":
+    while isinstance(expression, _SAME_SUM + (exp.Neg,)) or type(expression).__name__ in ("Nullif", "IgnoreNulls"):
         expression = expression.this
     if isinstance(expression, exp.Literal):
         return not expression.is_string
     if isinstance(expression, exp.Subquery):
         select = expression.this
-        if not isinstance(select, exp.Select) or select.args.get("group") is not None or select.find(exp.AggFunc) is None:
+        if not isinstance(select, exp.Select):               # a query used as a number gives one number, unless it looks at the row outside it
             return False
         own = {source.alias_or_name.lower() for source in select.find_all(exp.Table, exp.Subquery)}
         return all(not column.table or column.table.lower() in own for column in select.find_all(exp.Column))
     if isinstance(expression, exp.Window):
         return not expression.args.get("partition_by") and not expression.args.get("order") and not expression.args.get("alias") \
             and isinstance(expression.this, (exp.Sum, exp.Count))
+    if isinstance(expression, (exp.Max, exp.Min, exp.Avg, exp.AnyValue, exp.First)) and isinstance(expression.this, exp.Column):
+        return _is_constant(expression.this, node, table)    # MAX(t.total) of a total that is the same beside every row
     if isinstance(expression, (exp.Mul, exp.Div, exp.Add, exp.Sub)):
         return _is_constant(expression.this, node, table) and _is_constant(expression.expression, node, table)
     if isinstance(expression, exp.Column):                   # a total worked out in a step of its own, with no groups: one row
