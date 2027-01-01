@@ -667,7 +667,12 @@ def money_said(sentence):
     if found:
         return found
     amounts = [n for n in numbers if not n["percent"] and not re.fullmatch(r"(19|20)\d\d", n["written"])]
-    return [(amounts[0], everything)] if len(amounts) == 1 and set.intersection(*map(set, everything.values())) else []
+    if len(amounts) != 1 or not set.intersection(*map(set, everything.values())):
+        return []
+    begin, end = len(amounts[0]["before"]), amounts[0]["end"]
+    word = "|".join(map(re.escape, everything))
+    joined = re.search(rf"(?:{word})(?:\s+[^\W\d_]+){{0,4}}\s*$", text[:begin]) or re.match(rf"\s*[^\W\d_]+\s+(?:{word})(?!\w)", text[end:])
+    return [(amounts[0], everything)] if joined else []      # nothing but a few words between them: "a cost in GBP, and a fee of 70" is two things
 
 
 def unsourced_currencies(text, data_says):

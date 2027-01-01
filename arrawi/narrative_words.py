@@ -119,6 +119,14 @@ def typed_words(item):
     return typed
 
 
+def held_words(item):
+    """Which parts are your own words put into another language, with nothing written over them since: the next
+    translation is held to their numbers too. They may be smoothed by a model: the words are its own by now."""
+    changes = [change for change in getattr(item, "changes", None) or [] if isinstance(change, dict) and {"requery", "reword", "narrative"} & set(change)]
+    last = changes[-1].get("narrative") if changes else None
+    return set((last or {}).get("held") or ())
+
+
 def _result_text(card):
     result = card.result
     half = ROWS_PER_CARD // 2
@@ -322,8 +330,10 @@ def _checked_frame(text, cards, most, lang, name, own=(), money=()):
             else:
                 mixed.append(sentence)
             continue
-        apart += money_apart(sentence, cards, [{n for n in _missing(sentence, card)} for card in cards],
-                             said=money)
+        without = [set(_missing(sentence, card)) for card in cards]     # the cards alone, without the numbers of the title
+        its_own = {n["written"] for n in _numbers_at(sentence) if all(n["written"] in miss for miss in without)
+                   and n["value"] not in [value for value, _ in money]}      # only the title has it, and names no currency with it
+        apart += money_apart(sentence, cards, [miss - its_own for miss in without], said=money)
         lines = []                                          # the card's own rule holds here too: a change in percentage
         for card, miss in zip(cards, misses):               # points is not given with a % sign. Said when every card the
             if not miss:                                    # sentence can be read from says so
@@ -342,7 +352,7 @@ def _checked_frame(text, cards, most, lang, name, own=(), money=()):
     wrong, known = unsourced_currencies(text, " ".join(data_says(card) for card in cards))
     if wrong:                                               # the same rule as a card's own words: only a currency the data names
         problems.append(f"{name}: currency not in the data: {', '.join(dict.fromkeys(wrong))}. "
-                        + (f"The data says {', '.join(sorted(known))}." if known else "The data names no currency: leave the currency out."))
+                        + (f"The data says {', '.join(sorted(known))}." if known else "The columns used here name no currency: leave the currency out."))
     apart = [said for said in dict.fromkeys(apart) if not set(currencies_in(said)) & set(wrong)]
     if apart:                                               # and the currency of the very card the number is on
         problems.append(f"{name}: no single card has this number in this currency: {', '.join(apart)}. Keep each number in its own card's currency.")
@@ -446,7 +456,7 @@ def reword(narrative, prompt=None, answer_in=None, file=None):
 
     def typed(item):
         """The parts of a card you typed that are being put into another language: they are held to what you wrote."""
-        return {name for name in typed_words(item) if markup.plain(str(getattr(item, name) or "")).strip()} if translating else set()
+        return {name for name in typed_words(item) | held_words(item) if markup.plain(str(getattr(item, name) or "")).strip()} if translating else set()
 
     def card_words(entry, item):
         return tuple(str(getattr(item, k) or "") if k in yours(item) else _clean(entry.get(k), seen[id(item)], lang=lang, english=english, model_words=k not in typed(item), terms=terms)
@@ -570,9 +580,10 @@ def reword(narrative, prompt=None, answer_in=None, file=None):
             new_cards.append(item)
             continue
         card = item._next({"narrative": {"prompt": prompt, "answer_in": lang if translating else None,
-                                          **({"yours": sorted(yours(item) | typed(item))} if yours(item) | typed(item) else {})}})
+                                          **({"yours": sorted(yours(item))} if yours(item) else {}),
+                                          **({"held": sorted(typed(item))} if typed(item) else {})}})
         card.title, card.subtitle, card.text = title, subtitle, text
-        stays = translating or not card_chart.speaks_of_the_chart(card)     # the line about a chart that shows another number than the words
+        stays = translating or not card_chart.speaks_of_the_chart(card, item)     # the line about a chart that shows another number than the words
         card.checks = [c for c in card.checks if code_of(c) not in WORD_CODES or stays and code_of(c) == "chart_measure"]
         if yours(item):                                 # what was said about the words you typed still holds
             card.checks += [line for line in item.checks if code_of(line) in ABOUT_NUMBERS]

@@ -215,7 +215,8 @@ gives no error, only wrong totals, so check the row count before you ask anythin
    shares), and the word limits. A failure is sent back once; anything left is listed under the card's checks.
    A number below zero must keep its minus sign or be called a fall, a loss or a gap in its sentence. A % sign is
    only accepted for a share or a change, or for a column the data says is a percentage, never because a column's
-   numbers happen to be small. A currency the data does not name is refused when the data names one.
+   numbers happen to be small. A currency must be named by a column the query used: in its name, its cells or its documentation.
+   If every amount is in one currency, say so on the `(table)` line of the documentation.
    The check catches most amounts and counts that come from nowhere. It does not know which name a number belongs to, so
    read the words against the chart. It is weaker for percentages: it accepts any share, difference or ratio of the result's
    numbers, and a result of twenty rows has so many that most whole percentages match one. A percentage that passes may

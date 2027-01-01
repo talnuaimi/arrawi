@@ -424,7 +424,7 @@ class Card:
             card.chart = card_chart.with_percent(card, card_chart.refreshed(card, card.chart).copy(lang=card.answer_in, title=card.title,
                                                                        subtitle=f"{card.subtitle} {markup.plain(card.text)}"))
         card.checks = card.checks + said
-        if card_chart.speaks_of_the_chart(card):
+        if card_chart.speaks_of_the_chart(card, self):
             card.checks = [line for line in card.checks if line not in said]
             card_chart.words_are_new(card)
         return card

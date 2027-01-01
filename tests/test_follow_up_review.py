@@ -118,10 +118,39 @@ def _ask_money(sql, text, **more):
     ("SELECT MAX(x) AS y FROM (SELECT fee AS x FROM d) AS t", "The highest is AED 70.", False), ("SELECT * FROM d", "A pays AED 70 of GBP 30.", False),
     ("SELECT * FROM d", "A pays GBP 70.", True), ("SELECT area, fee, budget FROM d", "The budget in GBP was 70.", True),
     ("SELECT fee, budget FROM d", "Together the budgets are GBP 75.", False), ("SELECT COUNT(*) AS n FROM d WHERE fee > 50", "One area pays over AED 50.", False),
-    ("SELECT area, flats FROM d", "A has 3 flats, GBP 3 each.", True), ("SELECT fee, budget FROM d", "In 2026 the fee in AED reached 70.", False)])
+    ("SELECT area, flats FROM d", "A has 3 flats, GBP 3 each.", True), ("SELECT area, fee, budget FROM d", "Against its budget in GBP, A charges 70 in fees.", False),
+    ("SELECT area, fee, budget FROM d", "A's fee (70) is over twice its GBP budget.", False), ("SELECT * FROM d WHERE budget > 20", "Both have budgets over GBP 20.", False),
+    ("SELECT a, b FROM d AS t(a, b, c, e)", "A pays AED 70.", False), ("SELECT fee, budget FROM d", "In 2026 the fee in AED reached 70.", False)])
 def test_a_currency_goes_with_the_columns_of_the_query(sql, text, flagged):
     card = _ask_money(sql, text)
     assert any(c.code == "currency" for c in card.checks) is flagged, card.checks
+
+
+def test_a_currency_said_of_the_whole_table():
+    for docs in ({"(table)": "One row is one sale. All amounts are in AED"}, {"currency": "Always AED"}):
+        card = ask(dict(price=[70, 20], currency=["x", "x"]), "SELECT SUM(price) AS total FROM d", "The total is AED 90.", docs=docs)
+        assert not card.checks
+
+
+def test_a_title_number_without_a_currency():
+    a = ask({"n": [70]}, "SELECT n FROM d", "The price was AED 70.", docs={"n": "Price in AED"})
+    b = ask({"n": [30]}, "SELECT n FROM d", "The price was GBP 30.", docs={"n": "Price in GBP"})
+    def opening(title, text):
+        return arrawi.Narrative(cards=[a, b], title=title).reword(model=narrator(("Price", a.text), ("Price", b.text), opening=text)).body
+    assert "AED 500" in opening("A target of 500", "The target was AED 500.")
+    assert "GBP 70" not in opening("Fees reached 70", "Fees reached GBP 70.")
+
+
+def test_your_words_can_be_smoothed_after_a_translation():
+    card = ask(dict(area=["West", "East"], sales=[70, 30]), "SELECT * FROM d", "Sales reached 70.", chart="bar").reword(text="The West sold 70.")
+    arabic = arrawi.Narrative(cards=[card]).reword(answer_in="ar", model=narrator(("المبيعات", "باع الغرب 70.")))
+    assert "حقق" in arabic.reword(prompt="shorter", model=narrator(("المبيعات", "حقق الغرب 70."))).body
+
+
+def test_the_note_about_countries_stays_after_another_change():
+    card = ask(dict(city=["Dubai", "Doha"], country=["UAE", "Qatar"], growth=[-4, 5]), "SELECT city, country, growth FROM d", chart="map")
+    assert any("not cities" in note for note in card.redraw(decimals=1).chart.plan.notes)
+    assert not any("not cities" in note for note in card.redraw(y="country").chart.plan.notes)
 
 
 def test_a_year_in_a_title_and_its_own_amount_may_be_repeated():
@@ -132,7 +161,8 @@ def test_a_year_in_a_title_and_its_own_amount_may_be_repeated():
     assert "GBP 500" not in story.reword(model=narrator(("Price", a.text), opening="The target was GBP 500.")).body
 
 
-@pytest.mark.parametrize("words,settled", [("North took 900 in revenue.", False), ("South leads on sales with 10.", True), ("North is ahead.", False)])
+@pytest.mark.parametrize("words,settled", [("North took 900 in revenue.", False), ("South leads on sales with 10.", True), ("North is ahead.", False), ("The 2 areas sold 15 together.", True),
+                                           ("South leads on sales, though North has the revenue.", True)])
 def test_new_words_clear_the_warning_only_when_they_tell_of_the_chart(words, settled):
     card = ask(dict(area=["North", "South"], revenue=[900, 100], sales=[5, 10]), "SELECT area, revenue, sales FROM d", "North took 900.", chart="bar", title="Revenue")
     changed = card.redraw(chart_type="bar", x="sales", y="area")

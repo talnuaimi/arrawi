@@ -15,6 +15,7 @@ from .table import _documentation_words, clip, number_for_model
 from .prompts import ANALYST, LANGUAGE_NAMES, WRITER, analyst_form, task_list, writer_form
 from . import words
 from .kinds import for_chart, of_result
+from .words import column_says
 from .lineage import averaging, distinct_values_query
 from .terms import glossary, steady, term_problems
 
@@ -150,7 +151,6 @@ def write(card):
         problems = word_problems(card)
     if card.unit and money_problems((card.unit,), card):   # a currency the data does not name never goes on the chart's numbers
         card.unit = None
-        problems = word_problems(card)                      # and nothing is said about a unit that is not there
     problems = _within_words(card, problems)
     card.checks = [c for c in card.checks if code_of(c) not in WORD_CODES]      # found again by their codes (checks.CODES)
     card.checks += problems
@@ -256,18 +256,25 @@ def data_says(card):
     return " ".join(parts + _table_says(card.source, card))
 
 
-def _table_says(table, card):
+# A query that can use a column without writing its name: COLUMNS('price.*'), UNPIVOT ... IN (*), #2, FROM t AS x(a, b), WITH x(a, b) AS (...).
+_NAMES_COLUMNS_OTHERWISE = re.compile(r"\bcolumns\s*\(|\bin\s*\(\s*\*|#\d|\bas\s+(?!decimal|numeric|varchar|char)\w+\s*\(|(?:\bwith|,)\s*\w+\s*\([^()]*\)\s+as\s*\("
+                                      r"|\bfrom\s+[\w\"]+\s+\w+\s*\(")
+
+
+def _table_says(table, card=None):
     """What a table says about the columns a card's query names or its result holds, in pieces of text: their names, the
-    units the file writes, their documentation. A column the query never touched says nothing about this result: the
+    units the file writes, their documentation. Without a card, about every column. A column the query never touched says nothing about this result: the
     currency of an unused budget is not the currency of the fee."""
     if table is None:
         return []
-    asked, shown = str(card.sql or "").lower(), {str(c).lower() for c in card.result.columns} if card.result is not None else set()
-    every = not asked or re.search(r"\bcolumns\s*\(", asked) is not None          # COLUMNS('price.*') names columns by a pattern
-    used = {str(c) for c in table.columns if every or str(c).lower() in shown
+    asked = str(getattr(card, "sql", None) or "").lower()
+    shown = {str(c).lower() for c in card.result.columns} if card is not None and card.result is not None else set()
+    every = not asked or _NAMES_COLUMNS_OTHERWISE.search(asked) is not None
+    used = {str(c) for c in table.columns if every or str(c).lower() in shown or column_says(c, "currency")
             or re.search(r"(?<!\w)" + re.escape(str(c).lower().replace('"', '""')) + r"(?!\w)", asked)}
     columns = {str(c) for c in table.columns}
     parts = sorted(used) + [str(u) for c, u in (getattr(table, "units", {}) or {}).items() if str(c) in used]
+    parts.append(str(getattr(table, "row_line", None) or ""))        # "All amounts are in AED" on the (table) line is said of every column
     for name, entry in (getattr(table, "documentation", {}) or {}).items():
         if str(name) in columns and str(name) not in used:
             continue
@@ -367,8 +374,15 @@ def money_problems(texts, card):
     beside = [Check("currency", f"Currency not in the data: {', '.join(swapped)}. The result gives this number in another currency.", swapped)] if swapped else []
     if not wrong:
         return beside
-    says = f"The data says {', '.join(sorted(known))}." if known else "The data names no currency: leave the currency out."
+    says = f"The data says {', '.join(sorted(known))}." if known else "The columns used here name no currency: leave the currency out."
     return [Check("currency", "Currency not in the data: " + ", ".join(dict.fromkeys(wrong)) + ". " + says, list(dict.fromkeys(wrong)))] + beside
+
+
+def _foreign_unit(card):
+    """The unit the model gave the chart when it names a currency the table names nowhere. The currency of another column
+    is only left off the chart (write), with no line about it: nobody has seen it."""
+    everywhere = " ".join([data_says(card)] + _table_says(card.source, None))
+    return card.unit if card.unit and unsourced_currencies(card.unit, everywhere)[0] else ""
 
 
 def _in_another_currency(text, card):
@@ -380,14 +394,18 @@ def _in_another_currency(text, card):
     amounts = {place: entry["currency"] for place, entry in enumerate(entries) if entry["what"] == quantity.AMOUNT and entry.get("currency")}
     if len(set(amounts.values())) < 2:
         return []
-    found = []
+    given = {value for part in (card.question, card.sql) for _, value, _, _ in numbers_in(str(part or ""))}     # "over GBP 50": a limit you set
+    whole, found = card.facts.get("whole_result") or {}, []
     for sentence in sentences(text):
         for number, money in money_said(sentence):
+            if number["value"] in given:
+                continue
             codes = set().union(*money.values())
             other = [place for place, currency in amounts.items() if currency not in codes]
             rest = card.result.iloc[:, [place for place in range(len(entries)) if place not in other]]
+            worked_out = [v for column in rest.columns for v in (whole.get(str(column)) or {}).values() if isinstance(v, Real)]
             cells = [card.result.iloc[:, place].dropna().astype(float) for place in other]
-            if any((abs(values - number["value"]) <= number["tolerance"]).any() for values in cells) and unsourced_numbers(number["written"], rest):
+            if any((abs(values - number["value"]) <= number["tolerance"]).any() for values in cells) and unsourced_numbers(number["written"], rest, worked_out):
                 found.append(f"{next(iter(money))} {number['written']}")
     return found
 
@@ -1006,7 +1024,7 @@ def word_problems(card):
         if missing:
             problems += number_problems(card, missing)
         problems += [line for line in points.values() if line is not None]
-        problems += money_problems((card.title, card.subtitle, card.text, card.unit or ""), card)   # the chart's unit too
+        problems += money_problems((card.title, card.subtitle, card.text, _foreign_unit(card)), card)   # the chart's unit too
     if any(part and language_of(markup.plain(part), _names_in(card.result)) not in (None, card.answer_in)
            for part in (card.title, card.text)):                # the title too: never an English headline over Arabic words
         problems.append(Check("language", f"The text is not in {LANGUAGE_NAMES[card.answer_in]}."))

@@ -84,7 +84,7 @@ def test_with_documentation_off_a_retry_names_no_currency_only_the_documentation
     arrawi.use(model=model)
     card = table.ask("price?", sql="SELECT price FROM data", documentation=False)
     assert card.checks == [] and not any("EUR" in message for _, message in model.seen)
-    assert "Currency not in the data: USD. The data names no currency: leave the currency out." in model.seen[1][1]
+    assert "Currency not in the data: USD. The columns used here name no currency: leave the currency out." in model.seen[1][1]
     model = stand_in(writer=[words("The price is USD 120."), words("The price is EUR 120.")])
     arrawi.use(model=model)
     table.ask("price?", sql="SELECT price FROM data")       # with the documentation sent, the currency is said

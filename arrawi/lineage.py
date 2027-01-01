@@ -362,7 +362,7 @@ def _is_constant(expression, node, table):
     if isinstance(expression, exp.Window):
         return not expression.args.get("partition_by") and not expression.args.get("order") and not expression.args.get("alias") \
             and isinstance(expression.this, (exp.Sum, exp.Count))
-    if isinstance(expression, (exp.Mul, exp.Div)):
+    if isinstance(expression, (exp.Mul, exp.Div, exp.Add, exp.Sub)):
         return _is_constant(expression.this, node, table) and _is_constant(expression.expression, node, table)
     if isinstance(expression, exp.Column):                   # a total worked out in a step of its own, with no groups: one row
         inner = _step_inside(expression, node)
