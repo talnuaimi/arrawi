@@ -20,7 +20,7 @@ import pandas as pd
 
 from . import card_chart, markup
 from .card import Card
-from .checks import WORD_CODES, Check, code_of, currencies_in, language_of, numbers_in, quantities, _DOWN_WORDS, _numbers_at, sentences, unsourced_currencies
+from .checks import WORD_CODES, Check, code_of, currencies_in, language_of, money_said, numbers_in, quantities, _DOWN_WORDS, _numbers_at, sentences, unsourced_currencies
 from .dashboard import TextCard
 from .model import ArrawiProblem, call
 from .narrative_edit import carried_notices, check_sentence, money_apart
@@ -143,6 +143,7 @@ def _message(narrative, items, lang, prompt, translating=False):
                   f"Words now: title: {item.title} | subtitle: {item.subtitle} | text: {item.text}",
                   *([f"The author wrote the {' and the '.join(n for n in ('title', 'subtitle', 'text') if n in typed_words(item))} by hand: "
                      "give it back exactly as it is."] if typed_words(item) and not translating else []),
+                  *([card_chart.asks_for_the_chart(item)] if card_chart.asks_for_the_chart(item) and not translating else []),
                   f"Words allowed: title at most {item.words['title']}, subtitle at most {item.words['subtitle']}, "
                   f"text at most {item.words['text'] + LINK_WORDS}",
                   f"Result ({len(item.result):,} rows):", _result_text(item)]
@@ -300,10 +301,12 @@ def _added_numbers(before, after, cards, own=()):
     return nowhere, not was
 
 
-def _checked_frame(text, cards, most, lang, name, own=()):
+def _checked_frame(text, cards, most, lang, name, own=(), money=()):
     """The opening or the closing. Each sentence that has numbers must take all of them from one card: a number from
     one card beside a number from another is a comparison nobody made. own: the numbers of the narrative's own title
-    and subtitle (the year it covers), which the opening and the closing may repeat."""
+    and subtitle (the year it covers), which the opening and the closing may repeat.
+    money: its amounts with their currencies, as (value, currencies). A number of the title is no leave to give it
+    another currency."""
     problems = []
     if not text.strip():
         return problems
@@ -319,7 +322,8 @@ def _checked_frame(text, cards, most, lang, name, own=()):
             else:
                 mixed.append(sentence)
             continue
-        apart += money_apart(sentence, [card for card, miss in zip(cards, misses) if not miss])
+        apart += money_apart(sentence, cards, [{n for n in _missing(sentence, card)} for card in cards],
+                             said=money)
         lines = []                                          # the card's own rule holds here too: a change in percentage
         for card, miss in zip(cards, misses):               # points is not given with a % sign. Said when every card the
             if not miss:                                    # sentence can be read from says so
@@ -433,6 +437,8 @@ def reword(narrative, prompt=None, answer_in=None, file=None):
     seen = {id(item): _as_sent(item) for item in cards}     # each card as the model knows it: what is asked again goes by this
     known = [seen[id(card)] for card in cards]
     own = [(value, percent) for part in (narrative.title, narrative.subtitle) for _, value, _, percent in numbers_in(str(part or ""))]
+    money = [(number["value"], set().union(*named.values())) for part in (narrative.title, narrative.subtitle)
+             for sentence in sentences(str(part or "")) for number, named in money_said(sentence)]
     names = [name for card in cards for name in _names_in(card.result)]
 
     def yours(item):
@@ -519,8 +525,8 @@ def reword(narrative, prompt=None, answer_in=None, file=None):
                 if isinstance(item, Card):
                     problems += [f"Item {number}: {p}" for p in _checked_card(seen[id(item)], *card_words(entry, item), lang, translating, yours(item) | typed(item))
                                  + (_too_long(item, *card_words(entry, item), parts=_open(item)) if attempt == 0 else [])]
-            problems += _checked_frame(frame("opening"), known, OPENING_WORDS, lang, "opening", own)
-            problems += _checked_frame(frame("closing"), known, CLOSING_WORDS, lang, "closing", own)
+            problems += _checked_frame(frame("opening"), known, OPENING_WORDS, lang, "opening", own, money)
+            problems += _checked_frame(frame("closing"), known, CLOSING_WORDS, lang, "closing", own, money)
             problems += translated_problems(written)
             if attempt == 0:
                 problems += wording(written) + [p for _, p in leaning(written)]
@@ -564,9 +570,10 @@ def reword(narrative, prompt=None, answer_in=None, file=None):
             new_cards.append(item)
             continue
         card = item._next({"narrative": {"prompt": prompt, "answer_in": lang if translating else None,
-                                          **({"yours": sorted(yours(item))} if yours(item) else {})}})
+                                          **({"yours": sorted(yours(item) | typed(item))} if yours(item) | typed(item) else {})}})
         card.title, card.subtitle, card.text = title, subtitle, text
-        card.checks = [c for c in card.checks if code_of(c) not in WORD_CODES or translating and code_of(c) == "chart_measure"]
+        stays = translating or not card_chart.speaks_of_the_chart(card)     # the line about a chart that shows another number than the words
+        card.checks = [c for c in card.checks if code_of(c) not in WORD_CODES or stays and code_of(c) == "chart_measure"]
         if yours(item):                                 # what was said about the words you typed still holds
             card.checks += [line for line in item.checks if code_of(line) in ABOUT_NUMBERS]
         if translating:
@@ -582,7 +589,7 @@ def reword(narrative, prompt=None, answer_in=None, file=None):
                 chart = card_chart.refreshed(card, chart).copy(lang=lang)
             chart = card_chart.with_words(chart, title, f"{subtitle} {markup.plain(text)}")
             card.chart = card_chart.with_percent(card, chart) if translating else chart
-        if not translating:                                 # a translation says what the words said, about the same numbers
+        if not stays:                                       # a translation says what the words said, about the same numbers
             card_chart.words_are_new(card)
         new_cards.append(card)
     if translating and any(item is old for item, old in zip(new_cards, items) if isinstance(old, Card)):
@@ -606,10 +613,10 @@ def reword(narrative, prompt=None, answer_in=None, file=None):
         at_the_end = items[0 if name == "opening" else -1]
         if name in framed or isinstance(at_the_end, TextCard) and not getattr(at_the_end, "by_model", False):
             continue                                    # translated with the rest, or the author's own words are the opening
-        found = _checked_frame(text, known, most, lang, name, own)
+        found = _checked_frame(text, known, most, lang, name, own, money)
         piece = _linking(text, lang, name) if text and not found else None
         earlier = before[name]
-        if piece is None and earlier is not None and not _checked_frame(earlier.text, known, most, lang, name, own):
+        if piece is None and earlier is not None and not _checked_frame(earlier.text, known, most, lang, name, own, money):
             piece = earlier                             # the one from before stays, when it still agrees with the cards that are here now
         if found:
             kept.append(Check("left_out", f"The {'new ' if piece is not None else ''}{name} was left out"

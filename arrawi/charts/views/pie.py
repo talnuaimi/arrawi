@@ -60,6 +60,11 @@ def prepare(plan, table, kinds, canvas):
         frame = pd.concat([frame[frame["cat"].isin(biggest)], pd.DataFrame({"cat": [other], "value": [rest["value"].sum()]})], ignore_index=True)
         order = [n for n in order if n in biggest] + [other]
         plan.notes.append(f"{language.plain(other)}: {len(rest)} " + ("smaller slices added together." if canvas.lang != "ar" else "شرائح أصغر مجموعة معًا."))
+    from ..choose import not_parts
+    if not_parts(plan.y, canvas.documentation):
+        plan.notes.append(f"Check this pie: {language.plain(str(plan.y))} looks like an average, a rate or a count of different things, and those are not parts of a whole. "
+                          "A bar chart compares them." if canvas.lang != "ar" else
+                          f"راجع هذا الرسم: {language.plain(str(plan.y))} متوسط أو معدل أو عدد لقيم مختلفة، وليست هذه أجزاء من كل. الأعمدة أنسب للمقارنة.")
     total = frame["value"].sum()
     frame["share"] = frame["value"] / total * 100
     canvas.fmt = NumberFormat(frame["share"], canvas.lang, "{}%", 0 if plan.decimals is None else plan.decimals, short=False)

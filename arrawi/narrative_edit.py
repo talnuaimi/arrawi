@@ -21,7 +21,7 @@ import textwrap
 
 from . import markup
 from .card import Card
-from .checks import Check, _numbers_at, _years_said, code_of, currencies_in, normalise_digits, sentences, unsourced_currencies
+from .checks import Check, _numbers_at, _years_said, code_of, currencies_in, money_said, normalise_digits, sentences, unsourced_currencies
 from .dashboard import TextCard, page_file
 from .kinds import FIRST_YEAR, LAST_YEAR
 from .model import ArrawiProblem
@@ -198,20 +198,21 @@ def _lost(sentence, earlier, cards, said=()):
     return check_sentence(sentence, cards, without=then)
 
 
-def money_apart(sentence, cards, missing=None, but=()):
+def money_apart(sentence, cards, missing=None, but=(), said=()):
     """["GBP 70"]: the numbers written with a currency that no one of these cards holds in that currency. A number of
     one card in the currency of another is a price nobody gave. missing: for each card, the numbers it does not hold;
-    left out, every card is taken to hold them all. but: currency words that are said about already."""
-    text, found = normalise_digits(markup.plain(sentence)).replace("\u2212", "-"), []
-    if not currencies_in(text):
+    left out, every card is taken to hold them all. but: currency words that are said about already. said:
+    [(value, currencies)] of amounts that may be repeated as they are."""
+    amounts, found = money_said(sentence), []
+    if not amounts:
         return found
     missing = missing if missing is not None else [set() for _ in cards]
     named = [set().union(*currencies_in(data_says(card)).values()) for card in cards]
-    for number in _numbers_at(sentence):
-        near = " ".join(re.findall(r"\S+\s*$", number["before"]) + re.findall(r"^\s*\S+", text[number["end"]:]))
-        money = currencies_in(near)
-        codes = set().union(*money.values()) if money else set()
-        if codes and not set(money) & set(but) and not any(codes & names for names, misses in zip(named, missing) if number["written"] not in misses):
+    for number, money in amounts:
+        codes = set().union(*money.values())
+        if any(value == number["value"] and codes & named_there for value, named_there in said):
+            continue
+        if not set(money) & set(but) and not any(codes & names for names, misses in zip(named, missing) if number["written"] not in misses):
             found.append(f"{next(iter(money))} {number['written']}")
     return found
 

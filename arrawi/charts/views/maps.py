@@ -90,6 +90,9 @@ def _find(plan, table, kinds, canvas):
     need_column(table, plan.y, "y")
     in_cities, in_countries = share_found(table[plan.y])
     if not chosen and city and country and (not in_cities or kinds.get(plan.value) == "N" and (numbers(table, plan.value).dropna() < 0).any()):
+        plan.notes.append(f"Countries, not cities: {'no city in ' + repr(city) + ' was found' if not in_cities else 'a dot cannot show a number below zero'}. "
+                          "Each country is shaded by the number of its city." if canvas.lang != "ar" else
+                          "الخريطة بالدول لا بالمدن: " + ("لم يُعثر على أي مدينة." if not in_cities else "لا تُظهر النقطة رقمًا أقل من الصفر.") + " لُوّنت كل دولة برقم مدينتها.")
         plan.y = country                                     # none of the cities is known, or a dot cannot show the number: the countries can
         return "countries", None
     said = held.get(plan.y)

@@ -427,6 +427,7 @@ What goes in a file:
 | Dashboard as `.html` | the latest | what the cards show | no | no |
 | Card as `.html` | the latest | the result | yes | no |
 | Narrative with `workings=True`, as `.html` | the latest | what the text says, and row counts | yes | no |
+| Narrative with `workings=True` and `show_sources=True`, as `.html` | the latest | what the text says, and up to 50 rows of each result a number was traced to | yes | no |
 | Narrative as `.html` | the latest | what the text says | no | no |
 | Chart as `.json` | the latest | the result, and the documentation of its columns | no | no |
 | Card as `.json` | all | the result | yes | yes: keep it to yourself |

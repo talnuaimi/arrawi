@@ -413,6 +413,7 @@ class Card:
             card.language_given = {**card.language_given, "answer_in": True}
         if max_words is not None:
             card.words = _words(max_words)
+        said = [line for line in card.checks if code_of(line) == "chart_measure"]
         card._write()
         if card.status == "failed" and card.failed_step == "words":   # the words failed before and are written now: the card is whole
             card.status, card.failed_step, card.reason = "answered", None, ""
@@ -422,7 +423,10 @@ class Card:
         if card.chart is not None:
             card.chart = card_chart.with_percent(card, card_chart.refreshed(card, card.chart).copy(lang=card.answer_in, title=card.title,
                                                                        subtitle=f"{card.subtitle} {markup.plain(card.text)}"))
-        card_chart.words_are_new(card)
+        card.checks = card.checks + said
+        if card_chart.speaks_of_the_chart(card):
+            card.checks = [line for line in card.checks if line not in said]
+            card_chart.words_are_new(card)
         return card
 
     # ------------------------------------------------------------------------------------------------------------------

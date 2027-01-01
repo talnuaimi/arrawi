@@ -650,6 +650,26 @@ def currencies_in(text):
     return found
 
 
+def money_said(sentence):
+    """[(a number as _numbers_at gives it, {money word: the currencies it may stand for})]: the amounts of one sentence with
+    the currency each is written with. Where the currency stands apart from every number, and the sentence has one amount
+    and one currency, they belong together ("the price in GBP was 70")."""
+    text = normalise_digits(plain(sentence)).replace("\u2212", "-")
+    everything = currencies_in(text)
+    if not everything:
+        return []
+    numbers, found = _numbers_at(sentence), []
+    for number in numbers:
+        near = " ".join(re.findall(r"\S+\s*$", number["before"]) + re.findall(r"^\s*\S+", text[number["end"]:]))
+        money = currencies_in(near)
+        if money:
+            found.append((number, money))
+    if found:
+        return found
+    amounts = [n for n in numbers if not n["percent"] and not re.fullmatch(r"(19|20)\d\d", n["written"])]
+    return [(amounts[0], everything)] if len(amounts) == 1 and set.intersection(*map(set, everything.values())) else []
+
+
 def unsourced_currencies(text, data_says):
     """The money words in the text that name a currency the data does not: (as written in the text, the data's currencies).
 

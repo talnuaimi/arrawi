@@ -50,6 +50,13 @@ Fixed
 - `table.summary()` counts the different values of every column exactly. For numbers and dates it was an estimate.
 - A result with one row for each month, written 1 to 12, is drawn as columns from January to December, not as a scatter.
 - A saved card with a damaged part is refused with that part named, and a histogram of numbers too close together with a sentence.
+- A rate is never added into an "Other" bar, also when the grouped query went through a filter first.
+- A currency in the words must belong to a column the query used, and a number must be in the currency of its own column. In a narrative,
+  a number in the title is no leave to give it another currency, and "the price in GBP was 70" is read as GBP 70.
+- The line "Review the chart" stays until the new words tell of the number the chart shows.
+- A number you typed is kept through every translation, not only the first.
+- A map that shades countries because its cities cannot be drawn says so, and so does a pie of averages or rates.
+- A long result whose kept rows are all empty in a number column still gets its totals from every row.
 - A currency changed by hand in a card's words is checked again.
 - A file that cannot be written (no permission, a full disk, a name that is too long) is said in one sentence.
 - A page's title may be a number, such as `title=2026`.

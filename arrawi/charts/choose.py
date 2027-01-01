@@ -130,12 +130,12 @@ def _check_pie(plan, table, kinds, task, documentation=None):
     if len(table) > most or not measures or (table[measures[0]] < 0).any():
         plan.chart_type = "bar"
         plan.notes.append(f"Bars, not a pie: a pie needs {most} parts or fewer, all zero or more.")
-    elif _not_parts(measures[0], documentation):
+    elif not_parts(measures[0], documentation):
         plan.chart_type = "bar"
         plan.notes.append(f"Bars, not a pie: {measures[0]!r} looks like an average, a rate or a count of different things, and those are not parts of a whole.")
 
 
-def _not_parts(column, documentation=None):
+def not_parts(column, documentation=None):
     """An average, a rate or a price: not parts of a whole. A share is, so a column named for one may be a pie."""
     entry = (documentation or {}).get(column)
     if isinstance(entry, dict) and isinstance(entry.get("adds_up"), bool):

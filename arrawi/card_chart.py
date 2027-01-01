@@ -165,6 +165,38 @@ def words_are_new(card):
     card.written_for = measures(card.chart.plan, card.chart.kinds) if card.chart is not None else []
 
 
+def asks_for_the_chart(card):
+    """The line a model is sent when the chart shows another number than the words were written about. "" when it does not."""
+    line = next((line for line in card.checks if code_of(line) == "chart_measure"), None)
+    if line is None or card.chart is None:
+        return ""
+    return (f"Its chart now shows {', '.join(measures(card.chart.plan, card.chart.kinds))}, and the words tell of {', '.join(card.written_for or [])}. "
+            "Write about the number the chart shows.")
+
+
+def speaks_of_the_chart(card):
+    """Whether a card's new words go with the number its chart shows. Asked only of a card that says the chart shows
+    another number than the words (chart_measure): new words that still tell of the number before do not settle it.
+    They do when they give a number of a column on the chart, or name it, and nothing of the columns shown before only."""
+    line = next((line for line in card.checks if code_of(line) == "chart_measure"), None)
+    if line is None or card.chart is None:
+        return True
+    now = measures(card.chart.plan, card.chart.kinds)
+    before = [name for name in card.written_for or [] if name not in now]
+    words_now = " ".join(str(part or "") for part in (card.title, card.subtitle, card.text))
+    numbers = [n for n in numbers_in(words_now) if not 1900 <= n[1] <= 2100]
+
+    def tells_of(columns):
+        named = any(re.search(r"(?<!\w)" + re.escape(form) + r"(?!\w)", words_now.lower())
+                    for column in columns for form in {str(column).lower(), str(column).lower().replace("_", " ")})
+        cells = [float(v) for column in columns if column in card.result.columns
+                 for v in pd.to_numeric(card.result[column], errors="coerce").dropna().unique()[:5000]] if card.result is not None else []
+        return named, [n[0] for n in numbers if any(abs(v - n[1]) <= max(n[2] or 0, abs(v) * 0.005) for v in cells)]
+    named, found = tells_of(now)
+    named_before, found_before = tells_of(before)
+    return bool(named or found) and not named_before and not set(found_before) - set(found)
+
+
 def _own_units(card):
     """Every unit Arrawi itself may have put on one of this card's charts, in either language."""
     return {PERCENT, *WORDS["numbers"]["percentage_points"].values(), *column_units(card, "en").values()}

@@ -370,6 +370,8 @@ def _is_constant(expression, node, table):
             return False
         if _is_constant(inner.expression, inner, table):     # SUM(SUM(x)) OVER () in the step before
             return True
+        if inner.expression.find(exp.AggFunc) is None or inner.expression.find(exp.Window) is not None:
+            return False                                     # passed on as it is: a step without groups can still hold a row for each group
         select = inner.source if isinstance(inner.source, exp.Select) else inner.expression.find_ancestor(exp.Select)
         return select is not None and select.args.get("group") is None and _adds_up_of(inner, table) is True
     return False

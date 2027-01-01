@@ -8,7 +8,7 @@ from numbers import Real
 import pandas as pd
 
 from . import guard, markup, quantity
-from .checks import AVERAGING_MAYBE, AVERAGING_RULE, NO_TEXT, NOT_FOUND, PERCENT_UNREAD, POINT_CHANGE, POINT_SCALE, TEXT_SAYS, not_matched, NO_ROWS_CODES, TOO_MANY, WORD_CODES, Check, _named_share, code_of, language_of, numbers_in, unsourced_currencies, unsourced_numbers
+from .checks import AVERAGING_MAYBE, AVERAGING_RULE, NO_TEXT, NOT_FOUND, PERCENT_UNREAD, POINT_CHANGE, POINT_SCALE, TEXT_SAYS, not_matched, NO_ROWS_CODES, TOO_MANY, WORD_CODES, Check, _named_share, code_of, currencies_in, language_of, money_said, numbers_in, sentences, unsourced_currencies, unsourced_numbers
 from .model import call
 from .problem import ArrawiProblem
 from .table import _documentation_words, clip, number_for_model
@@ -117,6 +117,8 @@ def write(card):
                + f"):\n{table_text}\n" + facts_for_writer(seen)
                + ("\nWhat the result's columns mean:\n" + "\n".join(documented) + "\n" if documented else "")
                + (glossary(english_of(card), terms_of(card)) if card.answer_in == "ar" else ""))
+    from .card_chart import asks_for_the_chart
+    message += f"\n{asks_for_the_chart(card)}\n" if asks_for_the_chart(card) else ""
     card.context["sent"] = {**card.context.get("sent", {}), "writer": sent_to("writer", card, described=bool(documented))}
     problems = []
     for attempt in range(2):
@@ -148,6 +150,7 @@ def write(card):
         problems = word_problems(card)
     if card.unit and money_problems((card.unit,), card):   # a currency the data does not name never goes on the chart's numbers
         card.unit = None
+        problems = word_problems(card)                      # and nothing is said about a unit that is not there
     problems = _within_words(card, problems)
     card.checks = [c for c in card.checks if code_of(c) not in WORD_CODES]      # found again by their codes (checks.CODES)
     card.checks += problems
@@ -250,15 +253,24 @@ def data_says(card):
         told(card)
     if getattr(card, "currencies", None) is not None:
         return " ".join(parts + [str(c) for c in card.currencies])
-    return " ".join(parts + _table_says(card.source))
+    return " ".join(parts + _table_says(card.source, card))
 
 
-def _table_says(table):
-    """What a table says about itself, in pieces of text: its column names, the units its file writes, its documentation."""
+def _table_says(table, card):
+    """What a table says about the columns a card's query names or its result holds, in pieces of text: their names, the
+    units the file writes, their documentation. A column the query never touched says nothing about this result: the
+    currency of an unused budget is not the currency of the fee."""
     if table is None:
         return []
-    parts = [str(c) for c in table.columns] + [str(u) for u in (getattr(table, "units", {}) or {}).values()]
-    for entry in (getattr(table, "documentation", {}) or {}).values():
+    asked, shown = str(card.sql or "").lower(), {str(c).lower() for c in card.result.columns} if card.result is not None else set()
+    every = not asked or re.search(r"\bcolumns\s*\(", asked) is not None          # COLUMNS('price.*') names columns by a pattern
+    used = {str(c) for c in table.columns if every or str(c).lower() in shown
+            or re.search(r"(?<!\w)" + re.escape(str(c).lower().replace('"', '""')) + r"(?!\w)", asked)}
+    columns = {str(c) for c in table.columns}
+    parts = sorted(used) + [str(u) for c, u in (getattr(table, "units", {}) or {}).items() if str(c) in used]
+    for name, entry in (getattr(table, "documentation", {}) or {}).items():
+        if str(name) in columns and str(name) not in used:
+            continue
         parts += [str(v) for v in entry.values() if v] if isinstance(entry, dict) else [str(entry)]
     return parts
 
@@ -344,14 +356,40 @@ def exact_numbers(card):
 
 
 def money_problems(texts, card):
-    wrong, known = [], set()
+    """The check lines for the currencies in a card's words: one the data does not name, and a number of one column
+    written in the currency of another ("GBP 70" where 70 is the fee in AED and the budget is in GBP)."""
+    wrong, known, swapped = [], set(), []
     for text in texts:
         found, known = unsourced_currencies(text, data_says(card))
         wrong += found
+        swapped += _in_another_currency(text, card)
+    swapped = [said for said in dict.fromkeys(swapped) if said.split(" ")[0] not in wrong]
+    beside = [Check("currency", f"Currency not in the data: {', '.join(swapped)}. The result gives this number in another currency.", swapped)] if swapped else []
     if not wrong:
-        return []
+        return beside
     says = f"The data says {', '.join(sorted(known))}." if known else "The data names no currency: leave the currency out."
-    return [Check("currency", "Currency not in the data: " + ", ".join(dict.fromkeys(wrong)) + ". " + says, list(dict.fromkeys(wrong)))]
+    return [Check("currency", "Currency not in the data: " + ", ".join(dict.fromkeys(wrong)) + ". " + says, list(dict.fromkeys(wrong)))] + beside
+
+
+def _in_another_currency(text, card):
+    """["GBP 70"]: numbers that stand in the result only in columns of another currency than the one they are written with.
+    Said only when the result has amounts in more than one currency, and the number cannot come from any other column."""
+    if card.result is None or not currencies_in(text or ""):
+        return []
+    entries = quantity.record(card)
+    amounts = {place: entry["currency"] for place, entry in enumerate(entries) if entry["what"] == quantity.AMOUNT and entry.get("currency")}
+    if len(set(amounts.values())) < 2:
+        return []
+    found = []
+    for sentence in sentences(text):
+        for number, money in money_said(sentence):
+            codes = set().union(*money.values())
+            other = [place for place, currency in amounts.items() if currency not in codes]
+            rest = card.result.iloc[:, [place for place in range(len(entries)) if place not in other]]
+            cells = [card.result.iloc[:, place].dropna().astype(float) for place in other]
+            if any((abs(values - number["value"]) <= number["tolerance"]).any() for values in cells) and unsourced_numbers(number["written"], rest):
+                found.append(f"{next(iter(money))} {number['written']}")
+    return found
 
 
 def _within_words(card, problems):
@@ -435,7 +473,7 @@ def told(card):
             found["row_line"] = writer_row_line(table, stats=card.context.get("stats", True))
         found["rows_with_data"] = rows["rows_with_data"] if rows["empty_rows"] else None
     if getattr(card, "currencies", None) is None:
-        card.currencies = _codes(table)
+        card.currencies = _codes(card, table)
         card.currencies_sent = card.currencies
     if table is not None and not card.context.get("documentation", True) and table.without_documentation() is not table:
         alone = copy.copy(card)                             # and how the same result reads without the documentation, when the model
@@ -446,9 +484,9 @@ def told(card):
     return found
 
 
-def _codes(table):
-    """The codes of the currencies a table names."""
-    return sorted(unsourced_currencies("", " ".join(_table_says(table)))[1])
+def _codes(card, table):
+    """The codes of the currencies the table names for the columns this result was made from."""
+    return sorted(unsourced_currencies("", " ".join(_table_says(table, card)))[1])
 
 
 def _documented(card, table, roles, amounts):

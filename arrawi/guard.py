@@ -274,6 +274,9 @@ def _random_rows(cursor, rows, most_rows):
     return [first] + [row for _, row in kept], count + 1, read_all
 
 
+_NUMBER_TYPE = re.compile(r"(U?(TINY|SMALL|BIG|HUGE)?INT(EGER)?|DOUBLE|FLOAT|DECIMAL(\(.*\))?)$")
+
+
 def _whole_result(sql, result, table, seconds):
     """Figures of a long result worked out by the database over every row of it, not over the rows that are kept:
     {"rows": the number of rows, "columns": {column: {count, total, lowest, quarter, median, three quarters, highest,
@@ -284,6 +287,14 @@ def _whole_result(sql, result, table, seconds):
         return None
     places = [f"arrawi_{i}" for i in range(result.shape[1])]
     numeric = [i for i in range(result.shape[1]) if pd.api.types.is_numeric_dtype(result.iloc[:, i]) and not pd.api.types.is_bool_dtype(result.iloc[:, i])]
+    empty = [i for i in range(result.shape[1]) if i not in numeric and result.iloc[:, i].isna().all()]
+    source = f"({str(sql).strip().rstrip(';')}\n) AS whole_result({', '.join(places)})"
+    if empty:                                               # every kept row is empty, and the one refund is among the others: a number
+        try:                                                # column is known by its type in the database, not by the rows kept
+            kinds = [str(row[1]) for row in table.connection.cursor().execute(f"DESCRIBE SELECT * FROM {source}").fetchall()]
+            numeric = sorted(numeric + [i for i in empty if _NUMBER_TYPE.match(kinds[i])])
+        except Exception:
+            return None                                     # not known: the card says its figures are of the kept rows only
     parts = ["COUNT(*)"]
     for i in numeric:
         q = places[i]
@@ -292,7 +303,7 @@ def _whole_result(sql, result, table, seconds):
     timer = threading.Timer(max(0.001, seconds), cursor.interrupt)
     timer.start()
     try:
-        row = cursor.execute(f"SELECT {', '.join(parts)} FROM ({str(sql).strip().rstrip(';')}\n) AS whole_result({', '.join(places)})").fetchone()
+        row = cursor.execute(f"SELECT {', '.join(parts)} FROM {source}").fetchone()
     except Exception:
         return None
     finally:
