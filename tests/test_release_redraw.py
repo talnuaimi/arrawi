@@ -61,12 +61,9 @@ def test_country_map_stays_at_country_level_through_a_bar():
 def test_negative_city_growth_cannot_silently_become_country_growth():
     df = pd.DataFrame(dict(country=["UAE", "Qatar"], city=["Dubai", "Doha"], growth=[-4, 5]))
     bars = draw(df, "bar", y="city", x="growth")
-    # Asking for the city map directly already rejects a negative dot area.
-    with pytest.raises(ChartProblem):
-        draw(df, "map", y="city", value="growth")
-    # A change of chart type alone must not promote city data to national totals.
-    with pytest.raises(ChartProblem):
-        bars.redraw(chart_type="map")
+    # A change of chart type alone must not promote city data to national totals: the cities stay, and colour shows the number.
+    for chart in (draw(df, "map", y="city", value="growth"), draw(df, "map"), bars.redraw(chart_type="map")):
+        assert chart.plan.y == "city" and len(chart.specification["layer"][1]["data"]["values"]) == 2
 
 
 @pytest.mark.parametrize("measure", ["sales", "revenue"])

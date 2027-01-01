@@ -79,11 +79,76 @@ def test_the_column_of_cities_can_be_named_either_way(roles):
 
 def test_countries_are_shaded_when_the_cities_cannot_be_drawn():
     unknown = pd.DataFrame({"country": ["Oman", "Qatar"], "city": ["Deira", "Karama"], "n": [1, 2]})
-    falling = pd.DataFrame({"country": ["Oman", "Qatar"], "city": ["Muscat", "Doha"], "growth": [-1.5, 5]})
-    for frame in (unknown, falling):
-        chart = draw(frame, "map")
-        assert chart.plan.y == "country" and draw(frame, "map", y="country").specification == chart.specification
-        assert chart.redraw(chart_type="bar").redraw(chart_type="map").plan.y == "country"
+    chart = draw(unknown, "map")
+    assert chart.plan.y == "country" and draw(unknown, "map", y="country").specification == chart.specification
+    assert chart.redraw(chart_type="bar").redraw(chart_type="map").plan.y == "country"
+
+
+GROWTH = pd.DataFrame({"country": ["Oman", "Qatar", "UAE", "Egypt"], "city": ["Muscat", "Doha", "Dubai", "Cairo"], "growth": [0.0, 5, -4, -0.1],
+                       "kind": ["a", "a", "b", "b"], "lon": [58.4, 51.5, 55.3, 31.2], "lat": [23.6, 25.3, 25.2, 30.0]})
+
+
+@pytest.mark.parametrize("roles", [{}, {"y": "city"}, {"x": "lon", "y": "lat"}])
+def test_numbers_below_zero_are_shown_by_colour(roles):
+    frame = GROWTH if "x" in roles else GROWTH.drop(columns=["lon", "lat"])
+    chart = draw(frame, "map", value="growth", **roles)
+    mark = chart.specification["layer"][1]
+    fill = {row["signed"]: row["fill"] for row in mark["data"]["values"]}
+    assert chart.plan.y == roles.get("y", "city") and len(fill) == 4 and "size" not in mark["encoding"]
+    red = {value: int(colour[1:3], 16) - int(colour[5:7], 16) for value, colour in fill.items()}        # more red than blue, or less
+    assert red[-4] < red[-0.1] < 0 <= red[0] < red[5]
+    assert [name for name, *_ in chart.key] == ["-4.0", "0.0", "5.0"] and [colour for _, colour, _ in chart.key] == [fill[-4], fill[0], fill[5]]
+    assert any("Dot colour: growth, from -4.0 to 5.0" in note for note in chart.notes) and not any("Countries" in note for note in chart.notes)
+
+
+def test_the_same_step_from_zero_is_as_strong_on_either_side():
+    from arrawi.charts.colours import mixed
+    frame = pd.DataFrame({"city": ["Doha", "Dubai", "Cairo"], "growth": [10, -5, 5]})
+    rows = draw(frame, "map", colours=["#0000FF", "#FFFFFF", "#FF0000"]).specification["layer"][1]["data"]["values"]
+    fill = {row["signed"]: row["fill"].upper() for row in rows}
+    share = {value: mixed("#FFFFFF", end, 0.625).upper() for value, end in ((-5, "#0000FF"), (5, "#FF0000"))}
+    assert fill == {10: "#FF0000", **share}
+
+
+@pytest.mark.parametrize("given", [dict(colours=["teal", "orange", "green", "purple"]), dict(style={"diverging_colours": ["#00AA00"]}), dict(colours=["teal", "white", "orange"])])
+def test_zero_is_pale_and_the_two_sides_differ_whatever_the_colours(given):
+    from arrawi.charts.colours import luminance
+    chart = draw(GROWTH[["city", "growth"]], "map", **given)
+    fill = {row["signed"]: row["fill"] for row in chart.specification["layer"][1]["data"]["values"]}
+    assert luminance(fill[0]) > 0.8 > luminance(fill[-4]) and fill[-4][:3] != fill[5][:3]
+    assert not any("pale on this background" in note for note in chart.notes)
+
+
+def test_the_lowest_and_highest_are_drawn_when_only_some_dots_are():
+    import numpy as np
+    some = np.random.default_rng(0)
+    frame = pd.DataFrame({"lon": some.uniform(-170, 170, 3000), "lat": some.uniform(-60, 70, 3000), "v": some.uniform(1, 100, 3000)})
+    frame.loc[5, "v"] = -9
+    chart = draw(frame, "map")
+    rows = chart.specification["layer"][1]["data"]["values"]
+    assert len(rows) == 1000 and min(row["signed"] for row in rows) == -9 and chart.key[0][0].startswith("-9")
+    frame["v"] = -1
+    assert len(draw(frame, "map").specification["layer"][1]["data"]["values"]) == 1000
+
+
+def test_an_end_that_rounds_to_zero_is_not_a_second_zero():
+    chart = draw(pd.DataFrame({"city": ["Dubai", "Doha"], "growth": [-0.3, 40.2]}), "map", decimals=0)
+    assert [name for name, *_ in chart.key] == ["below 0", "0", "40"]
+
+
+def test_every_number_below_zero():
+    chart = draw(pd.DataFrame({"city": ["Doha", "Dubai"], "growth": [-2, -5]}), "map")
+    assert [name for name, *_ in chart.key] == ["-5", "-2", "0"]
+
+
+def test_numbers_of_zero_or_more_still_have_sizes():
+    chart = draw(GROWTH.assign(growth=[0, 5, 4, 1]).drop(columns=["lon", "lat"]), "map")
+    assert "size" in chart.specification["layer"][1]["encoding"] and any("Dot size" in note for note in chart.notes)
+
+
+def test_colour_cannot_show_a_group_and_a_number_below_zero():
+    with pytest.raises(ChartProblem, match="Leave breakdown= out"):
+        draw(GROWTH, "map", y="city", value="growth", breakdown="kind")
 
 
 def test_a_country_column_says_which_city():

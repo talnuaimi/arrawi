@@ -7,7 +7,7 @@ import pandas as pd
 from ... import words
 from .. import language
 from ..columns import as_dates, as_numbers, documented, label_text, natural_order
-from ..plan import ChartProblem
+from ..plan import ChartProblem, DoesNotAddUp
 
 
 @dataclasses.dataclass
@@ -257,7 +257,7 @@ def can_be_added(value_column, documentation=None):
 def check_other_is_honest(value_column, documentation=None):
     """other=True adds hidden bars together, which is honest only for sums and counts."""
     if not can_be_added(value_column, documentation):
-        raise ChartProblem(f"other=True adds the hidden bars together, which is only honest for sums and counts, and {value_column!r} looks like an "
+        raise DoesNotAddUp(f"other=True adds the hidden bars together, which is only honest for sums and counts, and {value_column!r} looks like an "
                            "average, a middle or highest value, a rate, a share or a count of different things. Leave other= out: the card then says how many are hidden.")
 
 

@@ -16,11 +16,12 @@ import pandas as pd
 from .. import language
 from ... import words
 from ...kinds import of_values
-from ..colours import at_value, group_colours
+from ..colours import at_value, group_colours, mixed
 from ..language import NumberFormat
 from ..places import cities, countries_of, country_name, find_city, share_found, world
 from ..layout import most_point_labels
 from ..plan import ChartProblem
+from ..style import DEFAULTS
 from .common import categories, need_column, need_kind, numbers
 
 NAMES = ["map"]
@@ -28,6 +29,7 @@ PANELS = False
 WHOLE_WORLD_FROM = (140, 90)   # a box wider or taller than this many degrees is most of the world: all of it is drawn
 EDGE_STEPS = 12                 # the edge of the part of the world shown is followed in this many steps a side
 CITY_SPAN = 4                 # degrees: a map of cities shows at least this much around them, so the coast and borders place them
+LEAST_TINT = 0.25             # how much of its colour the dot nearest zero has, when colour shows numbers above and below zero
 ROUGH_BELOW = 3               # degrees: closer in than this, the outline of countries is too rough to trust for detail
 
 
@@ -89,14 +91,13 @@ def _find(plan, table, kinds, canvas):
         return "dots", None
     need_column(table, plan.y, "y")
     in_cities, in_countries = share_found(table[plan.y])
-    below = kinds.get(plan.value) == "N" and bool((numbers(table, plan.value).dropna() < 0).any())
     again = chosen and plan.y == country and "y" not in (plan.given or [])       # the same map, drawn again after another change
-    if city and country and (again or not chosen and (not in_cities or below)):
+    if city and country and (again or not chosen and not in_cities):
         unknown = not share_found(table[city])[0]
-        why = f": no city in {city!r} was found" if unknown else ": a dot cannot show a number below zero" if below else ""
+        why = f": no city in {city!r} was found" if unknown else ""
         plan.notes.append(f"Countries, not cities{why}. Each country is shaded by the number of its city." if canvas.lang != "ar" else
-                          "الخريطة بالدول لا بالمدن" + (": لم يُعثر على أي مدينة." if unknown else ": لا تُظهر النقطة رقمًا أقل من الصفر." if below else ".") + " لُوّنت كل دولة برقم مدينتها.")
-        plan.y = country                                     # none of the cities is known, or a dot cannot show the number: the countries can
+                          "الخريطة بالدول لا بالمدن" + (": لم يُعثر على أي مدينة." if unknown else ".") + " لُوّنت كل دولة برقم مدينتها.")
+        plan.y = country                                     # none of the cities is known: the countries can be
         return "countries", None
     said = held.get(plan.y)
     if said == "city" and (in_cities or not in_countries) or said != "country" and in_cities > in_countries:
@@ -149,9 +150,6 @@ def _cities(plan, table, kinds, canvas, country):
     frame = pd.DataFrame(rows, columns=["row", "lon", "lat", "name"]).set_index("row")
     if plan.value is not None:
         frame["size"] = numbers(table, plan.value)
-        if (frame["size"].dropna() < 0).any():
-            raise ChartProblem(f"{plan.value!r} has numbers below zero, and the size of a city's dot cannot be negative. Use a bar chart"
-                               + (f", or shade the countries with y={country!r}." if country else "."))
     if plan.breakdown:
         need_column(table, plan.breakdown, "breakdown")
         frame["group"] = categories(table, plan.breakdown, kinds, canvas.lang)[0]
@@ -182,8 +180,6 @@ def _dots(plan, table, kinds, canvas):
 def _drawn(plan, frame, canvas, at_least=0.02):
     """The dots to draw, from their longitudes and latitudes, and the part of the world to draw behind them: at least
     at_least degrees of it."""
-    if "size" in frame and (frame["size"].dropna() < 0).any():
-        raise ChartProblem(f"value={plan.value!r} has numbers below zero, and the size of a dot cannot be negative.")
     total = len(frame)
     frame = frame.dropna(subset=["lon", "lat"] + (["size"] if "size" in frame else []))
     outside = ~(frame["lon"].between(-180, 180) & frame["lat"].between(-90, 90))
@@ -195,17 +191,26 @@ def _drawn(plan, frame, canvas, at_least=0.02):
         plan.notes.append(canvas.words["dropped"].format(count=gone, s="" if gone == 1 else "s"))
     if frame.empty:
         raise ChartProblem("no row has both a longitude and a latitude, so there is nothing to put on the map.")
+    signed = "size" in frame and bool((frame["size"] < 0).any())                # a size cannot be negative: the colour shows the number
+    if signed and "group" in frame:
+        raise ChartProblem(f"{plan.value!r} has numbers below zero, so the colour of each dot shows the number, and breakdown={plan.breakdown!r} needs "
+                           "the colour too. Leave breakdown= out, or use a bar chart.")
     groups = list(dict.fromkeys(frame["group"])) if "group" in frame else []
     most = int(canvas.style["most_points"])                  # the same limit as a scatter, from the style file
     if len(frame) > most:
-        shown = frame.sample(most, random_state=1).sort_index()
+        ends = frame.loc[sorted({frame["size"].idxmin(), frame["size"].idxmax()})] if signed else frame.iloc[:0]        # the lowest and the highest are always drawn
+        shown = pd.concat([frame.drop(index=ends.index).sample(most - len(ends), random_state=1), ends]).sort_index()
         plan.notes.append(canvas.words["sample"].format(shown=len(shown), total=len(frame)))
         frame = shown
     if "size" in frame:
         canvas.fmt = NumberFormat(frame["size"], canvas.lang, plan.unit, plan.decimals, canvas.short, canvas.style.thousands_letter)
         low, high = canvas.fmt.text(float(frame["size"].min())), canvas.fmt.text(float(frame["size"].max()))
-        plan.notes.append((f"Dot size: {plan.value}, from {language.plain(low)} to {language.plain(high)}." if canvas.lang != "ar"
-                           else language.shown(f"حجم النقطة: {plan.value}، من {language.plain(low)} إلى {language.plain(high)}.")))
+        said, said_ar = ("Dot colour", "لون النقطة") if signed else ("Dot size", "حجم النقطة")
+        ends = (" One colour is below zero, the other above; a paler dot is nearer zero.", " لون لما دون الصفر ولون لما فوقه، والأفتح أقرب إلى الصفر.") if signed else ("", "")
+        plan.notes.append((f"{said}: {plan.value}, from {language.plain(low)} to {language.plain(high)}.{ends[0]}" if canvas.lang != "ar"
+                           else language.shown(f"{said_ar}: {plan.value}، من {language.plain(low)} إلى {language.plain(high)}.{ends[1]}")))
+    if signed:
+        frame = frame.rename(columns={"size": "signed"})     # every dot one size from here on
     left, right = _arc(frame["lon"])
     reach = max((right - left) % 360, float(frame["lat"].max() - frame["lat"].min()))
     span = max(reach, at_least)
@@ -309,6 +314,25 @@ def _projection(box, margin=0):
     return {"type": "mercator" if max(abs(box[1]), abs(box[3])) < 75 else "equalEarth", "rotate": [-middle, 0, 0], "fit": fitted, **inside}
 
 
+def _one_size(frame):
+    """The area of a dot when size shows nothing: larger when its colour has to be read, smaller when there are many."""
+    count = len(frame)
+    return 150 if "signed" in frame and count <= 60 else 46 if count <= 300 else 22 if count <= 1200 else 12
+
+
+def _two_sided(frame, style):
+    """A function from a number to its colour: one colour below zero, another above, and the same step from zero is as
+    strong on either side. A number just off zero already has some of its colour, so its side can be seen."""
+    usual = DEFAULTS["diverging_colours"]
+    colours = style["diverging_colours"] if len(set(style["diverging_colours"])) > 1 else usual
+    middle = colours[len(colours) // 2] if len(colours) % 2 else usual[1]        # an even list has no middle of its own
+    reach = float(frame["signed"].abs().max())
+
+    def shade(value):
+        return middle if not value else mixed(middle, colours[0] if value < 0 else colours[-1], LEAST_TINT + (1 - LEAST_TINT) * min(1, abs(float(value)) / reach))
+    return shade
+
+
 def spec(plan, frame, canvas):
     style, box = canvas.style, frame.attrs["box"]
     land = {"type": "geoshape", "fill": style["faint_colour"], "stroke": style["card_background"], "strokeWidth": 0.6, "clip": True}
@@ -339,7 +363,7 @@ def spec(plan, frame, canvas):
                    "encoding": {"fill": {"field": "properties.fill", "type": "nominal", "scale": None}}}]
         return {"width": canvas.width, "height": canvas.height, "projection": _projection(box), "layer": layers}
     count = len(frame)
-    dot = {"type": "circle", "opacity": 0.75 if count <= 300 else 0.5, "size": 46 if count <= 300 else 22 if count <= 1200 else 12,
+    dot = {"type": "circle", "opacity": 0.75 if count <= 300 else 0.5, "size": _one_size(frame),
            "stroke": style["card_background"], "strokeWidth": 0.5, "clip": True}
     encoding = {"longitude": {"field": "lon", "type": "quantitative"}, "latitude": {"field": "lat", "type": "quantitative"}}
     groups = frame.attrs["groups"]
@@ -347,6 +371,17 @@ def spec(plan, frame, canvas):
         colours = group_colours(groups, style, None, fixed=canvas.colours)
         encoding["color"] = {"field": "group", "type": "nominal", "scale": {"domain": list(colours), "range": list(colours.values())}, "legend": None}
         canvas.key = [(g, colours[g], "circle") for g in groups]
+    elif "signed" in frame:
+        shade = _two_sided(frame, style)
+        frame = frame.assign(fill=[shade(value) for value in frame["signed"]])
+        frame = frame.sort_values("signed", key=abs, kind="stable")                  # the strongest colours on top
+        encoding["color"] = {"field": "fill", "type": "nominal", "scale": None, "legend": None}
+        dot.update(opacity=0.95, stroke=style["muted_colour"])                       # an edge, so a pale dot near zero is still seen
+        ends = sorted({float(frame["signed"].min()), 0.0, float(frame["signed"].max())})
+        nought = language.plain(canvas.fmt.text(0.0))
+        near = ("أقل من 0", "أكثر من 0") if canvas.lang == "ar" else ("below 0", "above 0")          # an end that rounds to 0 is not written as a second 0
+        canvas.key = [(near[value > 0] if value and language.plain(canvas.fmt.text(value)).lstrip("-\u2212") == nought else language.plain(canvas.fmt.text(value)),
+                       shade(value), "circle") for value in ends]
     else:
         dot["color"] = style.get("single_colour") or style["highlight_colour"]
     if "size" in frame:
@@ -355,7 +390,7 @@ def spec(plan, frame, canvas):
                             "scale": {"domain": [0, float(frame["size"].max()) or 1], "range": [0, biggest], "zero": True}}
         dot["opacity"] = 0.55
         frame = frame.sort_values("size", ascending=False, kind="stable")            # small dots on top of large ones
-    rows = frame[[c for c in ("lon", "lat", "size", "group") if c in frame]].to_dict("records")
+    rows = frame[[c for c in ("lon", "lat", "size", "group", "signed", "fill") if c in frame]].to_dict("records")
     layers = [{"data": {"values": _backdrop(box, style)}, "mark": land}, {"data": {"values": rows}, "mark": dot, "encoding": encoding}]
     widest = encoding["size"]["scale"]["range"][1] if "size" in encoding else dot["size"]      # a dot's size is its area
     margin = round(widest ** 0.5 / 2 + dot["strokeWidth"] + 1, 1)
@@ -405,7 +440,7 @@ def _placed(frame, canvas):
     """({row: (dx, dy, align)} for the names that fit, [the names that do not]). The largest dot is named first. A name
     goes above, below, beside or at a corner of its own dot, where it touches no other name and no other dot: a name over the
     wrong dot is worse than no name."""
-    size, widest = canvas.style.px("axis_label_size"), max(90, min(canvas.width, canvas.height) ** 2 / 220) if "size" in frame else 46
+    size, widest = canvas.style.px("axis_label_size"), max(90, min(canvas.width, canvas.height) ** 2 / 220) if "size" in frame else _one_size(frame)
     where = _on_picture(frame.attrs["box"], canvas, max(widest ** 0.5 / 2 + 1.5, 2 * size))
     highest = (float(frame["size"].max()) or 1) if "size" in frame else 1
     dots = {}

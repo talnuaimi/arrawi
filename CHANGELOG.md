@@ -55,7 +55,9 @@ Fixed
   a number in the title is no leave to give it another currency, and "the price in GBP was 70" is read as GBP 70.
 - The line "Review the chart" stays until the new words tell of the number the chart shows.
 - A number you typed is kept through every translation, not only the first.
-- A map that shades countries because its cities cannot be drawn says so, and so does a pie of averages or rates.
+- A map of cities with numbers below zero shows them by colour, one below zero and another above. A map that shades countries
+  because none of its cities is found says so.
+- A pie of averages, rates or counts of different things is refused, with a bar chart suggested: they are not parts of a whole.
 - A long result whose kept rows are all empty in a number column still gets its totals from every row.
 - A currency changed by hand in a card's words is checked again.
 - A file that cannot be written (no permission, a full disk, a name that is too long) is said in one sentence.

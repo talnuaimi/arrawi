@@ -362,7 +362,10 @@ Arrawi takes a column for cities or countries when its name or its `dataType` in
 the cities; `y="country"` shades the countries instead. Look at the map before you share it: a small town that is not in the list
 can share its name with a city elsewhere that is.
 
-On all three, `value=` is the number to show. On the dots, `breakdown=` gives the colour. A name that is not found is said under
+On all three, `value=` is the number to show. On the dots, size shows the number and `breakdown=` gives the colour. When some
+numbers are below zero, every dot has one size and colour shows the number: one colour below zero, another above, paler near zero
+(`colours=["teal", "white", "orange"]` or the style's `diverging_colours` changes them), and `breakdown=` cannot be used.
+When none of the cities is found but the result has their countries, the countries are shaded instead, with a note. A name that is not found is said under
 the map. The outline of countries and the list of cities come with Arrawi (`arrawi/charts/world.json` and `cities.json`, made with
 Natural Earth, public domain), so a map needs no connection. It is an outline, not a street map.
 A city Arrawi does not have, or another name for one, can be added in `arrawi/words.yaml`.

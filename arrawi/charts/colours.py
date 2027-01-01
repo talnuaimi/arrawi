@@ -82,7 +82,8 @@ def chosen_style(style, plan, fixed=None):
 
     colour=            one colour for the bars, the line or the points (with a highlight: for everything not highlighted)
     highlight_colour=  the colour of what highlight= picks
-    colours=           {name: colour}, or a list that takes the place of the palette (on a heatmap: light to dark)
+    colours=           {name: colour}, or a list that takes the place of the palette (on a heatmap: light to dark; on map dots below and
+                       above zero: the lowest, then zero when there are three, then the highest)
     """
     values = dict(style)
     names = dict(colour_choice(fixed)) if isinstance(fixed, dict) and fixed else {}
@@ -101,6 +102,7 @@ def chosen_style(style, plan, fixed=None):
             values["palette"], values["breakdown_colours"], values["own_palette"] = chosen, "palette", chosen + rest
             if len(chosen) >= 2:
                 values["heatmap_colours"] = chosen
+                values["diverging_colours"] = chosen
     values["highlight_text_colour"] = readable(values["highlight_text_colour"], values["card_background"])
     return type(style)(values, getattr(style, "messages", ())), names or None
 

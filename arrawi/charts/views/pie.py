@@ -9,7 +9,7 @@ import pandas as pd
 from .. import language
 from ..colours import fixed_colour, group_colours, ink_on
 from ..language import NumberFormat
-from ..plan import ChartProblem
+from ..plan import ChartProblem, DoesNotAddUp
 from .common import apply_sort, categories, check_highlight, check_unique, need_kind, numbers, rest_name
 
 NAMES = ["pie"]
@@ -40,6 +40,10 @@ def prepare(plan, table, kinds, canvas):
         raise ChartProblem("a pie shows parts of one whole, so every part must be zero or more, and some are below zero. Use a bar chart.")
     if frame["value"].sum() <= 0:
         raise ChartProblem("the slices add up to zero, so there is no whole to divide. Use a bar chart.")
+    from ..choose import not_parts
+    if not_parts(plan.y, canvas.documentation):
+        raise DoesNotAddUp(f"a pie shows parts of one whole, and {plan.y!r} is an average, a middle or highest value, a rate or a count of different things: "
+                           "those do not add up to a whole. Use a bar chart.")
     totals = dict(zip(frame["cat"], frame["value"]))
     names = list(frame["cat"])
     rest_called = None
@@ -49,10 +53,6 @@ def prepare(plan, table, kinds, canvas):
     if len(order) > most:
         if "other" in plan.given and not plan.other:
             raise ChartProblem(f"a pie with {len(order)} slices hides the small ones. Use other=True to add them up into one slice, or a bar chart.")
-        entry = (canvas.documentation or {}).get(plan.y)
-        if isinstance(entry, dict) and entry.get("adds_up") is False:
-            raise ChartProblem(f"a pie with {len(order)} slices adds the small ones together, and {plan.y!r} is an average, a middle or highest value, a "
-                               "rate or a count of different things: those do not add up. Use a bar chart.")
         keep = max(1, most - 1) if plan.top is None else most
         biggest = (wanted + [n for n in sorted(names, key=lambda n: -totals[n]) if n not in wanted])[:max(keep, len(wanted))]   # a highlighted slice is always kept
         rest = frame[~frame["cat"].isin(biggest)]
@@ -60,11 +60,6 @@ def prepare(plan, table, kinds, canvas):
         frame = pd.concat([frame[frame["cat"].isin(biggest)], pd.DataFrame({"cat": [other], "value": [rest["value"].sum()]})], ignore_index=True)
         order = [n for n in order if n in biggest] + [other]
         plan.notes.append(f"{language.plain(other)}: {len(rest)} " + ("smaller slices added together." if canvas.lang != "ar" else "شرائح أصغر مجموعة معًا."))
-    from ..choose import not_parts
-    if not_parts(plan.y, canvas.documentation):
-        plan.notes.append(f"Check this pie: {language.plain(str(plan.y))} looks like an average, a rate or a count of different things, and those are not parts of a whole. "
-                          "A bar chart compares them." if canvas.lang != "ar" else
-                          f"راجع هذا الرسم: {language.plain(str(plan.y))} متوسط أو معدل أو عدد لقيم مختلفة، وليست هذه أجزاء من كل. الأعمدة أنسب للمقارنة.")
     total = frame["value"].sum()
     frame["share"] = frame["value"] / total * 100
     canvas.fmt = NumberFormat(frame["share"], canvas.lang, "{}%", 0 if plan.decimals is None else plan.decimals, short=False)

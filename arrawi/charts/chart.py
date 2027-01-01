@@ -1,4 +1,5 @@
 """draw() and the Chart: a result table, its plan, and the picture drawn from them."""
+import dataclasses
 import html
 import json
 import math
@@ -14,7 +15,7 @@ from .columns import clean_dates, column_types, looks_like_years
 from .direction import Direction
 from .layout import card_size, chart_space
 from .saved import documentation_of, table_from_saved, table_to_saved
-from .plan import ACCEPTS, ROLES, ChartProblem, Plan, chart_name, check_fits, check_option_names, one_column_each
+from .plan import ACCEPTS, ROLES, ChartProblem, DoesNotAddUp, Plan, chart_name, check_fits, check_option_names, one_column_each
 from .style import Style, read_style
 from .views import VIEWS
 from .views.common import Canvas, config
@@ -229,7 +230,10 @@ class Chart:
         plan, background = self.plan, self.style["card_background"]
         chosen = [plan.colour, plan.highlight_colour]
         for given in (plan.colours, self.colours):
-            chosen += list(given.values()) if isinstance(given, dict) else list(given) if isinstance(given, (list, tuple)) else []
+            listed = list(given) if isinstance(given, (list, tuple)) else []
+            if plan.chart_type == "map" and len(listed) > 2 and len(listed) % 2:
+                del listed[len(listed) // 2]                # the colour of zero is meant to be pale, and the dot has an edge
+            chosen += list(given.values()) if isinstance(given, dict) else listed
         said = set()
         for colour in chosen:
             if colour is None or str(colour) in said:
@@ -550,12 +554,34 @@ class Chart:
         for name in ("title", "subtitle"):
             if saved.get(name) is not None and not isinstance(saved[name], str):
                 raise ChartProblem(f"{path} is not a saved chart: its {name} should be text.")
-        chart = cls(table, Plan.from_dict(saved["plan"]), kinds=saved_kinds(saved.get("kinds"), table),
-                   documentation=saved.get("documentation") or None, style=style,
-                   title=saved.get("title") or "", subtitle=saved.get("subtitle") or "", colours=saved.get("colours"))
+        chart = cls.from_saved(table, Plan.from_dict(saved["plan"]), kinds=saved_kinds(saved.get("kinds"), table),
+                               documentation=saved.get("documentation") or None, style=style,
+                               title=saved.get("title") or "", subtitle=saved.get("subtitle") or "", colours=saved.get("colours"))
         if isinstance(saved.get("review"), list) and saved["review"]:      # the words it shows came with review lines
             chart.words_of = Reviewed(saved["review"], f'"{chart.title}"' if chart.title else "this chart")
         return chart
+
+    @classmethod
+    def from_saved(cls, table, plan, **given):
+        """The chart of a saved plan. An earlier Arrawi drew averages and rates as a pie, or added them into "Other". That is
+        refused now, but the file still opens: the same numbers as bars, each on its own, with a note."""
+        try:
+            return cls(table, plan, **given)
+        except DoesNotAddUp:
+            if plan.chart_type == "pie":
+                said, said_ar = "as a pie, now bars", "كرسم دائري، وهو الآن أعمدة"
+                plan = dataclasses.replace(plan, chart_type="bar", x=plan.y, y=plan.x, other=False, donut=False, top=None, labels=None,
+                                           given=[name for name in plan.given if name in ("sort", "ascending", "highlight", "unit", "decimals")])
+            else:
+                said, said_ar = 'with an "Other" bar, now without it', "مع عمود «أخرى»، وهو الآن من دونه"
+                plan = dataclasses.replace(plan, other=False, given=[name for name in plan.given if name != "other"])
+            try:
+                chart = cls(table, plan, **given)
+            except ChartProblem:                            # an option of the pie that bars cannot take (a highlighted date)
+                chart = cls(table, dataclasses.replace(plan, highlight=None, sort=None, ascending=None, given=[name for name in plan.given if name in ("unit", "decimals")]), **given)
+            chart.plan.notes.insert(0, f"Saved by an earlier Arrawi {said}: these numbers do not add up to a whole." if plan.lang != "ar"
+                                    else language.shown(f"حُفظ سابقًا {said_ar}: هذه الأرقام لا تُجمع في كل واحد."))
+            return chart
 
     def debug_dump(self, folder):
         """Save the table, plan, specification and picture in one folder, to send when a chart looks wrong."""

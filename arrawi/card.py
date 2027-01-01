@@ -613,7 +613,7 @@ class Card:
                 plan = Plan.from_dict(saved["chart"])
             except ChartProblem as problem:
                 raise ArrawiProblem(f"{path} is not a saved card: {problem}") from problem
-            card.chart = Chart(card_chart.shown_frame(card), plan, kinds=saved_kinds(saved.get("chart_kinds"), card.result),
+            card.chart = Chart.from_saved(card_chart.shown_frame(card), plan, kinds=saved_kinds(saved.get("chart_kinds"), card.result),
                                documentation=documentation, title=card.title,
                                subtitle=f"{card.subtitle} {markup.plain(card.text)}", style=read_style(**(saved.get("chart_style") or {})),
                                colours=saved.get("chart_colours") or None)

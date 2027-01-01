@@ -91,6 +91,10 @@ class ChartProblem(ArrawiProblem):
     """Something about a chart that you can fix, said in one plain sentence."""
 
 
+class DoesNotAddUp(ChartProblem):
+    """The chart adds numbers that do not add up: averages, rates, counts of different things."""
+
+
 # What a value read from a saved plan may be, for each kind of part the plan has (see Plan.from_dict)
 _HOLDS = {str: (str,), bool: (bool,), int: (int,), float: (int, float), list: (list,), tuple: (list, tuple), object: (object,)}
 

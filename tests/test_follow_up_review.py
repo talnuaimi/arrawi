@@ -41,12 +41,38 @@ def test_other_never_adds_rates_that_went_through_a_filter():
 
 def test_a_pie_of_averages():
     card = ask(dict(area=list("AAAB"), rent=[100, 100, 100, 300]), "SELECT area, AVG(rent) AS mean_rent FROM d GROUP BY area", chart="bar")
-    try:
-        pie = card.redraw(chart_type="pie")
-    except ChartProblem:
-        return
-    notice = " ".join([pie.review(), *map(str, pie.chart.plan.notes)]).lower()
-    assert pie.chart.plan.chart_type != "pie" or any(word in notice for word in ("average", "mean", "parts of a whole"))
+    with pytest.raises(ChartProblem, match="Use a bar chart"):
+        card.redraw(chart_type="pie")
+    asked = ask(dict(area=list("AAAB"), rent=[100, 100, 100, 300]), "SELECT area, AVG(rent) AS mean_rent FROM d GROUP BY area", chart="pie")
+    assert asked.chart.plan.chart_type != "pie" and any("does not fit" in note for note in asked.chart.plan.notes)
+
+
+@pytest.mark.parametrize("earlier", ["pie", "other"])
+def test_a_chart_saved_before_it_was_refused_still_opens(tmp_path, monkeypatch, earlier):
+    """An earlier Arrawi drew averages as a pie, and added them into "Other". The file opens, as bars, and says so."""
+    from arrawi.charts import Chart, choose
+    from arrawi.charts.views import bars
+    card = ask(dict(area=list("ABCD"), rent=[100, 300, 200, 50]), "SELECT area, AVG(rent) AS mean_rent FROM d GROUP BY area", chart="bar")
+    with monkeypatch.context() as before:
+        before.setattr(choose, "not_parts", lambda *a: False)
+        before.setattr(bars, "check_other_is_honest", lambda *a: None)
+        old = card.redraw(chart_type="pie") if earlier == "pie" else card.redraw(top=2, other=True)
+        old.save(tmp_path / "card.json")
+        old.chart.save(tmp_path / "chart.json")
+    loaded = arrawi.Card.load(tmp_path / "card.json")
+    for chart in (loaded.chart, Chart.load(tmp_path / "chart.json"), loaded.redraw(decimals=1).chart):
+        assert chart.plan.chart_type == "bar" and not chart.plan.other and (chart.plan.x, chart.plan.y) == ("mean_rent", "area")
+    for chart in (loaded.chart, Chart.load(tmp_path / "chart.json")):
+        assert any("earlier Arrawi" in note for note in chart.plan.notes)
+
+
+def test_a_saved_pie_with_a_highlight_bars_cannot_take_still_opens(tmp_path, monkeypatch):
+    from arrawi.charts import Chart, choose, draw
+    frame = pd.DataFrame(dict(month=pd.date_range("2024-01-01", periods=5, freq="MS"), avg_rent=[1, 2, 3, 4, 5]))
+    with monkeypatch.context() as before:
+        before.setattr(choose, "not_parts", lambda *a: False)
+        draw(frame, "pie", highlight="Jan 2024").save(tmp_path / "chart.json")
+    assert Chart.load(tmp_path / "chart.json").plan.chart_type == "bar"
 
 
 def test_a_pie_of_totals_still_works():
@@ -56,10 +82,10 @@ def test_a_pie_of_totals_still_works():
 
 
 def test_a_map_of_cities_drawn_as_countries_says_so():
-    card = ask(dict(city=["Dubai", "Doha"], country=["UAE", "Qatar"], growth=[-4, 5]), "SELECT city, country, growth FROM d",
+    card = ask(dict(city=["Deira", "Karama"], country=["UAE", "Qatar"], growth=[4, 5]), "SELECT city, country, growth FROM d",
                question="Map growth by city.", chart="map")
     notice = " ".join([card.review(), *map(str, card.chart.plan.notes)]).lower()
-    assert card.chart.plan.chart_type != "map" or card.chart.plan.y != "country" or "cit" in notice
+    assert card.chart.plan.chart_type == "map" and card.chart.plan.y == "country" and "not cities" in notice
 
 
 def test_a_sparse_result_gets_a_whole_result_summary():
@@ -163,7 +189,7 @@ def test_your_words_can_be_smoothed_after_a_translation():
 
 
 def test_the_note_about_countries_stays_after_another_change():
-    card = ask(dict(city=["Dubai", "Doha"], country=["UAE", "Qatar"], growth=[-4, 5]), "SELECT city, country, growth FROM d", chart="map")
+    card = ask(dict(city=["Deira", "Karama"], country=["UAE", "Qatar"], growth=[-4, 5]), "SELECT city, country, growth FROM d", chart="map")
     assert any("not cities" in note for note in card.redraw(decimals=1).chart.plan.notes)
     assert not any("not cities" in note for note in card.redraw(y="country").chart.plan.notes)
 
