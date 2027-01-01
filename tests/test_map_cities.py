@@ -89,25 +89,16 @@ GROWTH = pd.DataFrame({"country": ["Oman", "Qatar", "UAE", "Egypt"], "city": ["M
 
 
 @pytest.mark.parametrize("roles", [{}, {"y": "city"}, {"x": "lon", "y": "lat"}])
-def test_numbers_below_zero_are_shown_by_colour(roles):
+def test_numbers_below_zero_have_a_size_and_a_colour(roles):
     frame = GROWTH if "x" in roles else GROWTH.drop(columns=["lon", "lat"])
     chart = draw(frame, "map", value="growth", **roles)
-    mark = chart.specification["layer"][1]
-    fill = {row["signed"]: row["fill"] for row in mark["data"]["values"]}
-    assert chart.plan.y == roles.get("y", "city") and len(fill) == 4 and "size" not in mark["encoding"]
-    red = {value: int(colour[1:3], 16) - int(colour[5:7], 16) for value, colour in fill.items()}        # more red than blue, or less
-    assert red[-4] < red[-0.1] < 0 <= red[0] < red[5]
-    assert [name for name, *_ in chart.key] == ["-4.0", "0.0", "5.0"] and [colour for _, colour, _ in chart.key] == [fill[-4], fill[0], fill[5]]
-    assert any("Dot colour: growth, from -4.0 to 5.0" in note for note in chart.notes) and not any("Countries" in note for note in chart.notes)
-
-
-def test_the_same_step_from_zero_is_as_strong_on_either_side():
-    from arrawi.charts.colours import mixed
-    frame = pd.DataFrame({"city": ["Doha", "Dubai", "Cairo"], "growth": [10, -5, 5]})
-    rows = draw(frame, "map", colours=["#0000FF", "#FFFFFF", "#FF0000"]).specification["layer"][1]["data"]["values"]
-    fill = {row["signed"]: row["fill"].upper() for row in rows}
-    share = {value: mixed("#FFFFFF", end, 0.625).upper() for value, end in ((-5, "#0000FF"), (5, "#FF0000"))}
-    assert fill == {10: "#FF0000", **share}
+    rows = {row["signed"]: row for row in chart.specification["layer"][1]["data"]["values"]}
+    below, zero, above = "#0072B2", "#F4F1EC", "#C63131"
+    assert chart.plan.y == roles.get("y", "city") and {value: row["fill"] for value, row in rows.items()} == {-4: below, -0.1: below, 0: zero, 5: above}
+    assert rows[-4]["area"] / rows[5]["area"] == pytest.approx(4 / 5) and 0 < rows[0]["area"] <= rows[-0.1]["area"] < rows[-4]["area"]      # the area ignores the sign
+    assert chart.key == [("Below zero, down to -4.0", below, "circle"), ("Zero", zero, "circle"), ("Above zero, up to 5.0", above, "circle")]
+    said = " ".join(chart.notes)
+    assert "Dot size: growth, how far it is from zero" in said and "Dot colour: below zero or above" in said and "Countries" not in said
 
 
 @pytest.mark.parametrize("given", [dict(colours=["teal", "orange", "green", "purple"]), dict(style={"diverging_colours": ["#00AA00"]}), dict(colours=["teal", "white", "orange"])])
@@ -126,19 +117,19 @@ def test_the_lowest_and_highest_are_drawn_when_only_some_dots_are():
     frame.loc[5, "v"] = -9
     chart = draw(frame, "map")
     rows = chart.specification["layer"][1]["data"]["values"]
-    assert len(rows) == 1000 and min(row["signed"] for row in rows) == -9 and chart.key[0][0].startswith("-9")
+    assert len(rows) == 1000 and min(row["signed"] for row in rows) == -9 and "-9" in chart.key[0][0]
     frame["v"] = -1
     assert len(draw(frame, "map").specification["layer"][1]["data"]["values"]) == 1000
 
 
 def test_an_end_that_rounds_to_zero_is_not_a_second_zero():
     chart = draw(pd.DataFrame({"city": ["Dubai", "Doha"], "growth": [-0.3, 40.2]}), "map", decimals=0)
-    assert [name for name, *_ in chart.key] == ["below 0", "0", "40"]
+    assert [name for name, *_ in chart.key] == ["Below zero", "Above zero, up to 40"]
 
 
 def test_every_number_below_zero():
     chart = draw(pd.DataFrame({"city": ["Doha", "Dubai"], "growth": [-2, -5]}), "map")
-    assert [name for name, *_ in chart.key] == ["-5", "-2", "0"]
+    assert [name for name, *_ in chart.key] == ["Below zero, down to -5"]
 
 
 def test_numbers_of_zero_or_more_still_have_sizes():

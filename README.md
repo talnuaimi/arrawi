@@ -363,7 +363,7 @@ the cities; `y="country"` shades the countries instead. Look at the map before y
 can share its name with a city elsewhere that is.
 
 On all three, `value=` is the number to show. On the dots, size shows the number and `breakdown=` gives the colour. When some
-numbers are below zero, every dot has one size and colour shows the number: one colour below zero, another above, paler near zero
+numbers are below zero, size shows how far the number is from zero, whatever its sign, and colour shows the side: one below zero, another above
 (`colours=["teal", "white", "orange"]` or the style's `diverging_colours` changes them), and `breakdown=` cannot be used.
 When none of the cities is found but the result has their countries, the countries are shaded instead, with a note. A name that is not found is said under
 the map. The outline of countries and the list of cities come with Arrawi (`arrawi/charts/world.json` and `cities.json`, made with
