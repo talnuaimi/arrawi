@@ -364,9 +364,14 @@ def ranks(sql, columns):
         chosen = sqlglot.parse_one(str(sql or "").strip().rstrip(";"), read="duckdb").expressions
     except Exception:
         return []
-    kinds = tuple(kind for kind in (getattr(exp, name, None) for name in _PLACES) if kind)
-    return [name for name, part in zip(columns, chosen) if isinstance(_bare(part.unalias()), exp.Window) and isinstance(_bare(part.unalias()).this, kinds)] \
-        if len(chosen) == len(columns) else []
+    found = [_bare(part.unalias()) for part in chosen]
+    return [name for name, part in zip(columns, found) if isinstance(part, exp.Window) and _is_a_place(part.this)] if len(chosen) == len(columns) else []
+
+
+def _is_a_place(function):
+    """RANK() and its like, also for a reader that has no class of its own for them."""
+    name = str(function.this) if isinstance(function, exp.Anonymous) else type(function).__name__
+    return name.replace("_", "").lower() in {place.lower() for place in _PLACES}
 
 
 def compared_with(sql, columns):
@@ -497,7 +502,7 @@ def _times(expression, node, sizes):
         chosen = getattr(expression.this, "selects", [])
         inner = [step for step in node.downstream if len(chosen) == 1 and step.expression.unalias().sql() == chosen[0].unalias().sql()]
         return _times_of(inner[0], sizes) if inner else _unread(expression, node, sizes)
-    if isinstance(expression, _HAS_NO_SCALE) or isinstance(expression, exp.Window) and isinstance(expression.this, _HAS_NO_SCALE):
+    if isinstance(expression, _HAS_NO_SCALE) or isinstance(expression, exp.Window) and (isinstance(expression.this, _HAS_NO_SCALE) or _is_a_place(expression.this)):
         return 1.0
     if isinstance(expression, _KEEPS_ITS_SCALE) or type(expression).__name__ == "Nullif":
         inner = expression.this
