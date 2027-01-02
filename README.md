@@ -354,7 +354,8 @@ scatter, bubble, pie (donut=True), interval, histogram, heatmap (labels=True pri
 - **Cities**, one dot for each, found by name in English or Arabic. Arrawi knows about 7,300 larger cities. When two cities have
   one name the larger is drawn and a note says which; a column of countries, or "London, Canada", settles it. A city's name is
   left off, with a note, when it has no room beside its dot.
-- **Countries** shaded by a number, from names in English or Arabic, or two-letter or three-letter codes.
+- **Countries** shaded by a number, from names in English or Arabic, or two-letter or three-letter codes. When some numbers are
+  below zero, one colour is below zero and another above, paler nearer zero, and a country at zero has an outline.
 - **Places** from a longitude and a latitude. Areas inside a city, such as Deira, need these: they are not found by name.
 
 Arrawi takes a column for cities or countries when its name or its `dataType` in the documentation says so (`city`, `town`,

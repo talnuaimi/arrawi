@@ -59,7 +59,7 @@ Fixed
   and closing are checked against each amount's own column.
 - A number you typed is kept through every translation, not only the first, and through a style edit of the translated text.
 - On a map of cities with numbers below zero, a dot's size shows how far the number is from zero, and its colour shows the side: one
-  colour below zero, another above. A map that shades countries because none of its cities is found says so.
+  colour below zero, another above. Shaded countries use the same two colours, paler nearer zero. A map that shades countries because none of its cities is found says so.
 - A pie of averages, rates or counts of different things is refused, with a bar chart suggested: they are not parts of a whole. What the
   query does decides, not the name. Percentages that do not come to 100% together are not a whole either.
 - A long result whose kept rows are all empty in a number column still gets its totals from every row.

@@ -16,7 +16,7 @@ import pandas as pd
 from .. import language
 from ... import words
 from ...kinds import of_values
-from ..colours import at_value, group_colours
+from ..colours import at_value, group_colours, mixed
 from ..language import NumberFormat
 from ..places import cities, countries_of, country_name, find_city, share_found, world
 from ..layout import most_point_labels
@@ -30,6 +30,7 @@ WHOLE_WORLD_FROM = (140, 90)   # a box wider or taller than this many degrees is
 EDGE_STEPS = 12                 # the edge of the part of the world shown is followed in this many steps a side
 CITY_SPAN = 4                 # degrees: a map of cities shows at least this much around them, so the coast and borders place them
 LEAST_AREA = 24               # the smallest bubble when the number goes below zero, so a zero is still seen
+LEAST_TINT = 0.25             # how much of its colour the country nearest zero has, when the numbers go below zero
 ROUGH_BELOW = 3               # degrees: closer in than this, the outline of countries is too rough to trust for detail
 
 
@@ -252,6 +253,9 @@ def _countries(plan, table, kinds, canvas):
         plan.notes.append(f"No number, so not shaded ({len(empty)}): {shown}." if canvas.lang != "ar"
                           else language.shown(f"بلا رقم، فلم تُلوَّن ({len(empty)}): {shown}."))
     canvas.fmt = NumberFormat(frame["value"], canvas.lang, plan.unit, plan.decimals, canvas.short, canvas.style.thousands_letter)
+    if (frame["value"] < 0).any():
+        plan.notes.append(f"Shaded by {plan.value}: one colour below zero, another above, paler nearer zero." if canvas.lang != "ar"
+                          else language.shown(f"اللون حسب {plan.value}: لون لما دون الصفر ولون لما فوقه، والأفتح أقرب إلى الصفر."))
     boxes = [_box(f["geometry"]) for f in features if f["id"] in set(frame["id"])]
     box = (min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes))
     wide = box[2] - box[0] > WHOLE_WORLD_FROM[0] or box[3] - box[1] > WHOLE_WORLD_FROM[1]      # most of the world: draw the whole of it
@@ -322,6 +326,17 @@ def _side_colours(style):
     return colours[0], colours[len(colours) // 2] if len(colours) % 2 else usual[1], colours[-1]        # an even list has no middle of its own
 
 
+def _two_sided(values, style):
+    """A function from a number to its shade: one colour below zero, another above, and the same step from zero is as
+    strong on either side. A number just off zero already has some of its colour, so its side can be seen."""
+    below, zero, above = _side_colours(style)
+    reach = max(abs(value) for value in values)
+
+    def shade(value):
+        return zero if not value else mixed(zero, below if value < 0 else above, LEAST_TINT + (1 - LEAST_TINT) * abs(value) / reach)
+    return shade
+
+
 def _side_key(frame, canvas, colours):
     """The colour key of numbers on both sides of zero: each side there is, with how far it goes."""
     low, high = float(frame["signed"].min()), float(frame["signed"].max())
@@ -345,7 +360,9 @@ def spec(plan, frame, canvas):
         low, high = min(values.values()), max(values.values())
         colours = list(style["heatmap_colours"])
         steps = len(colours) - 1
-        if high > low and steps:
+        if low < 0:
+            shade = _two_sided(values.values(), style)
+        elif high > low and steps:
             stops = [low + (high - low) * i / steps for i in range(steps + 1)]
 
             def shade(value):
@@ -358,13 +375,20 @@ def spec(plan, frame, canvas):
         for feature in backdrop:
             value = feature["properties"]["value"]
             feature["properties"]["fill"] = shade(value) if value is not None else style["faint_colour"]
+            feature["properties"]["line"] = style["muted_colour"] if low < 0 and value == 0 else style["card_background"]      # zero is as pale as land with no data
+        backdrop.sort(key=lambda feature: feature["properties"]["line"] == style["muted_colour"])      # no neighbour is drawn over the edge
         ends = [low] if high == low else [low, high]        # the key is made with the same rule as the shading, so they agree
-        if high > low and not steps:
+        if low < 0:
+            nought, near = language.plain(canvas.fmt.text(0.0)), ("أقل من 0", "أكثر من 0") if canvas.lang == "ar" else ("below 0", "above 0")
+            named = [(value, language.plain(canvas.fmt.text(value))) for value in sorted({low, 0.0, high})]
+            canvas.key = [(near[value > 0] if value and text.lstrip("-\u2212") == nought else text, shade(value), "square") for value, text in named]
+        elif high > low and not steps:
             canvas.key = [(f"{language.plain(canvas.fmt.text(low))} {canvas.words['to']} {language.plain(canvas.fmt.text(high))}", shade(low), "square")]
         else:
             canvas.key = [(language.plain(canvas.fmt.text(value)), shade(value), "square") for value in ends]
         layers = [{"data": {"values": backdrop}, "mark": {**land, "fill": None},
-                   "encoding": {"fill": {"field": "properties.fill", "type": "nominal", "scale": None}}}]
+                   "encoding": {"fill": {"field": "properties.fill", "type": "nominal", "scale": None},
+                                "stroke": {"field": "properties.line", "type": "nominal", "scale": None}}}]
         return {"width": canvas.width, "height": canvas.height, "projection": _projection(box), "layer": layers}
     count = len(frame)
     dot = {"type": "circle", "opacity": 0.75 if count <= 300 else 0.5, "size": 46 if count <= 300 else 22 if count <= 1200 else 12,

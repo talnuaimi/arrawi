@@ -296,3 +296,26 @@ def test_tables_put_together_keep_every_city():
 def test_only_a_number_is_taken_for_the_size(roles):
     frame = pd.DataFrame({"city": ["Dubai", "Doha"], "shop": ["a", "b"], "country": ["UAE", "Qatar"], "lon": [55.3, 51.5], "sales": [5, 3]})
     assert draw(frame, "map", **roles).plan.value == "sales"
+
+
+def shades(chart):
+    return {f["properties"]["id"]: f["properties"] for f in chart.specification["layer"][0]["data"]["values"]}
+
+
+@pytest.mark.parametrize("lang", ["en", "ar"])
+def test_countries_below_zero_have_a_colour_of_their_own(lang):
+    frame = pd.DataFrame({"country": ["Saudi Arabia", "Qatar", "Iran", "Oman", "UAE"], "growth": [-15, -1, 0, 3, 12]})
+    chart = draw(frame, "map", lang=lang)
+    of = shades(chart)
+    red = {name: int(of[name]["fill"][1:3], 16) - int(of[name]["fill"][5:7], 16) for name in of}              # more red than blue, or less
+    assert red["SAU"] < red["QAT"] < 0 < red["IRN"] < red["OMN"] < red["ARE"]
+    assert [name for name, *_ in chart.key] == ["-15", "0", "12"] and [colour for _, colour, _ in chart.key] == [of[c]["fill"] for c in ("SAU", "IRN", "ARE")]
+    assert of["IRN"]["line"] != of["SAU"]["line"] == of["IRQ"]["line"] and chart.specification["layer"][0]["data"]["values"][-1]["properties"]["id"] == "IRN"
+    assert any("growth" in note for note in chart.notes)
+
+
+def test_countries_all_below_zero_and_none_below_zero():
+    frame = pd.DataFrame({"country": ["Oman", "Qatar"], "growth": [-2, -5]})
+    assert [name for name, *_ in draw(frame, "map").key] == ["-5", "-2", "0"]
+    chart = draw(frame.assign(growth=[0, 5]), "map")
+    assert [name for name, *_ in chart.key] == ["0", "5"] and shades(chart)["OMN"]["line"] == shades(chart)["QAT"]["line"] and not chart.notes

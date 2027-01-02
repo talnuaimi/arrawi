@@ -31,7 +31,7 @@ breakdown_colours: palette              # palette: a small colour-blind-safe set
 palette: ["#0072B2", "#E69F00", "#009E73", "#CC79A7", "#56B4E9", "#D55E00"]   # Okabe-Ito, without yellow and black
 greys: ["#3F4744", "#77807C", "#A9B2AE", "#5B6460", "#929A96", "#BDC4C1"]
 heatmap_colours: ["#FFE6E0", "#FF765D", "#C63131"]   # light, middle, dark
-diverging_colours: ["#0072B2", "#F4F1EC", "#C63131"]   # below zero, zero, above zero (the dots of a map)
+diverging_colours: ["#0072B2", "#F4F1EC", "#C63131"]   # below zero, zero, above zero (on a map)
 
 # Marks
 bar_thickness: 36                       # the thickest a bar may be, in pixels

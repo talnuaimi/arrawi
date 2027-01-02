@@ -82,7 +82,7 @@ def chosen_style(style, plan, fixed=None):
 
     colour=            one colour for the bars, the line or the points (with a highlight: for everything not highlighted)
     highlight_colour=  the colour of what highlight= picks
-    colours=           {name: colour}, or a list that takes the place of the palette (on a heatmap: light to dark; on map dots below and
+    colours=           {name: colour}, or a list that takes the place of the palette (on a heatmap: light to dark; on a map below and
                        above zero: the lowest, then zero when there are three, then the highest)
     """
     values = dict(style)
