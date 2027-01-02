@@ -18,7 +18,8 @@ from .prompts import ANALYST, LANGUAGE_NAMES, WRITER, analyst_form, task_list, w
 from . import words
 from .kinds import for_chart, of_result
 from .lineage import averaging, distinct_values_query
-from .terms import glossary, steady, term_problems
+from .scale import beside_money, mentioned
+from .terms import glossary, place_terms, steady, term_problems
 
 ROWS_TO_WRITER = 60
 LONGEST_CELL = 200
@@ -87,7 +88,8 @@ def write(card):
     total = len(card.result)
     long = total > ROWS_TO_WRITER
     half = ROWS_TO_WRITER // 2                          # a long result: its first and its last rows, so the newest periods
-    shown = (pd.concat([card.result.head(half), card.result.tail(half)]) if long else card.result).copy()   # are never cut
+    full = quantity.in_full(as_sent(card))                # never "212,400" for 212,400 thousand: the numbers are multiplied out first
+    shown = (pd.concat([full.head(half), full.tail(half)]) if long else full).copy()   # are never cut
     for column in shown.columns:                       # one long cell cannot make the model call cost more
         if _is_text(shown[column]):
             shown[column] = shown[column].map(lambda v: clip(v, LONGEST_CELL) if isinstance(v, str) else v)
@@ -105,11 +107,13 @@ def write(card):
                               if whole else " (use these for spread, typical values, lowest and highest):\n") + summary)
     documented = []
     if card.context.get("documentation", True):
+        kept_in = quantity.times_of(as_sent(card))
         described = told(card)["documentation"]            # as the table described them when the result was made
         for column in card.result.columns:
             if described.get(str(column)):
                 source = told(card).get("documented_as", {}).get(str(column))     # the author's words in full, never cut
-                documented.append(f"- {column}{f' ({source})' if source else ''}: {described[str(column)]}")
+                full_now = " (The numbers of the result above are in full already.)" if str(column) in kept_in else ""
+                documented.append(f"- {column}{f' ({source})' if source else ''}: {described[str(column)]}{full_now}")
     seen = as_sent(card)
     message = (f"Question: {card.question}\nAnswer in: {LANGUAGE_NAMES[card.answer_in]}\n\nPlan:\n"
                + "\n".join(f"- {line}" for line in card.outline)
@@ -161,10 +165,30 @@ def tidy(text, card):
     """The model's words made regular by code, before they are checked: no highlight marks, separators in the
     result's numbers (1,865), the known Arabic terms steadied, and no "about" before a number given in full."""
     facts = [card.facts.get(k) for k in ("rows_in_table", "rows_used", "rows_in_result")]
-    text = _with_separators(_unmarked(text), card.result, facts, of_result(card))
+    text = _with_separators(_unmarked(text), quantity.in_full(card), facts, of_result(card))
     if card.answer_in == "ar":
         text = steady(text, english_of(card), terms_of(card))
-    return _without_about(text)
+    return _without_about(one_scale(text))
+
+
+_THOUSANDS_OF = re.compile(r"(?<![\d.,])(\d{1,3}(?:,\d{3})+(?:\.\d+)?)\s?(" + "|".join(
+    re.escape(w) for w in sorted((w for w in words.SCALES if len(w) > 2), key=len, reverse=True)) + r")(?![^\W\d_])", re.I)
+
+
+def one_scale(text):
+    """"212,400 thousand" is 212.4 million: a number of a thousand or more with a scale word is written in the next one."""
+    def better(match):
+        value = float(match.group(1).replace(",", "")) * words.SCALES[match.group(2).lower()]
+        steps = [(size, names) for size, names in words.SCALE_WORDS.items() if size <= value]
+        if not steps or value >= 1e15:
+            return match.group(0)
+        size, names = max(steps)
+        written = f"{value / size:,.3f}".rstrip("0").rstrip(".")
+        if abs(float(written.replace(",", "")) * size - value) > 1e-9 * value:
+            written = f"{value / size:,.1f}" if size < 1e6 else written      # 1,234,567 thousand: 1.235 billion
+        word = names["ar" if re.search("[\u0621-\u064A]", match.group(2)) else "en"]
+        return f"{written} {word.title() if match.group(2)[0].isupper() else word}"
+    return _THOUSANDS_OF.sub(better, text) if text else text
 
 
 _FULL_NUMBER = (r"(?:(?:" + words.CODE + r")\s?)?(\d{1,3}(?:,\d{3})+|\d{4,})(\.\d+)?(?![\d,]|\.\d|\s?(?:" + words.PERCENT + "|"
@@ -189,8 +213,11 @@ def _without_about(text):
 
 
 def terms_of(card):
-    """The author's own terms for the card's data (Table(terms=...)), or none."""
-    return getattr(getattr(card, "source", None), "terms", None) or []
+    """The author's own terms for the card's data (Table(terms=...)), and the Arabic names of the cities and countries
+    in its result, where the author's terms do not give them."""
+    own = getattr(getattr(card, "source", None), "terms", None) or []
+    given = {str(term["english"]).lower() for term in own}
+    return own + [term for term in place_terms(card) if term["english"].lower() not in given]
 
 
 def english_of(card):
@@ -335,12 +362,26 @@ def missing_numbers(text, card, more=(), more_percent=(), years=True, counts=Tru
             value == card.facts["rows_before_cut"] and not percent
             for part in (text, card.title, card.subtitle, card.text) for _, value, _, percent in numbers_in(part or "")):
         shown = [card.facts.get("rows_kept", len(card.result))]
-    return unsourced_numbers(text, result, extra_numbers(card, counts=counts) + asked + list(more) + shown, counts=asked,
-                             totals=[card.facts.get("rows_in_table"), card.facts.get("rows_used"), _rows_with_data(card)] if counts else [],
-                             percent_columns=percent_columns(card), percent_points=percent_points(card), extra_percent=more_percent,
-                             percent_fractions=percent_fractions(card), years=covered_years(card) if years else (),
-                             exact=names + exact_numbers(card), sample=cut, year_columns=_positions(card, known.get("year_columns")),
-                             codes=_positions(card, known.get("code_columns")))
+    sizes = quantity.times_of(card)
+    given = extra_numbers(card, counts=counts) + asked + list(more) + shown
+    if sizes and card.sql:                                  # WHERE revenue > 200000 of a column in thousands: "above 200 million"
+        given += [int(n) * size for n in re.findall(r"\d{1,9}", card.sql) for size in set(sizes.values())]
+
+    def not_in(result, text):
+        return unsourced_numbers(text, result, given, counts=asked,
+                                 totals=[card.facts.get("rows_in_table"), card.facts.get("rows_used"), _rows_with_data(card)] if counts else [],
+                                 percent_columns=percent_columns(card), percent_points=percent_points(card), extra_percent=more_percent,
+                                 percent_fractions=percent_fractions(card), years=covered_years(card) if years else (),
+                                 exact=names + exact_numbers(card), sample=cut, year_columns=_positions(card, known.get("year_columns")),
+                                 codes=_positions(card, known.get("code_columns")))
+    missing = not_in(result, text)
+    if missing and sizes and kept_in_words(card, text):     # "Revenue in thousands of AED ... Sharjah has 212,400": the scale is said, once
+        missing = [written for written in missing if beside_money(text, written) or not_in(card.result, written)]
+    return missing
+
+
+def kept_in_words(card, text=""):
+    return any(mentioned(markup.plain(str(part or ""))) for part in (text, card.title, card.subtitle, card.text))
 
 
 def _like_a_year(number):
@@ -797,13 +838,20 @@ def _summary_numbers(result, facts=None):
     return numbers
 
 
+def _summary_in_full(card):
+    """The summary with the numbers of a column kept in thousands multiplied out, as in the result the writer sees."""
+    sizes = quantity.times_of(card)
+    return {column: {name: value if name == "count" or value is None else float(f"{float(value) * sizes[str(column)]:.15g}") for name, value in facts.items()}
+            if str(column) in sizes else facts for column, facts in _summary_numbers(card.result, card.facts).items()}
+
+
 def _summary_of(card):
     """The summary of a long result's number columns, for the writer. Of an identifier only how many there are, the
     lowest and the highest: no total and no average of names written in digits."""
     lines = []
     names = {str(card.result.columns[position]) for position in name_positions(card)}
     uncounted = card.facts.get("result_cut") and card.facts.get("whole_result") is None
-    for column, facts in _summary_numbers(card.result, card.facts).items():
+    for column, facts in _summary_in_full(card).items():
         if str(column) in names:
             facts = {name: value for name, value in facts.items() if name in ("count", "lowest", "highest")}
         if uncounted:                                       # the rows kept of a result nobody counted: no count of them
@@ -864,7 +912,7 @@ def extra_numbers(card, counts=True):
                 for value in series.dropna().astype(str).head(5000):
                     extra += [n for n in (int(n) for n in re.findall(r"\d{1,9}", value)) if not _like_a_year(n)]
         if len(card.result) > ROWS_TO_WRITER:
-            for column, facts in _summary_numbers(card.result, card.facts).items():
+            for column, facts in _summary_in_full(card).items():
                 if str(column) not in names:                   # no total or average of identifiers
                     extra += [v if isinstance(v, int) else float(v) for name, v in facts.items() if v is not None and (name != "count" or not uncounted)]
             extra += [card.facts.get("rows_before_cut")] if counts else []
@@ -901,8 +949,8 @@ def _measured(card):
     identifiers, no difference between two of them and no growth from one to the next is a number of the data."""
     names = name_positions(card)
     if not names:
-        return card.result, []
-    result, said = card.result.copy(), []
+        return quantity.in_full(card), []
+    result, said = quantity.in_full(card).copy(), []
     for position in names:
         for value in card.result.iloc[:, position].dropna().head(guard.MOST_ROWS).tolist():
             if isinstance(value, (int, float)) and not isinstance(value, bool) and value == value and float(value).is_integer():
@@ -931,6 +979,20 @@ def _said(written):
     """(value, tolerance) of a percentage as written in the text ("0.3%"), or None for anything else."""
     read = [n for n in numbers_in(written) if n[3]]
     return (read[0][1], read[0][2]) if len(read) == 1 else None
+
+
+def _without_its_scale(card, written):
+    """("times", column, the number in full) for a number that is a cell of a column kept in thousands, said without them."""
+    read = [n for n in numbers_in(written) if not n[3]]
+    sizes = quantity.times_of(card)
+    if len(read) != 1 or not sizes:
+        return None
+    for position, name in enumerate(str(c) for c in card.result.columns):
+        if name in sizes:
+            for cell in pd.to_numeric(card.result.iloc[:, position], errors="coerce").dropna().head(guard.MOST_ROWS):
+                if cell and abs(read[0][1] - float(cell)) <= read[0][2]:
+                    return "times", name, float(f"{float(cell) * sizes[name]:.15g}")
+    return None
 
 
 def number_problems(card, missing):
@@ -964,7 +1026,11 @@ def number_problems(card, missing):
                         break
                 if bound:
                     break
-        if bound and bound[0] == "scale":
+        if bound is None:                                   # the table's number as it stands, of a column kept in thousands
+            bound = _without_its_scale(card, written)
+        if bound and bound[0] == "times":
+            problems.append(Check("numbers", TEXT_SAYS.format(said=written, calculated=_as_written(bound[2]), column=bound[1]), [written]))
+        elif bound and bound[0] == "scale":
             problems.append(Check("numbers", TEXT_SAYS.format(said=written, calculated=_as_written(bound[2]) + "%", column=bound[1]), [written]))
         elif bound:
             formats.setdefault(bound[1], []).append(written)

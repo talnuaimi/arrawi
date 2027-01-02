@@ -86,6 +86,11 @@ def with_one_number(plan, new_type, options, table, kinds, documentation=None):
         spots = {c for c, place in held.items() if place in ("longitude", "latitude")} | ({plan.x, plan.y} if dots else set())
         known = {"longitude", "latitude"} <= set(held.values())                  # the result says where its places are
         typed = [c for role in ("x", "y") for c in _several(options.get(role))]
+        for role in ("x", "y"):                              # a column this result does not have is said, never passed over
+            for column in _several(options.get(role)):
+                if column not in table.columns:
+                    from .views.common import need_column
+                    need_column(table, column, role)
         numbers = [c for c in dict.fromkeys(typed) if kinds.get(c) == "N" and c not in spots]
         category = _names(plan)[0]
         by_name = any(kinds.get(c) == "C" for c in typed) or not dots and kinds.get(category) == "C"

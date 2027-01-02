@@ -67,6 +67,27 @@ numbers:
     1000: [k, thousand, ألف, آلاف]
     1000000: [m, mn, million, millions, مليون, ملايين]
     1000000000: [b, bn, billion, billions, مليار, مليارات]
+  scale_names:
+    1000: {en: thousand, ar: ألف}
+    1000000: {en: million, ar: مليون}
+    1000000000: {en: billion, ar: مليار}
+  # How a column's description, its name or a unit says its numbers are kept in thousands, millions or billions.
+  kept_in:
+    words:
+      1000: [thousand, thousands, "'000", "'000s", "000s", "000's"]
+      1000000: [million, millions, mn, mln]
+      1000000000: [billion, billions, bn]
+      1000000000000: [trillion, trillions]
+    beside_a_currency:                    # read only right beside a currency: "AED k", "$m"
+      1000: [k, "000"]
+      1000000: [m, mm]
+      1000000000: [b]
+    arabic:                               # spelled without the signs on the alef
+      1000: [الف, الاف, الوف]
+      1000000: [مليون, ملايين]
+      1000000000: [مليار, مليارات]
+    not_after: [per, a, an, one, two, three, four, five, ten, hundred, half, few, several, every, each, than, over, under, above, below, multi, كل, لكل, مئة, مائة, نصف]
+    things: [units, people, persons, visitors, tonnes, tons, barrels, litres, metres, square metres, employees, passengers, households, residents, items, flats, homes]
   # "about" before a number written out to its last digit is dropped: "about 4,197,837" is not about.
   about_before_a_number:
     en: [about, around, roughly, approximately]

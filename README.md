@@ -217,6 +217,8 @@ gives no error, only wrong totals, so check the row count before you ask anythin
    only accepted for a share or a change, or for a column the data says is a percentage, never because a column's
    numbers happen to be small. A currency must be named by a column the query used: in its name, its cells or its documentation.
    If every amount is in one currency, say so on the `(table)` line of the documentation.
+   If a column is kept in thousands, millions or billions, say so in its description ("in thousands of AED"): Arrawi then shows and
+   checks its numbers in full (212,400 is 212.4 million AED). `card.result` keeps the numbers as they are in your table.
    The check catches most amounts and counts that come from nowhere. It does not know which name a number belongs to, so
    read the words against the chart. It is weaker for percentages: it accepts any share, difference or ratio of the result's
    numbers, and a result of twenty rows has so many that most whole percentages match one. A percentage that passes may

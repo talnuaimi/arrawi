@@ -16,15 +16,18 @@ One entry for each column of the result, in the result's order:
               settle it (a share known only by its name)
     currency  for an amount: the currency's code
     unit      for an amount whose file writes the unit ("AED 1200"): how it is written, with {} for the number
+    times     what one of its numbers stands for, when the table keeps the column in thousands, millions or billions (1000
+              for "in thousands of AED"), 1 when it is known to be in full, None when nothing says (scale.py)
     by        where this comes from: "data" (the file and the query), "documentation" or "guess" (a name)
 """
 import re
 
 import pandas as pd
 
+from . import scale as kept_in
 from . import words
 from .checks import currencies_in
-from .lineage import FRACTION, POINTS, UNRESOLVED, describe, trace, worked_out
+from .lineage import FRACTION, POINTS, UNRESOLVED, describe, times, trace, worked_out
 
 COUNT, AMOUNT, PERCENTAGE, POINTS_CHANGE, NUMBER, UNREAD = "count", "amount", "percentage", "percentage points", "number", "unread"
 PERCENTAGES = (PERCENTAGE, POINTS_CHANGE)
@@ -51,7 +54,7 @@ def signed(table):
 
 
 def _entry(column, what=None, scale=None, currency=None, unit=None, by=None):
-    return {"column": str(column), "what": what, "scale": scale, "currency": currency, "unit": unit, "by": by}
+    return {"column": str(column), "what": what, "scale": scale, "currency": currency, "unit": unit, "by": by, "times": None}
 
 
 def _table_percentages(table):
@@ -122,6 +125,46 @@ def _maybe_percent(card, name, series):
 
 def of_result(card):
     """The record for a card's result, worked out from its query and its table (see the top of this file)."""
+    found = _kinds_of(card)
+    table = card.source
+    if table is None:                                       # a file with no table: nothing is known that it does not say
+        return found
+    sizes = {str(c).lower(): kept_in.of_column(table, c) for c in table.columns if table.kind(c) == "number"}
+    sizes = {column: size for column, size in sizes.items() if size is not None}
+    names = [str(c) for c in card.result.columns] if card.result is not None else []
+    for position, entry in enumerate(found):
+        if entry["what"] in (AMOUNT, NUMBER):
+            entry["times"] = (times(card.sql, table, names[position], sizes, position, names.count(names[position]) == 1) if card.sql
+                              else sizes.get(names[position].lower())) or kept_in.named(names[position])
+    return found
+
+
+def in_full(card):
+    """The card's result with every number in full: a column the table keeps in thousands is multiplied by 1000. The
+    result itself (card.result) is never changed. Every place that shows a number of the result, or compares one with
+    the words, reads this."""
+    result = card.result
+    sizes = {position: entry["times"] for position, entry in enumerate(record(card)) if (entry["times"] or 1) != 1} if result is not None else {}
+    if not sizes:
+        return result
+    full = result.copy()
+    for position, size in sizes.items():
+        full.isetitem(position, _full(result.iloc[:, position], size))
+    return full
+
+
+def _full(series, size):
+    if pd.api.types.is_integer_dtype(series) and series.abs().max() * size < 2 ** 62:
+        return series * int(size)
+    return series.astype(float).map(lambda v: v if pd.isna(v) else float(f"{v * size:.15g}"))
+
+
+def times_of(card):
+    """{result column: what one of its numbers stands for}, for those that are not in full."""
+    return {name: entry["times"] for name, entry in named(card).items() if (entry["times"] or 1) != 1}
+
+
+def _kinds_of(card):
     result, table = card.result, card.source
     if result is None:
         return []
@@ -232,4 +275,7 @@ def for_writer(card):
             words_ = _IN_WORDS.get(entry["what"])
         if words_:
             said.append(f"{entry['column']}: {words_}")
+    for name, size in times_of(card).items():
+        said.append(f"{name}: written in full above, already multiplied by {size:,.0f}, so a number as it stands there never takes the word "
+                    f"{kept_in.in_words(size)[:-1]}; shorten it as any other large number (1.5 million)")
     return " What the result's numbers are: " + "; ".join(said) + "." if said else ""

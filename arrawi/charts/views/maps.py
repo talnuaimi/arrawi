@@ -29,6 +29,7 @@ PANELS = False
 WHOLE_WORLD_FROM = (140, 90)   # a box wider or taller than this many degrees is most of the world: all of it is drawn
 EDGE_STEPS = 12                 # the edge of the part of the world shown is followed in this many steps a side
 CITY_SPAN = 4                 # degrees: a map of cities shows at least this much around them, so the coast and borders place them
+LARGEST_SHARE = 73             # the largest bubble: the picture's shorter side, squared, over this
 LEAST_AREA = 24               # the smallest bubble when the number goes below zero, so a zero is still seen
 LEAST_TINT = 0.25             # how much of its colour the country nearest zero has, when the numbers go below zero
 ROUGH_BELOW = 3               # degrees: closer in than this, the outline of countries is too rough to trust for detail
@@ -407,7 +408,7 @@ def spec(plan, frame, canvas):
     else:
         dot["color"] = style.get("single_colour") or style["highlight_colour"]
     if "size" in frame:
-        biggest = max(90, min(canvas.width, canvas.height) ** 2 / 220)
+        biggest = _largest(canvas)
         encoding["size"] = {"field": "size", "type": "quantitative", "legend": None,
                             "scale": {"domain": [0, float(frame["size"].max()) or 1], "range": [0, biggest], "zero": True}}
         dot["opacity"] = 0.55
@@ -462,25 +463,41 @@ def _on_picture(box, canvas, margin):
     return place
 
 
+def _largest(canvas):
+    """The area of the largest bubble. Areas start at zero, so twice the number is twice the bubble: close numbers look
+    close, and the number beside each name tells them apart."""
+    return max(90, min(canvas.width, canvas.height) ** 2 / LARGEST_SHARE)
+
+
+def _numbers_beside(frame, canvas):
+    """{row: the name with its number}, for a map whose dots show one."""
+    if "size" not in frame:
+        return {}
+    values = frame["signed"] if "signed" in frame else frame["size"]
+    return {row: f"{name} {canvas.fmt.text(float(value))}" for row, name, value in zip(frame.index, frame["name"], values)}
+
+
 def _placed(frame, canvas):
-    """({row: (dx, dy, align)} for the names that fit, [the names that do not]). The largest dot is named first. A name
+    """({row: (dx, dy, align, text)} for the names that fit, [the names that do not]). The largest dot is named first, with its
+    number where there is room for both. A name
     goes above, below, beside or at a corner of its own dot, where it touches no other name and no other dot: a name over the
     wrong dot is worse than no name."""
-    size, widest = canvas.style.px("axis_label_size"), max(90, min(canvas.width, canvas.height) ** 2 / 220) if "size" in frame else 46
+    size, widest = canvas.style.px("axis_label_size"), _largest(canvas) if "size" in frame else 46
     where = _on_picture(frame.attrs["box"], canvas, max(widest ** 0.5 / 2 + 1.5, 2 * size))
     highest = (float(frame["size"].max()) or 1) if "size" in frame else 1
     dots = {}
     for row, lon, lat, value in zip(frame.index, frame["lon"], frame["lat"], frame["size"] if "size" in frame else [1] * len(frame)):
         dots[row] = (*where(lon, lat), max(LEAST_AREA if "signed" in frame else 0, widest * float(value) / highest) ** 0.5 / 2)
     ordered = frame.sort_values("size", ascending=False, kind="stable") if "size" in frame else frame
-    taken, named, left_out = [], {}, []
+    taken, named, left_out, full = [], {}, [], _numbers_beside(frame, canvas)
     for row, name in zip(ordered.index, ordered["name"]):
         x, y, radius = dots[row]
-        wide, high = len(language.plain(name)) * size * 0.56 + 4, size * 1.1
+        high = size * 1.1
         tries = [(0, -(radius + size * 0.75), "center"), (0, radius + size * 0.75, "center"), (radius + 3, 0, "left"), (-(radius + 3), 0, "right")]
         slant = radius * 0.7 + 2
         tries += [(slant, -slant - size * 0.4, "left"), (-slant, -slant - size * 0.4, "right"), (slant, slant + size * 0.4, "left"), (-slant, slant + size * 0.4, "right")]
-        for dx, dy, align in tries:
+        for text, dx, dy, align in [(text, *spot) for text in dict.fromkeys((full.get(row, name), name)) for spot in tries]:
+            wide = len(language.plain(text)) * size * 0.56 + 4
             start = x + dx - (wide / 2 if align == "center" else wide if align == "right" else 0)
             box = (start, y + dy - high / 2, start + wide, y + dy + high / 2)
             if box[0] < 0 or box[1] < 0 or box[2] > canvas.width or box[3] > canvas.height or len(named) >= most_point_labels(canvas.size) * 2:
@@ -491,10 +508,10 @@ def _placed(frame, canvas):
                    for other, (ox, oy, r) in dots.items() if other != row):
                 continue
             taken.append(box)
-            named[row] = (round(dx, 1), round(dy, 1), align)
+            named[row] = (round(dx, 1), round(dy, 1), align, text)
             break
         else:
-            left_out.append(language.plain(name))
+            left_out.append(language.plain(full.get(row, name)))
     return named, left_out
 
 
@@ -511,8 +528,8 @@ def _say_unnamed(plan, frame, canvas):
 def _name_layers(frame, canvas):
     named, _ = _placed(frame, canvas)
     layers = []
-    for row, (dx, dy, align) in named.items():
-        layers.append({"data": {"values": [{"lon": frame.at[row, "lon"], "lat": frame.at[row, "lat"], "name": frame.at[row, "name"]}]},
+    for row, (dx, dy, align, text) in named.items():
+        layers.append({"data": {"values": [{"lon": frame.at[row, "lon"], "lat": frame.at[row, "lat"], "name": text}]},
                        "mark": {"type": "text", "dx": dx, "dy": dy, "align": align, "baseline": "middle",
                                 "fontSize": canvas.style.px("axis_label_size"), "color": canvas.style["text_colour"]},
                        "encoding": {"longitude": {"field": "lon", "type": "quantitative"}, "latitude": {"field": "lat", "type": "quantitative"},

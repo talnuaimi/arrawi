@@ -18,14 +18,14 @@ import re
 
 import pandas as pd
 
-from . import card_chart, markup
+from . import card_chart, markup, quantity
 from .card import Card
 from .checks import WORD_CODES, Check, code_of, currencies_in, language_of, money_said, numbers_in, quantities, _DOWN_WORDS, _numbers_at, sentences, unsourced_currencies
 from .dashboard import TextCard
 from .model import ArrawiProblem, call
 from .narrative_edit import carried_notices, check_sentence, money_apart
 from .prompts import LANGUAGE_NAMES
-from .steps import NOT_FOUND, TOO_MANY, number_problems, _is_text, _names_in, _unmarked, _with_separators, _without_about, as_sent, data_says, english_of, missing_numbers, money_problems, point_problems, word_problems
+from .steps import NOT_FOUND, TOO_MANY, number_problems, _is_text, _names_in, _unmarked, _with_separators, _without_about, as_sent, data_says, english_of, missing_numbers, money_problems, one_scale, point_problems, terms_of, word_problems
 from .kinds import of_result, written_like_a_year
 from .terms import glossary, steady, term_problems
 from .words import MONEY_IN_TRANSLATION
@@ -46,6 +46,7 @@ Make the items read as one text:
   If the first item is the author's own words, they are the opening: give an empty opening.
 - closing: one short paragraph, at most {closing_words} words, that draws the findings together. No new findings.
   If the last item is the author's own words, they are the closing: give an empty closing.
+  When the author asks for a shorter text, give an empty opening and an empty closing unless the author asks for them.
 - items: one entry for every item, in the same order.
   - For a card: title is its finding as a headline (at most the words given for it); subtitle is what is measured;
     text says the finding in at most the words given for it, links to the item before where that helps, and does not
@@ -60,7 +61,8 @@ Make the items read as one text:
 - A title, a subtitle or the author's own words put into another language keep exactly the numbers they had.
 - Use one word for one thing: the same Arabic word for the same category in every item.
 - The name of a place, a person, a branch or a company stays exactly as the card or its result writes it, in the same
-  letters, in a translation as well. Never respell it in another alphabet.
+  letters, in a translation as well. Never respell it in another alphabet yourself. Only where the message gives the
+  Arabic for a name, use that Arabic.
 - Never add a claim the cards do not support: no causes, no forecasts, no advice.
 - Always write digits as 1, 2, 3, never as ١ ٢ ٣. Plain words: no marks such as ** or ==.
 - Do not mention cards, charts, queries, tables or columns. Write for a reader who sees only the page.
@@ -134,7 +136,7 @@ def held_words(item):
 
 
 def _result_text(card):
-    result = card.result
+    result = quantity.in_full(card)                         # a column kept in thousands is multiplied out
     half = ROWS_PER_CARD // 2
     shown = (pd.concat([result.head(half), result.tail(half)]) if len(result) > ROWS_PER_CARD else result).copy()
     for column in shown.columns:
@@ -174,11 +176,11 @@ def _message(narrative, items, lang, prompt, translating=False):
 
 
 def _terms(items):
-    """The author's own terms of every table the items were made from, each once."""
+    """The author's own terms of every table the items were made from, and the Arabic names of the places in them, each once."""
     found = []
     for item in items:
-        for term in getattr(getattr(item, "source", None), "terms", None) or []:
-            if term not in found:
+        for term in terms_of(item) if isinstance(item, Card) else ():
+            if term not in found and not (term.get("place") and any(term["english"].lower() == other["english"].lower() for other in found)):
                 found.append(term)
     return found
 
@@ -419,10 +421,10 @@ def _clean(text, card=None, cards=(), lang="en", english="", model_words=True, t
     another name (id AS label) gets no separators, here as in the card's own words."""
     text = _unmarked(str(text or "").strip())
     for one in ([card] if card is not None else cards):
-        text = _with_separators(text, one.result, (), of_result(one))
+        text = _with_separators(text, quantity.in_full(one), (), of_result(one))
     if lang == "ar":
         text = steady(text, english, terms)
-    return _without_about(text) if model_words else text
+    return _without_about(one_scale(text)) if model_words else text
 
 
 def _as_sent(card):
@@ -493,8 +495,13 @@ def reword(narrative, prompt=None, answer_in=None, file=None):
     def own_words(entry):
         return _clean(entry.get("text"), cards=known, lang=lang, english=english, model_words=False, terms=terms)
 
-    def translated_problems(written):
-        """The title, the subtitle and the author's own words, put into another language: the same numbers as before."""
+    def a_name(old, new):
+        """A title given back as it was, twice: a name ("Arrawi"), which has no other form."""
+        return bool(new) and markup.plain(new).strip() == markup.plain(old).strip() and markup.word_count(old) <= 3
+
+    def translated_problems(written, last=False):
+        """The title, the subtitle and the author's own words, put into another language: the same numbers as before.
+        last: asked for a last time, so a short title that came back as it was is taken for a name."""
         if not translating:
             return []
         found = []
@@ -503,7 +510,7 @@ def reword(narrative, prompt=None, answer_in=None, file=None):
             old = str(getattr(narrative, name) or "")
             if new:
                 found += _same_numbers(old, new, f"The narrative's {name}", known, own) + _same_money(old, new, f"The narrative's {name}")
-            if markup.plain(old).strip() and (not new or language_of(markup.plain(new), names) not in (None, lang)):
+            if markup.plain(old).strip() and (not new or language_of(markup.plain(new), names) not in (None, lang)) and not (last and a_name(old, new)):
                 found.append(f"The narrative's {name} (the first two fields) must be given in {LANGUAGE_NAMES[lang]}: it is \"{old}\".")
         for number, (item, entry) in enumerate(zip(items, written), start=1):
             if isinstance(item, Card):
@@ -631,7 +638,7 @@ def reword(narrative, prompt=None, answer_in=None, file=None):
     if translating and any(item is old for item, old in zip(new_cards, items) if isinstance(old, Card)):
         raise ArrawiProblem(f"some cards could not be put into {LANGUAGE_NAMES[lang]}, so nothing was changed. The reasons: "
                             + " ".join(k for k in kept if code_of(k) == "kept"))
-    changed = translated_problems(written)
+    changed = translated_problems(written, last=True)
     if changed:                                         # a translation that changed a number is never shown
         raise ArrawiProblem(f"the narrative's title, subtitle or your own words could not be put into {LANGUAGE_NAMES[lang]} in full with their numbers unchanged. "
                             "Nothing was changed: " + " ".join(changed))

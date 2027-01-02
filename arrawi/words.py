@@ -76,6 +76,7 @@ NO_VALUE = {str(word).lower() for word in WORDS["no_value_words"]}
 
 # Numbers -------------------------------------------------------------------------------------------------------------
 SCALES = {str(word).lower(): float(size) for size, words in WORDS["numbers"]["scales"].items() for word in words}
+SCALE_WORDS = {float(size): dict(names) for size, names in WORDS["numbers"]["scale_names"].items()}      # how each is written
 PERCENT = _alternatives(w for w in WORDS["numbers"]["percent_signs"] if not re.fullmatch(r"[A-Za-z ]+", str(w))) + "|" + \
     "|".join(re.escape(w) + r"\b" for w in WORDS["numbers"]["percent_signs"] if re.fullmatch(r"[A-Za-z ]+", str(w)))
 SCALE = "|".join(re.escape(w) for w in sorted(SCALES, key=len, reverse=True))

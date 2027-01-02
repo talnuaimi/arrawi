@@ -5,12 +5,13 @@ import re
 
 import pandas as pd
 
-from . import markup, quantity
+from . import markup, quantity, scale
 from .checks import Check, _numbers_at as numbers_at, code_of, currencies_in, numbers_in, sentences, unsourced_numbers
 from .words import WORDS
 from .charts import draw
 from .charts.carry import measures
 from .kinds import for_chart
+from .lineage import ordered_by
 from .charts.layout import card_size
 from .charts.plan import ChartProblem
 
@@ -73,9 +74,10 @@ def shown_frame(card):
     """The result as the picture draws it: the same table, with each column that is a fraction of a percentage
     (0.004 for 0.4%) written as the percentage (0.4). Rounded to 12 figures so 0.004 * 100 is 0.4 and not 0.4000000001."""
     fractions = [name for name, kind in _known_percentages(card).items() if kind == "fraction"]
+    full = quantity.in_full(card)                           # and each column kept in thousands multiplied out
     if not fractions:
-        return card.result
-    frame = card.result.copy()
+        return full
+    frame = full.copy()
     for name in fractions:
         if pd.api.types.is_numeric_dtype(frame[name]):
             frame[name] = (frame[name].astype(float) * 100).map(lambda v: v if pd.isna(v) else float(f"{v:.12g}"))
@@ -108,11 +110,19 @@ def with_percent(card, chart, proposed=False):
     if proposed and "unit" in (chart.plan.given or []):
         chart.plan.given.remove("unit")
         again = True                                        # drawn while the unit still counted as yours: draw it again
-    if "unit" in (chart.plan.given or []):
-        return chart
     entries, units = quantity.named(card), column_units(card, chart.plan.lang)
     measures = _measures(chart)
+    sizes = [(entries.get(m) or {}).get("times") for m in measures]
+    if "unit" in (chart.plan.given or []):                  # yours, but the numbers are in full now: "{} thousand AED" is "{} AED"
+        said = scale.without(chart.plan.unit) if sizes and all(size and size != 1 for size in sizes) else chart.plan.unit
+        return chart if said == chart.plan.unit else chart.copy(unit=said)
     unit = chart.plan.unit
+    if unit is None and measures and isinstance(getattr(card, "unit", None), str) and currencies_in(card.unit):
+        codes = set().union(*currencies_in(card.unit).values())                # back to the money after a chart of flats
+        if all((entries.get(m) or {}).get("what") == quantity.AMOUNT and entries[m]["currency"] in codes for m in measures):
+            unit = card.unit
+    if unit and sizes and (all(sizes) or any(size and size != 1 for size in sizes)):    # every number drawn is in full: no "thousand" of the model's beside it
+        unit = scale.without(unit)
     if unit in _own_units(card) and unit != getattr(card, "unit", None):   # a unit Arrawi put on for other numbers (the chart
         unit = None                                         # showed a rate, now a count): worked out afresh, never carried over
     if measures and unit:                                   # a unit from the model, now or at the first draw
@@ -124,7 +134,10 @@ def with_percent(card, chart, proposed=False):
         else:
             named = currencies_in(unit)
             codes = set().union(*named.values()) if named else set()
-            if codes and any(what in (quantity.COUNT,) + quantity.PERCENTAGES
+            paid = [name for name, entry in entries.items() if entry["what"] == quantity.AMOUNT and entry["currency"] in codes]
+            if codes and paid and not any(m in paid for m in measures):       # the money is in another column of this result: these are
+                unit = None                                                   # flats, visitors, days
+            elif codes and any(what in (quantity.COUNT,) + quantity.PERCENTAGES
                              or (what == quantity.AMOUNT and entries[m]["currency"] not in codes) for m, what in zip(measures, whats)):
                 unit = None
     own = [units.get(m) for m in measures]
@@ -187,7 +200,8 @@ def speaks_of_the_chart(card, earlier):
         return " ".join(markup.plain(str(part or "")) for part in (one.title, one.subtitle, one.text))
     if markup.plain(card.text or "") == markup.plain(earlier.text or "") or card.result is None:
         return False
-    words_now, names = said(card).lower(), [str(c) for c in card.result.columns]
+    result = quantity.in_full(card)
+    words_now, names = said(card).lower(), [str(c) for c in result.columns]
     now = measures(card.chart.plan, card.chart.kinds)
     before = [name for name in card.written_for or [] if name not in now]
 
@@ -196,16 +210,16 @@ def speaks_of_the_chart(card, earlier):
 
     def cells(columns):
         return [float(v) for place, name in enumerate(names) if name in columns
-                for v in pd.to_numeric(card.result.iloc[:, place], errors="coerce").dropna().unique()[:5000]]
+                for v in pd.to_numeric(result.iloc[:, place], errors="coerce").dropna().unique()[:5000]]
     shown, hidden = cells(now), cells(before)
-    beside = card.result.iloc[:, [place for place, name in enumerate(names) if name in now]]
+    beside = result.iloc[:, [place for place, name in enumerate(names) if name in now]]
 
     def fits(number, values):
         return any(abs(v - number["value"]) <= number["tolerance"] for v in values)
     def of(columns):                                        # with the names beside them: the 66 of Route 66 is no measure
-        return card.result.iloc[:, [place for place, name in enumerate(names) if name in columns or not pd.api.types.is_numeric_dtype(card.result.iloc[:, place])]]
+        return result.iloc[:, [place for place, name in enumerate(names) if name in columns or not pd.api.types.is_numeric_dtype(result.iloc[:, place])]]
     figures = [number for part in (card.title, card.subtitle, card.text) for sentence in sentences(markup.plain(str(part or "")))
-               for number in numbers_at(sentence) if not _a_count(number, card.result)]
+               for number in numbers_at(sentence) if not _a_count(number, result)]
     limits = [value for _, value, _, _ in numbers_in(f"{card.sql or ''} {card.question or ''}")]
     beside_it = any(fits(number, shown) for number in numbers_at(said(card))) and (      # column names in another language than the words cannot be looked for
         named(before, words_now) or card.answer_in == "ar" and all(str(name).isascii() for name in before))
@@ -218,7 +232,7 @@ def speaks_of_the_chart(card, earlier):
         value, near = number["value"], number["tolerance"]
         if any(abs(v - value) <= near for v in shown):
             return True
-        if _a_count(number, card.result):
+        if _a_count(number, result):
             continue
         if not any(abs(v - value) <= near for v in hidden) and not unsourced_numbers(number["written"], beside):
             return True                                     # a total, a difference or a share of what the chart shows
@@ -245,6 +259,37 @@ def refreshed(card, chart):
     return chart
 
 
+def main_number(card):
+    """The number column the answer is about, when the result has several: the one the query puts its rows in order by
+    ("ORDER BY revenue DESC"), or else the one amount in the currency of the unit the words are written with. None when
+    neither says."""
+    numeric = [str(c) for c in card.result.columns if pd.api.types.is_numeric_dtype(card.result[c]) and not pd.api.types.is_bool_dtype(card.result[c])] \
+        if card.result.columns.is_unique else []
+    if len(numeric) < 2:
+        return None
+    first = ordered_by(card.sql, [str(c) for c in card.result.columns])
+    if first in numeric:
+        return first
+    named = currencies_in(card.unit) if isinstance(card.unit, str) else {}
+    codes = set().union(*named.values()) if named else set()
+    paid = [name for name, entry in quantity.named(card).items() if name in numeric and entry["what"] == quantity.AMOUNT and entry["currency"] in codes]
+    return paid[0] if len(paid) == 1 else None
+
+
+def _showing(card, chart, main):
+    """The first chart, when it draws one number of several: the one the answer is about, not the first in the table."""
+    shown = measures(chart.plan, chart.kinds)
+    if main is None or len(shown) != 1 or shown[0] == main or chart.kinds.get(main) != "N" or main in (chart.plan.breakdown, chart.plan.panels):
+        return chart
+    role = next((role for role in ("value", "x", "y") if getattr(chart.plan, role) in (shown[0], [shown[0]])), None)
+    if role is None:
+        return chart
+    try:                                                    # with the unit the words gave, looked at afresh for this number
+        return with_percent(card, chart.copy(**{role: main}, unit=card.unit), proposed=True)
+    except ChartProblem:
+        return chart
+
+
 def first_chart(card, chart_type=None, plan=None):
     """The first chart, picked by code from the chart rule the analyst named, or from the shape of the result."""
     if card.result is None or card.result.empty:
@@ -261,6 +306,7 @@ def first_chart(card, chart_type=None, plan=None):
         extra["highlight"] = str(card.highlight)
     if card.unit and isinstance(card.unit, str) and card.unit.count("{}") == 1:
         extra["unit"] = card.unit
+    main = main_number(card)
     shown = shown_frame(card)
     tries = []
     averaged = bool(card.sql and re.search(r"\b(avg|average|mean|median)\s*\(", card.sql, re.IGNORECASE))
@@ -285,6 +331,7 @@ def first_chart(card, chart_type=None, plan=None):
             try:
                 card.chart = with_percent(card, draw(shown, size=card.size, lang=card.answer_in, documentation=documentation,
                                                      title=sizing[0], subtitle=sizing[1], **base, **options), proposed=True)
+                card.chart = _showing(card, card.chart, main)
                 if base.get("chart_type") is None and chart_type:
                     card.checks.append(Check("chart", f"The chart {chart_type} did not fit this result, so Arrawi chose one: {last}"))
                     card.chart.plan.notes.insert(0, f"A {chart_type.replace('_', ' ')} chart does not fit this result, so this is a "

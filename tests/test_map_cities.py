@@ -57,7 +57,7 @@ def names(chart):
 
 def test_a_map_of_cities():
     chart = draw(CITIES, "map")
-    assert dots(chart) == {90: (55.28, 25.23), 40: (55.41, 25.37)} and names(chart) == ["Dubai", "Sharjah"]
+    assert dots(chart) == {90: (55.28, 25.23), 40: (55.41, 25.37)} and names(chart) == ["Dubai 90", "Sharjah 40"]
     assert (chart.plan.x, chart.plan.y, chart.plan.value) == (None, "city", "sales")
     assert "Not on the map (1): Deira." in chart.notes
 

@@ -58,6 +58,44 @@ def read_terms(terms):
     return read
 
 
+def place_terms(card):
+    """The Arabic names of the cities and countries in a card's result, as terms: a column that holds cities or countries
+    (by your documentation, its name, or most of its values) with names in English that Arrawi's own lists know. Names two
+    cities share are left as they are, and so is any name that is not in the lists."""
+    from .charts.places import country_name, country_of, find_city, share_found
+    from .kinds import of_result
+    result = getattr(card, "result", None)
+    if result is None:
+        return []
+    held, found = of_result(card), {}
+    for position, column in enumerate(result.columns):
+        kind = held.get(str(column))
+        values = result.iloc[:, position]
+        if kind not in ("city", "country") or pd.api.types.is_numeric_dtype(values):
+            continue
+        names = [v for v in dict.fromkeys(values.dropna().tolist()) if isinstance(v, str) and re.search("[A-Za-z]{3}", v)][:MOST_PLACES]
+        if not names or share_found(names)[0 if kind == "city" else 1] < 0.5:
+            continue
+        for name in names:
+            if kind == "country":
+                arabic = country_name(country_of(name), "ar") if country_of(name) else None
+            else:
+                city, same_name = find_city(name)
+                arabic = city.name_ar if city is not None and same_name == 1 else None
+            if arabic and re.search(f"[{_ARABIC_LETTER}]", arabic):
+                found.setdefault(name, {"english": name, "arabic": arabic, "wrong": [], "note": "", "place": True})
+    return list(found.values())
+
+
+MOST_PLACES = 300
+
+
+def mixed_words(text):
+    """Words written half in one alphabet and half in the other (الفujيرة). A Latin name with و or ال written onto its front is not one."""
+    return [word for word in dict.fromkeys(re.findall(r"[^\W\d_]+", str(text or ""))) if re.search(f"[A-Za-z][{_ARABIC_LETTER}]", word)
+            or re.search(f"[{_ARABIC_LETTER}][A-Za-z]", word) and not re.fullmatch(f"{_JOINED}[A-Za-z]+", word)]
+
+
 def _empty(value):
     """An empty cell as a table gives it: None, NaN or pandas' own missing value."""
     if value is None or isinstance(value, (list, tuple, dict, str)):
@@ -95,12 +133,21 @@ def steady(arabic, english, terms):
         for wrong in term["wrong"]:
             if " " in wrong:
                 arabic = arabic.replace(wrong, term["arabic"])
+    for term in sorted((term for term in terms or () if term.get("place")), key=lambda term: -len(term["english"])):
+        name = re.compile(rf"(?<![A-Za-z\d])({_JOINED})(?<![A-Za-z]){re.escape(term['english'])}(?![A-Za-z\d]|[-'’][A-Za-z])", re.I)
+        arabic = name.sub(lambda found: _joined(found.group(1), term["arabic"]), arabic or "")      # a place left in English
     return arabic
+
+
+def _joined(front, name):
+    """و, ب or ل written onto the front of a name: ل and الشارقة are للشارقة."""
+    front = re.sub("ال$", "", front) if name.startswith("ال") else front
+    return front[:-1] + "لل" + name[2:] if front.endswith("ل") and name.startswith("ال") else front + name
 
 
 def term_problems(arabic, english, terms):
     """What to tell the model when the Arabic still uses a wrong word for a term that is in the English."""
-    problems = []
+    problems = [Check("wording", f"Arabic wording: \"{word}\" is written in two alphabets. Write it in Arabic letters.") for word in mixed_words(arabic)]
     for term in terms_in(english, terms):
         for wrong in term["wrong"]:
             found = re.search(f"(?<![{_ARABIC_LETTER}]){_JOINED}{re.escape(wrong)}(?![{_ARABIC_LETTER}])", arabic or "")

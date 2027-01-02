@@ -29,6 +29,7 @@ WORDS = {
            "checked": "Checked: it follows from the result or from facts about the data.",
            "not_checked": "Review {n}: this value could not be matched to the result.", "result": "The result the words come from",
            "as_fraction": "{column} is kept as a fraction in this result: {raw} × 100 = {shown}%.",
+           "in_full": "{column} is kept in {scale} in the data: {raw} there is {shown} here.",
            "first_rows": "The first {shown} of {total} rows."},
     "ar": {"cell": "يطابق الصف {row}، {column}.", "total": "محسوب: مجموع {column}، كل الصفوف ({rows}).",
            "share": "محسوب: \u2066{a} ÷ {total}\u2069، و{total} مجموع {column}.", "change": "محسوب: \u2066({hi} − {lo}) ÷ {b}\u2069، {column}.",
@@ -47,8 +48,13 @@ WORDS = {
            "percentage_points": "راجع {said}: العمود {column} فرق بين نسبتين مئويتين، فهو {value} نقطة مئوية وليس {said}.",
            "result": "النتيجة التي جاءت منها الأرقام",
            "as_fraction": "العمود {column} محفوظ ككسر في هذه النتيجة: \u2066{raw} × 100 = {shown}%\u2069.",
+           "in_full": "العمود {column} محفوظ في البيانات {scale}: \u2066{raw}\u2069 هناك هي \u2066{shown}\u2069 هنا.",
            "first_rows": "أول {shown} من {total} صفًا."},
 }
+
+
+SCALE_NAMES = {"en": {1e3: "thousands", 1e6: "millions", 1e9: "billions", 1e12: "trillions"},
+               "ar": {1e3: "بالآلاف", 1e6: "بالملايين", 1e9: "بالمليارات", 1e12: "بالتريليونات"}}
 
 
 def not_checked(card):
@@ -179,6 +185,23 @@ def _ties(result, value, tolerance, percent, words, shares=(), points=(), fracti
     return found
 
 
+def _in_full(card):
+    """The result with a column kept in thousands multiplied out (quantity.in_full)."""
+    try:
+        from .quantity import in_full
+        return in_full(card)
+    except Exception:
+        return card.result
+
+
+def _sizes(card):
+    try:
+        from .quantity import times_of
+        return times_of(card)
+    except Exception:
+        return {}
+
+
 def _whole_size(card):
     """(the number of rows of the whole result, {column: its total over every row} or None). A long result is cut
     for drawing: its count and totals are those the database worked out over every row (a count with no totals when
@@ -189,7 +212,8 @@ def _whole_size(card):
     whole, rows = facts.get("whole_result"), facts.get("rows_before_cut")
     if not isinstance(whole, dict) or not isinstance(rows, int) or isinstance(rows, bool):
         return None, {}
-    return rows, {str(column): float(figures["total"]) for column, figures in whole.items()
+    sizes = _sizes(card)
+    return rows, {str(column): float(figures["total"]) * sizes.get(str(column), 1) for column, figures in whole.items()
                   if isinstance(figures, dict) and isinstance(figures.get("total"), (int, float))}
 
 
@@ -255,7 +279,7 @@ def sources(card):
         return []
     words = WORDS["ar" if card.lang == "ar" else "en"]
     unchecked = set(not_checked(card))
-    result = card.result.reset_index(drop=True)
+    result = _in_full(card).reset_index(drop=True)
     small = min(FREE_NUMBERS, len(result))
     try:                                                    # the same columns the card's check takes for percentages
         from .steps import percent_columns, percent_fractions, percent_points
@@ -408,7 +432,7 @@ def result_table(card, key):
     if not any(s["cells"] for s in found):
         return ""
     words = WORDS["ar" if card.lang == "ar" else "en"]
-    result = card.result.reset_index(drop=True)
+    result = _in_full(card).reset_index(drop=True)
     shown = result.head(ROWS_SHOWN)
     head = "".join(f"<th>{html.escape(str(c))}</th>" for c in shown.columns)
 
@@ -449,6 +473,13 @@ def result_table(card, key):
             more += "<p class='ar-note'>" + words["as_fraction"].format(
                 column=f"<bdi dir='ltr'>{html.escape(str(shown.columns[position]))}</bdi>", raw=html.escape(cell(raw, position)),
                 shown=html.escape(_plain_numbers(float(f"{raw * 100:.12g}"))[0])) + "</p>"
+    sizes = _sizes(card)
+    for position, name in enumerate(str(c) for c in shown.columns):
+        present = pd.to_numeric(card.result.iloc[:, position], errors="coerce").dropna() if name in sizes else []
+        if len(present):
+            more += "<p class='ar-note'>" + words["in_full"].format(
+                column=f"<bdi dir='ltr'>{html.escape(name)}</bdi>", scale=SCALE_NAMES["ar" if card.lang == "ar" else "en"][sizes[name]],
+                raw=_plain_number(float(present.iloc[0])), shown=_plain_number(float(f"{float(present.iloc[0]) * sizes[name]:.15g}"))) + "</p>"
     return (f"<details class='ar-sources' data-card='{key}'><summary>{html.escape(words['result'])}</summary>"
             f"<table dir='ltr'><tr><th></th>{head}</tr>{rows}</table>{more}</details>")
 

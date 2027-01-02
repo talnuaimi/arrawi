@@ -21,6 +21,12 @@ Added
   title or the subtitle. No model is called.
 - A map finds about 7,300 cities by name, in English and Arabic. A result with a column of countries and a column of cities is
   now drawn as cities; `y="country"` shades the countries as before.
+- A column your documentation says is "in thousands of AED" (or in millions or billions, in English or Arabic, or by its name:
+  `revenue_millions`) is shown in full everywhere: 212,400 is 212.4 million AED in the words, charts, tables and maps. The check on
+  the numbers reads it too. `card.result` still holds the table's own numbers. Before, a card could say "212,400 thousand AED",
+  flag the right amount, and pass one that was 1,000 times too small.
+- Cities and countries in an Arabic answer are written in Arabic when Arrawi's lists have them. A word written in two alphabets gets a review line.
+- The bubbles on a map are larger, and each city shows its number where there is room.
 - `lang="Arabic"` and `lang="English"` work on pages, as `"ar"` and `"en"` do.
 - `help(table.ask)` lists every setting.
 - The README starts with a lesson that runs as written, a table of what each step changes, and what is sent to the model.
@@ -28,6 +34,10 @@ Added
 Fixed
 - Another chart type keeps the columns the chart was about. A chart of revenue could turn into a chart of sales while the words
   still spoke of revenue. When you choose another number yourself, a review line says so (`chart_measure`).
+- The first chart of a result with several numbers shows the one the query puts in order, or the money when the words are about
+  money. It could draw the number of flats and label it AED.
+- `redraw(x="sales")` on a map says when the result has no such column. It gave the same map back.
+- A title that is a name ("Arrawi") no longer stops a translation.
 - `card.requery` uses the documentation the table has now. Documentation added after the first question was ignored.
 - Earlier drafts, requests to the model and review notes are no longer in a narrative's page or a card saved as `.html`.
 - With `documentation=False`, hidden documentation no longer changes whether a model is asked again or what it is told then.
