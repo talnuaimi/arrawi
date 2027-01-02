@@ -585,10 +585,58 @@ def _times(expression, node, sizes):
             return None if numbers.up >= 1e3 else size       # a percentage. * 1000 / 1000: a thousandth of it, or nothing at all
         if not any(math.isclose(number, known, rel_tol=1e-9) or math.isclose(number, 1 / known, rel_tol=1e-9) for known in _SCALES) or number > 1 and numbers.late:
             return None                                      # revenue / people * 1000: for each thousand people, not in full
-        if number < 1 and math.isclose(size, 1, rel_tol=1e-9):
+        if number < 1:                                       # / 1000: a change of unit, or 5 in a thousand. Its new name has to say so
             sizes.guessed = True
         return size / number
     return 1.0 if _constant(expression, node) is not None else _unread(expression, node, sizes)
+
+
+def money_in(sql, table, name, money, position=None, starred=False):
+    """Whether a result column worked out from amounts is an amount itself: True for revenue - cost, revenue / tickets and
+    price * 1.05, False for revenue / total (a share) and a count, None when it cannot be told. money: the table's
+    columns that hold amounts, and False for those known to hold none, in lower case."""
+    if not sql or table is None or not any(money.values()):
+        return None
+    with _ONE_AT_A_TIME:
+        node = _top(str(sql).strip().rstrip(";"), str(table.name), tuple(str(c) for c in table.columns), str(name), position, bool(starred))
+        power = _power(node, money) if node is not None else None
+    return None if power is None else power == 1
+
+
+def _power(node, money):
+    """How many times an amount is multiplied into a step: 1 for an amount, 0 for a count or one amount over another."""
+    if isinstance(node.expression, exp.Table):
+        known = money.get(str(node.name).split(".")[-1].strip('"').lower())
+        return None if known is None else int(known)
+
+    def one(found):
+        return found[0] if found and None not in found and len(set(found)) == 1 else None
+
+    def of(expression):
+        if _constant(expression, node) is not None:
+            return 0
+        if isinstance(expression, exp.Column):
+            inner = _step_inside(expression, node)
+            return _power(inner, money) if inner is not None else None
+        if isinstance(expression, _HAS_NO_SCALE) or isinstance(expression, exp.Window) and (isinstance(expression.this, _HAS_NO_SCALE) or _is_a_place(expression.this)):
+            return 0
+        if isinstance(expression, _KEEPS_ITS_SCALE) or type(expression).__name__ == "Nullif":
+            return of(expression.this) if isinstance(expression.this, exp.Expression) else None
+        if isinstance(expression, exp.Subquery):
+            chosen = getattr(expression.this, "selects", [])
+            inner = [step for step in node.downstream if len(chosen) == 1 and step.expression.unalias().sql() == chosen[0].unalias().sql()]
+            return _power(inner[0], money) if inner else None
+        if isinstance(expression, (exp.Add, exp.Sub)):
+            return one([of(side) for side in (expression.this, expression.expression) if _constant(side, node) is None])
+        if isinstance(expression, exp.Coalesce):
+            return one([of(side) for side in (expression.this, *expression.expressions) if _constant(side, node) is None])
+        if isinstance(expression, (exp.Mul, exp.Div, exp.IntDiv)):
+            left, right = of(expression.this), of(expression.expression)
+            return None if left is None or right is None else left + right if isinstance(expression, exp.Mul) else left - right
+        return None
+    if isinstance(node.source, _SETS) or isinstance(node.expression, _SETS):
+        return one([_power(inner, money) for inner in node.downstream])
+    return of(node.expression)
 
 
 def _unread(expression, node, sizes):

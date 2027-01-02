@@ -258,7 +258,7 @@ def answered(data, sql, described, text="x.", unit="", sent=None, **switches):
     ("SUM(revenue) * POWER(10, 3)", 1), ("SUM(revenue) * 10 * 100", 1), ("SUM(revenue) / 0.001", 1), ("SUM(revenue) * 1000 / 3.6725", 1),
     ("SUM(revenue) * 1000 * 0.95", 1), ("SUM(revenue) * 0.001", None), ("SUM(revenue) * 1000 * 0.001", 1), ("1000 * 0.001 * SUM(revenue)", 1),
     ("SUM(revenue) * 1000 / 1000", None), ("SUM(revenue) * 0.0025", 1e3), ("SUM(revenue) * 1000 * 0.0025", 1), ("SUM(revenue) * (1 + 0.05)", 1e3),
-    ("SUM(revenue) / 1000", 1e6), ("SUM(revenue) * 5 / 100", 1e3), ("SUM(revenue) / SUM(visits)", 1e3),
+    ("SUM(revenue) / 1000", None), ("SUM(revenue) * 5 / 100", 1e3), ("SUM(revenue) / SUM(visits)", 1e3),
     ("QUANTILE_CONT(revenue, 0.9)", 1e3), ("PERCENTILE_CONT(0.9) WITHIN GROUP (ORDER BY revenue * 1000)", 1), ("ARG_MAX(revenue, visits)", 1e3),
     ("SUM(revenue) + 1", 1e3), ("(SELECT AVG(revenue) FROM sales)", 1e3), ("1.5 * MAX(revenue) / MIN(revenue)", 1),
     ("SUM(revenue) / SUM(visits) * 1000", None), ("SUM(revenue) / 3672.5", None), ("SUM(revenue) / SUM(cost)", None), ("LN(SUM(revenue))", None),

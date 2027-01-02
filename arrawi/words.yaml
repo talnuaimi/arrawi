@@ -79,7 +79,7 @@ numbers:
       1000000000: [billion, billions, bn]
       1000000000000: [trillion, trillions]
     beside_a_currency:                    # read only right beside a currency: "AED k", "$m"
-      1000: [k, "000"]
+      1000: [k, "000", "1000s"]
       1000000: [m, mm]
       1000000000: [b]
     arabic:                               # spelled without the signs on the alef
@@ -93,9 +93,9 @@ numbers:
     # thousands". And what follows a word that is no scale: "thousands separator".
     denied_by: [not, never, no, previously, formerly, originally, converted, usually, often, typically, rounded, nearest, divide, divided, multiply, worth, ليس, وليس, سابقا, عادة]
     not_before: [separator, separators, rows]
-    figures_after: [by, x, ×, in]         # "multiply by 1000", "x 1000"
+    figures_after: [by, x, ×]             # "multiply by 1000", "x 1000"
     # A column of these holds no amounts, whatever the amounts in its description are.
-    counts: [number of, count of, no. of, flag, rank, ranking, whether, عدد]
+    counts: [number of, count of, no. of, how many, كم, flag, rank, ranking, whether, عدد]
     # In a column's name: what a scale word may stand after (gdp_bn, revenue_millions; not region_mn, is_million), and
     # the words of a name that is about a limit, a rate or a yes or no.
     measures: [gdp, gnp, revenue, revenues, sales, value, values, amount, amounts, price, prices, cost, costs, budget, income, profit, profits, population, trade, exports,
@@ -166,6 +166,10 @@ money:
   - {words: [usd, dollar, dollars, "$", دولار, دولارات], currencies: [USD]}
   - {words: [eur, euro, euros, "€", يورو], currencies: [EUR]}
   - {words: [gbp, sterling, "£"], currencies: [GBP]}
+# Whose money it is, beside a word several countries use: "UAE dirhams", "ريال سعودي".
+money_of: {AED: [uae, emirati, إماراتي, اماراتي, إماراتية, اماراتية], MAD: [moroccan, مغربي], SAR: [saudi, سعودي], QAR: [qatari, قطري], OMR: [omani, عماني],
+           YER: [yemeni, يمني], IRR: [iranian, إيراني, ايراني], KWD: [kuwaiti, كويتي], BHD: [bahraini, بحريني], JOD: [jordanian, أردني, اردني], IQD: [iraqi, عراقي],
+           TND: [tunisian, تونسي], DZD: [algerian, جزائري], LYD: [libyan, ليبي], EGP: [egyptian, مصري], GBP: [british, إسترليني, استرليني], SDG: [sudanese, سوداني]}
 # Words that are money only sometimes (a pound is a weight too, and DHS is an agency). They never start a review line; they
 # only let a translation of your own words say the same money: "70 pounds" may come back as 70 جنيه.
 money_in_translation:

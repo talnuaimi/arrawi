@@ -41,7 +41,8 @@ _SAID = [re.compile(pattern, re.I) for pattern in (
 _ANY_SCALE = re.compile(rf"(?<![\w']){_one_of(_LONG)}(?!\w)|(?<![\u0621-\u064A])(?:ب)?(?:ال)?(?:{_one_of(_ARABIC)})(?![\u0621-\u064A])", re.I)
 _IN_FIGURES = re.compile(r"(?<![\d.,])1,?000(?:,?000)*(?![\d.,])")      # "multiply by 1000": a scale, told in words of its own
 _ARABIC_MONEY = _one_of([w for w in words.MONEY if re.search("[\u0621-\u064A]", w)])
-_FIGURES_AS_A_SCALE = re.compile(rf"(?:(?<![^\W\d_])(?:{_one_of(words.WORDS['numbers']['kept_in']['figures_after'])})\s*|(?:^|[,;:(])\s*)1,?000(?:,?000)*(?![\d.,])(?:\s*{_MONEY}|\s*(?:$|[,;:.)]))", re.I)
+_FIGURES_AS_A_SCALE = re.compile(rf"(?:(?<![^\W\d_])(?:{_one_of(words.WORDS['numbers']['kept_in']['figures_after'])})\s*|(?:^|[;:(]|(?<!\d )(?<![^\W\d_])in\s|,(?=\s*1,?000\s*{_MONEY}))\s*)1,?000(?:,?000)*(?![\d.,])(?:\s*{_MONEY}|\s*(?:$|[,;:.)]))", re.I)
+_COUNTS = re.compile(rf"\s*(?:the\s+|total\s+)?(?:{_one_of(_LISTS['counts'])})(?![^\W\d_])", re.I)
 _BARE_MONEY = re.compile(rf"(?:^|\bin\s+|\bب(?:ال)?){_MONEY}{_STOP}|(?<![^\W\d_])بال(?:{_ARABIC_MONEY})", re.I)
 _BREAK = re.compile(r"[,;:.()\[\]؛،–—]")
 _IN_A_UNIT = re.compile(rf"(?<![^\W\d_])(?:of\s+)?(?:{_one_of({**_LONG, **_SHORT, **{str(w).lower(): 1 for w in words.SCALES}})})(?![^\W\d_])(?:\s+of(?!\w))?", re.I)
@@ -79,7 +80,7 @@ def read(text):
     word in a sentence about something else ("projects above one million dirhams", "in AED, not in thousands")."""
     text = _plain(text)
     found, settled = set(), set()                            # settled: the scale words that are known not to be the column's own
-    counts = re.match(rf"\s*(?:the\s+|total\s+)?(?:{_one_of(_LISTS['counts'])})(?![^\W\d_])", text, re.I)
+    counts = _COUNTS.match(text)
     for pattern in _SAID:
         for match in pattern.finditer(text):
             size = _size(match.group("scale"))
@@ -108,7 +109,10 @@ def read(text):
         return (found.pop(), False) if len(found) == 1 else (None, True)
     if _FIGURES_AS_A_SCALE.search(text):
         return None, True
-    for match in _ANY_SCALE.finditer(text):
+    plain, money = _BARE_MONEY.search(text), re.search(_MONEY, text, re.I)
+    for match in () if plain else _ANY_SCALE.finditer(text):  # "Price in AED. Some homes cost millions": the unit is said
+        if not money and not re.search(r"(?:^|[,;:.()\[\]]|\bin|\bب(?:ال)?)\s*$", text[:match.start()], re.I) and not re.match(r"ب", match.group(0)):
+            continue                                         # "visits to a site with thousands of pages"
         before, lead = _words(text[:match.start()])[-1:], text[:match.start()][-60:]
         if not (settled & set(range(match.start(), match.end())) or counts or before and (before[0][-1].isdigit() or before[0] in _NOT_AFTER)
                 or _LISTS["denied_by"] & set(_words(re.split(_BREAK, lead)[-1])) or _words(text[match.end():])[:1] and _words(text[match.end():])[0] in _LISTS["not_before"]):
@@ -157,9 +161,19 @@ def unread(table, column):
 
 def in_base_words(text):
     """"Revenue in thousands of AED" is "Revenue in AED": for a heading above numbers that are shown in full."""
-    text = re.sub(rf"(?<!\w)(?:{_one_of(_LONG)})\s+of\s+(?={_OF}{_MONEY})", "", text, flags=re.I)
-    text = re.sub(rf"(?<!\w)(?:{_one_of(_LONG)})\s+(?={_MONEY})", "", text, flags=re.I)
-    return re.sub(rf"({_MONEY})\s+(?:{_one_of(_LONG)})(?!\w)", r"\1", text, flags=re.I)
+    many = _one_of([w for w in _LONG if w.endswith("s")])
+    text = re.sub(rf"(\bin\s+)(?:{many})\s+(?:of\s+)?(?={_OF}{_MONEY})", r"\1", text, flags=re.I)         # never "over two billion dirhams"
+    text = re.sub(rf"(\bin\s+{_MONEY}|[(,]\s*{_MONEY})\s+(?:{many})(?!\w)", r"\1", text, flags=re.I)
+    many = "|".join(w for w in ("\u0622\u0644\u0627\u0641", "\u0627\u0644\u0627\u0641", "\u0645\u0644\u0627\u064a\u064a\u0646", "\u0645\u0644\u064a\u0627\u0631\u0627\u062a"))
+    return re.sub(rf"(?<![\u0621-\u064A])\u0628(?:{many})\s+(?={_MONEY})", "\u0628", text)
+
+
+def counts(table, column):
+    """Whether a column's documentation opens by saying it counts something: "Number of tickets"."""
+    from .table import _documentation_words
+    entry = (getattr(table, "documentation", None) or {}).get(column)
+    about = _plain(_documentation_words(entry) if isinstance(entry, dict) else str(entry or ""))
+    return _COUNTS.match(about) is not None and not re.search(_MONEY, about, re.I)
 
 
 def plainly_described(table, column):

@@ -168,7 +168,7 @@ def tidy(text, card):
     text = _with_separators(_unmarked(text), quantity.in_full(card), facts, of_result(card))
     if card.answer_in == "ar":
         text = steady(text, english_of(card), terms_of(card))
-    if text and quantity.times_of(card) and not re.search(r"\d", text):      # a heading of numbers that are shown in full
+    if text and quantity.times_of(card) and not re.search(r"(?<!\d)(?!(?:19|20)\d\d(?!\d))[\d,.]*\d{3}", text):      # a heading of numbers that are shown in full
         text = scale.in_base_words(text)
     return _without_about(one_scale(text))
 
@@ -334,7 +334,7 @@ def as_sent(card):
     kept = told(card)                                       # a card from an older file has no "sent": what the documentation said is taken out here
     seen = copy.copy(card)
     seen.__dict__.pop("_said_numbers", None)                # worked out for the card's own words, with all it knows
-    seen.told = {**kept, "documentation": {}, "documented_as": {}, "row_line": "", "numbers": _without_the_documented(kept.get("numbers")),
+    seen.told = {**kept, "documentation": {}, "documented_as": {}, "row_line": "", "scaled_limits": [], "numbers": _without_the_documented(kept.get("numbers")),
                  **(kept.get("sent") or {}), "sent": None}
     if card.source is not None:
         seen.source = card.source.without_documentation()
@@ -369,9 +369,8 @@ def missing_numbers(text, card, more=(), more_percent=(), years=True, counts=Tru
         shown = [card.facts.get("rows_kept", len(card.result))]
     sizes = quantity.times_of(card)
     given = extra_numbers(card, counts=counts) + asked + list(more) + shown
-    if sizes and card.sql:                                  # WHERE revenue > 200000 of a column in thousands: "above 200 million"
-        scaled = {size: [c for c in card.source.columns if scale.of_column(card.source, c) == size] for size in set(sizes.values())} if card.source is not None else {}
-        given += [n * size for size, columns in scaled.items() for n in compared_with(card.sql, [*columns, *(c for c, of in sizes.items() if of == size)])]
+    if card.sql:                                  # WHERE revenue > 200000 of a column in thousands: "above 200 million"
+        given += [limit * size for limit, size in _scaled_limits(card)]
 
     def not_in(result, text):
         return unsourced_numbers(text, result, given, counts=asked,
@@ -384,7 +383,28 @@ def missing_numbers(text, card, more=(), more_percent=(), years=True, counts=Tru
     if missing and sizes and kept_in_words(card, text):     # "Sharjah made 212,400 (in thousands of AED)": the scale is said, once, beside it
         scaled = {number["written"] for number in _numbers_at(text) if number["scale"]}      # "212 thousand" says its own
         missing = [written for written in missing if written in scaled or beside_money(text, written) or not_in(card.result, written)]
+    missing += [written for written in _a_count_as_money(text, card) if written not in missing and not any(value in more for _, value, _, _ in numbers_in(written))]
+    limits = {limit for limit, size in _scaled_limits(card)} - {value for _, value, _, _ in numbers_in(card.question or "")}
+    if limits:                                               # WHERE revenue > 200000 is 200 million: "AED 200,000" is not that limit
+        full, given = quantity.in_full(card), [n for n in given if n not in limits]
+        missing += [number["written"] for sentence in sentences(text or "") for number, _ in money_said(sentence)
+                    if number["value"] in limits and number["written"] not in missing and not_in(full, number["written"])]
     return missing
+
+
+def _scaled_limits(card):
+    """[(a number the query compares a column kept in thousands with, 1000)]: 200000 in WHERE revenue > 200000."""
+    return [(limit, size) for _, limit, size in told(card)["scaled_limits"]]
+
+
+def _limits_in_scale(card, table, entries):
+    """[[column, limit, size]] for _scaled_limits, found when the result is made and kept with the card."""
+    if table is None or not card.sql or not re.search(r"\d{2}", str(card.sql)):
+        return []
+    own = {str(c): scale.of_column(table, c) for c in table.columns if table.kind(c) == "number"}
+    own.update({entry["column"]: entry["times"] for entry in entries if entry.get("times")})      # revenue * 1000 AS revenue is in full
+    return [[column, limit, size] for column, size in own.items() if (size or 1) > 1
+            for limit in compared_with(card.sql, [column], as_they_are=True)]
 
 
 def kept_in_words(card, text):
@@ -452,15 +472,14 @@ def _limits(card, column, times=None):
 
 
 def _a_count_as_money(text, card):
-    """["212,000"]: numbers written with a currency that stand in the result only as a count or as a number whose documentation
-    names no currency (212,000 tickets beside AED 212 million of revenue). Said only when the result has an amount to confuse it with."""
-    if card.result is None or card.source is None or not currencies_in(text or ""):
+    """["212,000"]: numbers written with a currency that stand in the result only as a count (212,000 tickets beside AED 212
+    million of revenue). Said only when the result has an amount to confuse it with."""
+    if card.result is None or not currencies_in(text or ""):
         return []
     entries = quantity.record(card)
     amounts = [place for place, entry in enumerate(entries) if entry["what"] == quantity.AMOUNT and entry.get("currency")]
-    plain = {str(c).lower() for c in card.source.columns if scale.plainly_described(card.source, c)}
     counts = [place for place, entry in enumerate(entries) if entry["what"] == quantity.COUNT
-              or entry["what"] == quantity.NUMBER and not entry.get("currency") and entry["column"].lower() in plain]
+              or entry["what"] == quantity.NUMBER and not entry.get("currency") and entry.get("counts")]
     if not amounts or not counts:
         return []
     result, found = quantity.in_full(card), []
@@ -472,8 +491,10 @@ def _a_count_as_money(text, card):
             def near(values):
                 return bool(((values.abs() - abs(number["value"])).abs() <= number["tolerance"]).any())
             cells = {place: pd.to_numeric(result.iloc[:, place], errors="coerce").astype(float) for place in amounts + counts}
-            if any(near(cells[place].dropna()) for place in counts) and unsourced_numbers(number["written"], result.iloc[:, [
-                    place for place in range(len(entries)) if place not in counts]], given) and not any(
+            others = [pd.to_numeric(result.iloc[:, place], errors="coerce").astype(float).dropna() for place, entry in enumerate(entries)
+                      if place not in counts and entry["what"] is not None]
+            if any(near(cells[place].dropna()) for place in counts) and not any(near(values) for values in others) and unsourced_numbers(
+                    number["written"], result.iloc[:, amounts], given) and not any(
                     near((cells[a] / cells[c].where(cells[c] != 0)).dropna()) for a in amounts for c in counts):      # AED 50 for each ticket
                 found.append(number["written"])
     return found
@@ -495,7 +516,8 @@ def _in_another_currency(text, card):
     if card.result is None or not currencies_in(text or ""):
         return []
     entries = quantity.record(card)
-    amounts = {place: entry["currency"] for place, entry in enumerate(entries) if entry["what"] == quantity.AMOUNT and entry.get("currency")}
+    amounts = {place: entry.get("currency") or entry["worth"] for place, entry in enumerate(entries)
+               if entry["what"] == quantity.AMOUNT and entry.get("currency") or entry.get("worth")}       # as it is, or worked out: revenue_usd
     if not amounts:
         return []
     result, summary = quantity.in_full(card), _summary_in_full(card) if card.facts.get("whole_result") else {}
@@ -571,7 +593,7 @@ def sent_to(step, card, described=False):
 # file with another table (given for the next query) never has old numbers explained with the new table's words. A
 # file saved before this was kept has nothing to go by, and says nothing, in place of borrowing.
 def nothing_told():
-    return {"documentation": {}, "documented_as": {}, "date_spans": {}, "years": {}, "year_columns": [], "name_columns": [], "key_columns": [], "code_columns": [], "shape_line": "", "row_line": "", "copies": None, "rows_with_data": None, "kinds": {}, "chart": {}, "numbers": None, "table_currencies": []}
+    return {"documentation": {}, "documented_as": {}, "date_spans": {}, "years": {}, "year_columns": [], "name_columns": [], "key_columns": [], "code_columns": [], "shape_line": "", "row_line": "", "copies": None, "rows_with_data": None, "kinds": {}, "chart": {}, "numbers": None, "table_currencies": [], "scaled_limits": []}
 
 
 _GUESSED_ROW = re.compile(r"One row of the table is one pair of .*$", re.S)
@@ -589,6 +611,7 @@ def told(card):
         return found
     found["kinds"] = dict(of_result(card))
     found["numbers"] = quantity.of_result(card)             # what each number of the result is (quantity.py)
+    found["scaled_limits"] = _limits_in_scale(card, table, found["numbers"])
     names = {str(column) for column in card.result.columns}
     found["chart"] = {str(name): entry for name, entry in (for_chart(card) or {}).items() if str(name) in names}
     if table is not None:
@@ -1136,12 +1159,12 @@ def result_notes(card):
         return []
     notes = []
     asked = {value for _, value, _, percent in numbers_in(str(card.question or "")) if not percent}
-    for column in table.columns:                             # "over AED 200 million" written as 200000000 for a column in thousands
-        size = scale.of_column(table, column) if asked else None
-        for limit in sorted(asked & set(compared_with(card.sql, [column], as_they_are=True))) if (size or 1) > 1 else ():
-            if limit >= size:
-                said = [str(column), f"{limit:,.0f}", scale.in_words(size), f"{limit / size:,.10g}"]
-                notes.append(Check("scale_unread", LIMIT_IN_FULL.format(column=said[0], limit=said[1], scale=said[2], right=said[3]), said))
+    in_its_scale = scale.said(str(card.question or "")) not in (None, 1) or re.search(r"(?<!\d)1000(?!\d)|1e3", str(card.sql or ""), re.I)
+    limits = {(limit, size): column for column, limit, size in reversed(told(card)["scaled_limits"])}      # one line for each limit
+    for (limit, size), column in limits.items() if not in_its_scale else ():      # "over AED 200 million" written as
+        if limit in asked and limit >= size:                 # 200000000 for a column in thousands
+            said = [column, f"{limit:,.0f}", scale.in_words(size), f"{limit / size:,.10g}"]
+            notes.append(Check("scale_unread", LIMIT_IN_FULL.format(column=said[0], limit=said[1], scale=said[2], right=said[3]), said))
     for entry in quantity.record(card):   # worked out from a column in thousands, in a way that was not followed
         if entry.get("kept_in"):
             named = [entry["column"], ", ".join(entry["kept_in"])]
@@ -1173,8 +1196,6 @@ def word_problems(card):
             missing += missing_numbers(part, card)
         points = point_problems(card)                      # numbers said in percentage points: {as written: a line, or None when right}
         missing = [written for written in missing if written not in points]
-        for part in (card.title, card.subtitle, card.text):
-            missing += [written for written in _a_count_as_money(part, card) if written not in missing]
         if missing:
             problems += number_problems(card, missing)
         problems += [line for line in points.values() if line is not None]

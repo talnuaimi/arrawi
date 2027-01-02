@@ -58,9 +58,9 @@ def column_units(card, lang="en"):
             units[name] = PERCENT if entry["what"] == quantity.PERCENTAGE else WORDS["numbers"]["percentage_points"]["ar" if lang == "ar" else "en"]
         elif entry["what"] == quantity.AMOUNT and entry["unit"] and str(entry["unit"]).count("{}") == 1:
             units[name] = str(entry["unit"])
-        elif entry["what"] == quantity.AMOUNT and isinstance(getattr(card, "unit", None), str) and card.unit.count("{}") == 1:
+        elif (entry["what"] == quantity.AMOUNT or entry.get("worth")) and isinstance(getattr(card, "unit", None), str) and card.unit.count("{}") == 1:
             codes = set().union(*currencies_in(card.unit).values()) if currencies_in(card.unit) else set()
-            if entry["currency"] in codes:                   # the words' own way to write it, on the amounts alone: never on 52 flats
+            if (entry["currency"] or entry.get("worth")) in codes:                   # the words' own way to write it, on the amounts alone: never on 52 flats
                 units[name] = scale.without(card.unit) if entry.get("times") else card.unit
     return units
 
@@ -140,8 +140,10 @@ def with_percent(card, chart, proposed=False):
             named = currencies_in(unit)
             codes = set().union(*named.values()) if named else set()
             paid = [name for name, entry in entries.items() if entry["what"] == quantity.AMOUNT and entry["currency"] in codes]
-            if codes and paid and not any(m in paid for m in measures):       # the money is in another column of this result: these are
+            if codes and paid and not any(m in paid or (entries.get(m) or {}).get("worth") in codes for m in measures):       # the money is in another column of this result: these are
                 unit = None                                                   # flats, visitors, days
+            elif codes and any((entries.get(m) or {}).get("worth") == "" or (entries.get(m) or {}).get("worth") not in (None, *codes) for m in measures):
+                unit = None                                                   # a share of the money, or the amount in another currency
             elif codes and any(what in (quantity.COUNT,) + quantity.PERCENTAGES
                              or (what == quantity.AMOUNT and entries[m]["currency"] not in codes) for m, what in zip(measures, whats)):
                 unit = None

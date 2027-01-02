@@ -653,6 +653,12 @@ def currencies_in(text):
             if form in _MONEY:
                 found[word] = _MONEY[form]
                 break
+    if any(len(codes) > 1 for codes in found.values()):      # "UAE dirhams": whose they are is said beside them
+        beside = re.findall(r"[^\W\d_]+", str(text).lower())
+        for word in [word for word, codes in found.items() if len(codes) > 1]:
+            places = {near for at, one in enumerate(beside) if one == word.lower() for near in beside[max(at - 1, 0):at] + beside[at + 1:at + 2]}
+            own = {code for code in found[word] if places & {form for name in words.WORDS["money_of"].get(code, ()) for form in (str(name), "ال" + str(name))}}
+            found[word] = own or found[word]
     return found
 
 

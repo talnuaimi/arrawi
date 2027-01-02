@@ -16,6 +16,8 @@ One entry for each column of the result, in the result's order:
               settle it (a share known only by its name)
     currency  for an amount: the currency's code
     unit      for an amount whose file writes the unit ("AED 1200"): how it is written, with {} for the number
+    worth     for a number worked out from amounts: the currency it is still in (revenue - cost), "" when it is no amount any
+              more (a share, a count), None when that cannot be told
     kept_in   the table's columns in thousands it comes from, when its own scale could not be followed (shown as it is)
     times     what one of its numbers stands for, when the table keeps the column in thousands, millions or billions (1000
               for "in thousands of AED"), 1 when it is known to be in full, None when nothing says (scale.py)
@@ -28,7 +30,7 @@ import pandas as pd
 from . import scale as kept_in
 from . import words
 from .checks import currencies_in
-from .lineage import FRACTION, POINTS, UNRESOLVED, describe, times, trace, worked_out
+from .lineage import FRACTION, POINTS, UNRESOLVED, describe, money_in, times, trace, worked_out
 
 COUNT, AMOUNT, PERCENTAGE, POINTS_CHANGE, NUMBER, UNREAD = "count", "amount", "percentage", "percentage points", "number", "unread"
 PERCENTAGES = (PERCENTAGE, POINTS_CHANGE)
@@ -68,6 +70,8 @@ def _table_percentages(table):
     stats = None
     for column, (kind, by) in (getattr(table, "kinds", None) or {}).items():
         if kind != "percentage" or str(column).lower() in found:
+            continue
+        if by != "documentation" and (kept_in.of_column(table, column) or 1) != 1:     # "Growth in revenue, in thousands of AED" is an amount
             continue
         scale = "either"
         entry = (getattr(table, "documentation", None) or {}).get(column)
@@ -133,10 +137,22 @@ def of_result(card):
     sizes = {str(c).lower(): kept_in.of_column(table, c) for c in table.columns if table.kind(c) == "number"}
     written = {str(c).lower() for c in table.columns if kept_in.plainly_described(table, c)}
     sizes = {column: size or 1.0 for column, size in sizes.items() if size is not None or column in written}
-    sizes.update({str(c).lower(): 1.0 for c in table.columns if table.kind(c) == "number" and table.kinds.get(c, ("",))[0] == "percentage"})   # a rate has no scale
+    rates = {str(c).lower() for c in table.columns if table.kind(c) == "number" and table.kinds.get(c, ("",))[0] == "percentage" and sizes.get(str(c).lower(), 1) == 1}
+    sizes.update({c: 1.0 for c in rates})                    # a rate has no scale
+    paid = {str(c).lower(): _table_currency(table, c) for c in table.columns if table.kind(c) == "number"}
+    counted = {str(c).lower() for c in table.columns if kept_in.counts(table, c)}
+    money = {c: True if code else False if c in sizes and sizes[c] == 1 and c in rates or c in counted
+             else None for c, code in paid.items()}
     unread = {str(c).lower() for c in table.columns if table.kind(c) == "number" and str(c).lower() not in sizes and kept_in.unread(table, c)}
     names = [str(c) for c in card.result.columns] if card.result is not None else []
     for position, entry in enumerate(found):
+        if entry["what"] == NUMBER and names[position].lower() in counted:
+            entry["counts"] = True
+        if entry["what"] in (NUMBER, UNREAD) and card.sql:   # worked out: still money, or not any more
+            codes = {code[0] for column, code in paid.items() if code and re.search(rf"(?<!\w){re.escape(column)}(?!\w)", card.sql, re.I)}
+            said = set().union(*currencies_in(names[position]).values()) if currencies_in(names[position]) else set()
+            worth = money_in(card.sql, table, names[position], money, position, names.count(names[position]) == 1) if len(codes) == 1 else None
+            entry["worth"] = (said or codes).copy().pop() if worth and len(said or codes) == 1 else "" if worth is False else None
         if entry["what"] in (AMOUNT, NUMBER, UNREAD):
             by_name = kept_in.named(names[position])
             if not card.sql:

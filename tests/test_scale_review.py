@@ -204,3 +204,78 @@ def test_a_limit_written_in_full_for_a_column_in_thousands_is_said(limit, questi
                   sql=f"SELECT COUNT(*) AS n FROM d WHERE {limit}")
     lines = [str(line) for line in card.checks if line.code == "scale_unread"]
     assert bool(lines) == warned and (not warned or "should be 200,000" in lines[0])
+
+
+# What an independent check of these fixes found, each kept here.
+
+AMOUNTS = dict(data=dict(city=["A", "B", "C"], revenue=[212000, 150000, 300500], cost=[100000, 90000, 1000], tickets=[212000, 500, 700]),
+               docs={"revenue": UNIT, "cost": "Cost, in thousands of AED", "tickets": "Number of tickets"})
+
+
+def codes(card):
+    return {line.code for line in card.checks} & {"numbers", "scale_unread", "currency"}
+
+
+@pytest.mark.parametrize("heading, shown", [
+    ("Revenue in thousands of AED", "Revenue in AED"), ("Revenue in 2026, in thousands of AED", "Revenue in 2026, in AED"),
+    ("Revenue, AED millions", "Revenue, AED"), ("الإيرادات بآلاف الدراهم", "الإيرادات بالدراهم"),
+    *[(said, said) for said in ("Sales passed over two billion dirhams", "More than a billion dirhams", "Projects worth billions of dirhams", "Thousands of dirhams lost")]])
+def test_only_a_heading_that_gives_the_unit_is_rewritten(heading, shown):
+    from arrawi import scale
+    assert scale.in_base_words(heading) == shown
+
+
+@pytest.mark.parametrize("described", ["Monthly service fee in AED", "Average ticket price in AED", "Annual budget in AED", "Salary in AED"])
+def test_money_that_is_no_count_is_not_called_one(described):
+    card, _ = ask("A pays AED 5,000.", data=dict(city=["A", "B"], fee=[5000, 6000], sales=[10, 20]), docs={"fee": described, "sales": "Number of sales"}, sql="SELECT * FROM d")
+    assert not codes(card)
+
+
+@pytest.mark.parametrize("worked_out, unit", [
+    ("SUM(revenue - cost) AS v", "AED {}"), ("SUM(revenue) / SUM(tickets) AS v", "AED {}"), ("SUM(revenue) * 1.05 AS v", "AED {}"),
+    ("SUM(cost) / SUM(revenue) AS v", None), ("SUM(tickets) AS v", None), ("SUM(revenue) / 3.6725 AS v_usd", None)])
+def test_a_worked_out_amount_keeps_its_currency_and_a_share_or_a_count_gets_none(worked_out, unit):
+    from arrawi.card_chart import column_units
+    card, _ = ask("Here they are.", **AMOUNTS, sql=f"SELECT city, {worked_out} FROM d GROUP BY city", unit="AED {}")
+    assert column_units(card, "en").get(card.result.columns[1]) == unit
+
+
+@pytest.mark.parametrize("worked_out, said", [
+    ("SUM(revenue) * 5 / 1000 AS service_fee", True), ("SUM(revenue) * 1 / 1000 AS levy", True), ("SUM(revenue) / 1000 AS commission", True),
+    ("SUM(revenue) / 1000 AS revenue_millions", False), ("SUM(revenue) * 0.005 AS service_fee", False)])
+def test_a_division_by_a_thousand_is_a_unit_only_when_its_name_says_so(worked_out, said):
+    card, _ = ask("Here they are.", **AMOUNTS, sql=f"SELECT city, {worked_out} FROM d GROUP BY city")
+    assert ("scale_unread" in codes(card)) == said
+
+
+@pytest.mark.parametrize("sql, words, found", [
+    ("WITH c AS (SELECT city, revenue * 1000 AS revenue FROM d) SELECT city, revenue FROM c WHERE revenue > 200000000", "A made AED 212 million.", set()),
+    ("SELECT city, SUM(revenue) AS total FROM d GROUP BY city HAVING total < 200000000", "All of them.", {"scale_unread"}),
+    ("SELECT city, revenue FROM d WHERE revenue * 1000 > 200000000", "Cities above AED 200 billion.", {"numbers"}),
+    ("SELECT COUNT(*) AS n FROM d WHERE revenue > 200000", "2 cities made more than AED 200,000.", {"numbers"}),
+    ("SELECT COUNT(*) AS n FROM d WHERE revenue > 200000", "2 cities made more than AED 200 million.", set())])
+def test_a_limit_in_the_query_is_read_in_the_scale_of_its_column(sql, words, found):
+    card, _ = ask(words, **AMOUNTS, sql=sql, question="Which cities are on the other side of AED 200 million?")
+    assert codes(card) == found
+
+
+@pytest.mark.parametrize("described", [
+    "Price of the home, in AED. Some homes cost tens of millions", "Ticket price in AED; the park has millions of visitors", "Price in AED, no thousands",
+    "ثمن البيت بالدرهم، وبعض البيوت بالملايين", "Chance, 1 in 1,000", "Sizes: 250, 500, 1000"])
+def test_a_description_that_only_mentions_a_large_number_starts_no_line(described):
+    card, _ = ask("Here it is.", value=2000, description=described)
+    assert "scale_unread" not in codes(card)
+
+
+def test_a_count_said_as_money_is_still_found_on_a_card_opened_from_a_file(tmp_path):
+    card, _ = ask("Here they are.", **AMOUNTS, sql="SELECT revenue, tickets FROM d LIMIT 1")
+    card.save(tmp_path / "c.json")
+    opened = arrawi.Card.load(tmp_path / "c.json")
+    assert "numbers" in codes(opened.reword(text="Revenue was AED 212,000."))
+
+
+def test_an_amount_turned_into_another_currency_is_said_in_that_one():
+    sql = "SELECT SUM(revenue) / 3.6725 AS revenue_usd FROM d"
+    right, _ = ask("Revenue was USD 180.4 million.", **AMOUNTS, sql=sql)
+    wrong, _ = ask("Revenue was AED 180.4 million.", **AMOUNTS, sql=sql)
+    assert "currency" in codes(wrong) and "numbers" not in codes(right)
