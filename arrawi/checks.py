@@ -23,6 +23,10 @@ PERCENT_UNREAD = "Review percentage format for '{column}': Arrawi could not dete
 TEXT_SAYS = "Text says {said}; the calculated value is {calculated} ({column})."
 AVERAGING_RULE = ("Review averaging rule for '{name}': the calculation divides by every row it takes, including rows with no {column} "
                   "({empty} of the {rows} rows it takes). AVG({column}) would take only the rows that have one.")
+LIMIT_IN_FULL = ("Review the limit {limit}: the query compares {column} with it, and {column} is kept in {scale}, so the limit should be {right}. "
+                 "Rows may be missing.")
+UNIT_UNREAD = ("Review the scale of {name}: the documentation of {column} mentions thousands or millions, and Arrawi could not tell whether its "
+               "numbers are kept in them. They are shown as they are. Write \"in thousands of AED\", or \"in AED\" with no scale.")
 SCALE_UNREAD = ("Review the scale of {name}: it is worked out from {column}, which is kept in thousands or millions, in a way Arrawi "
                 "cannot follow. Its numbers are shown as the query gave them.")
 AVERAGING_MAYBE = ("Review averaging rule for '{name}': the calculation divides by every row it takes, with or without a {column}. "

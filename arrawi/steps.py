@@ -10,7 +10,7 @@ import sqlglot
 from sqlglot import exp
 
 from . import guard, markup, quantity, scale
-from .checks import AVERAGING_MAYBE, AVERAGING_RULE, NO_TEXT, NOT_FOUND, PERCENT_UNREAD, POINT_CHANGE, POINT_SCALE, SCALE_UNREAD, TEXT_SAYS, not_matched, NO_ROWS_CODES, TOO_MANY, WORD_CODES, Check, _named_share, code_of, currencies_in, language_of, money_said, numbers_in, sentences, unsourced_currencies, unsourced_numbers
+from .checks import AVERAGING_MAYBE, AVERAGING_RULE, NO_TEXT, NOT_FOUND, PERCENT_UNREAD, POINT_CHANGE, POINT_SCALE, SCALE_UNREAD, UNIT_UNREAD, LIMIT_IN_FULL, TEXT_SAYS, not_matched, NO_ROWS_CODES, TOO_MANY, WORD_CODES, Check, _named_share, code_of, currencies_in, _numbers_at, language_of, money_said, numbers_in, sentences, unsourced_currencies, unsourced_numbers
 from .model import call
 from .problem import ArrawiProblem
 from .table import _documentation_words, clip, number_for_model
@@ -168,10 +168,12 @@ def tidy(text, card):
     text = _with_separators(_unmarked(text), quantity.in_full(card), facts, of_result(card))
     if card.answer_in == "ar":
         text = steady(text, english_of(card), terms_of(card))
+    if text and quantity.times_of(card) and not re.search(r"\d", text):      # a heading of numbers that are shown in full
+        text = scale.in_base_words(text)
     return _without_about(one_scale(text))
 
 
-_THOUSANDS_OF = re.compile(r"(?<![\d.,])(\d{1,3}(?:,\d{3})+(?:\.\d+)?)\s?(" + "|".join(
+_THOUSANDS_OF = re.compile(r"(?<![\d.,])(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{5,}(?:\.\d+)?)\s?(" + "|".join(
     re.escape(w) for w in sorted((w for w in words.SCALES if len(w) > 2), key=len, reverse=True)) + r")(?![^\W\d_]|[-\u2010\u2011][^\W\d_])", re.I)
 _A_RANGE = re.compile(r"\d\s*(?:-|\u2013|\u2014|(?<![^\W\d_])(?:" + "|".join(re.escape(str(w)) for listed in words.WORDS["numbers"]["between_years"].values() for w in listed) + r"))\s*$", re.I)
 
@@ -379,14 +381,16 @@ def missing_numbers(text, card, more=(), more_percent=(), years=True, counts=Tru
                                  exact=names + exact_numbers(card), sample=cut, year_columns=_positions(card, known.get("year_columns")),
                                  codes=_positions(card, known.get("code_columns")))
     missing = not_in(result, text)
-    if missing and sizes and kept_in_words(card, text):     # "Revenue in thousands of AED ... Sharjah has 212,400": the scale is said, once
-        missing = [written for written in missing if beside_money(text, written) or not_in(card.result, written)]
+    if missing and sizes and kept_in_words(card, text):     # "Sharjah made 212,400 (in thousands of AED)": the scale is said, once, beside it
+        scaled = {number["written"] for number in _numbers_at(text) if number["scale"]}      # "212 thousand" says its own
+        missing = [written for written in missing if written in scaled or beside_money(text, written) or not_in(card.result, written)]
     return missing
 
 
-def kept_in_words(card, text=""):
+def kept_in_words(card, text):
+    """Whether this very text says the scale its numbers are in. A heading does not count: a story leaves it out."""
     sizes = set(quantity.times_of(card).values())           # the scale the words say must be the column's own
-    return any(scale.said(markup.plain(str(part or ""))) in sizes for part in (text, card.title, card.subtitle, card.text))
+    return scale.said(markup.plain(str(text or ""))) in sizes
 
 
 def _like_a_year(number):
@@ -441,10 +445,38 @@ def _foreign_unit(card):
     return card.unit if card.unit and unsourced_currencies(card.unit, everywhere)[0] else ""
 
 
-def _limits(card, column):
-    """The numbers the query compares a column with: 50 in WHERE budget > 50."""
+def _limits(card, column, times=None):
+    """The numbers the query compares a column with: 50 in WHERE budget > 50. In full, for a column kept in thousands."""
     compared = re.findall(rf"(?<!\w){re.escape(str(column))}\"?\s*(?:[<>=!]+|between)\s*(\d+(?:\.\d+)?)(?:\s+and\s+(\d+(?:\.\d+)?))?", str(card.sql or ""), re.I)
-    return [float(value) for pair in compared for value in pair if value]
+    return [float(value) * (times or 1) for pair in compared for value in pair if value]
+
+
+def _a_count_as_money(text, card):
+    """["212,000"]: numbers written with a currency that stand in the result only as a count or as a number whose documentation
+    names no currency (212,000 tickets beside AED 212 million of revenue). Said only when the result has an amount to confuse it with."""
+    if card.result is None or card.source is None or not currencies_in(text or ""):
+        return []
+    entries = quantity.record(card)
+    amounts = [place for place, entry in enumerate(entries) if entry["what"] == quantity.AMOUNT and entry.get("currency")]
+    plain = {str(c).lower() for c in card.source.columns if scale.plainly_described(card.source, c)}
+    counts = [place for place, entry in enumerate(entries) if entry["what"] == quantity.COUNT
+              or entry["what"] == quantity.NUMBER and not entry.get("currency") and entry["column"].lower() in plain]
+    if not amounts or not counts:
+        return []
+    result, found = quantity.in_full(card), []
+    given = extra_numbers(card) + _asked_numbers(card) + [limit for place in amounts for limit in _limits(card, entries[place]["column"], entries[place].get("times"))]
+    given += [v for place in amounts for v in (_summary_in_full(card).get(str(result.columns[place])) or {}).values() if isinstance(v, Real)] \
+        if card.facts.get("whole_result") else []
+    for sentence in sentences(text):
+        for number, _ in money_said(sentence):
+            def near(values):
+                return bool(((values.abs() - abs(number["value"])).abs() <= number["tolerance"]).any())
+            cells = {place: pd.to_numeric(result.iloc[:, place], errors="coerce").astype(float) for place in amounts + counts}
+            if any(near(cells[place].dropna()) for place in counts) and unsourced_numbers(number["written"], result.iloc[:, [
+                    place for place in range(len(entries)) if place not in counts]], given) and not any(
+                    near((cells[a] / cells[c].where(cells[c] != 0)).dropna()) for a in amounts for c in counts):      # AED 50 for each ticket
+                found.append(number["written"])
+    return found
 
 
 def _other_limits(card, columns):
@@ -466,13 +498,14 @@ def _in_another_currency(text, card):
     amounts = {place: entry["currency"] for place, entry in enumerate(entries) if entry["what"] == quantity.AMOUNT and entry.get("currency")}
     if not amounts:
         return []
+    result, summary = quantity.in_full(card), _summary_in_full(card) if card.facts.get("whole_result") else {}
     by_row = any(re.search(rf"(?<!\w){re.escape(word)}(?!\w)", str(card.sql or "").lower()) for word in _CURRENCY_COLUMN)      # each row names its currency
     asked = [(number["value"], set().union(*money.values())) for sentence in sentences(str(card.question or "")) for number, money in money_said(sentence)]
-    whole, found = card.facts.get("whole_result") or {}, []
+    whole, found = summary, []
     for sentence in sentences(text):
         for number, money in money_said(sentence):
             codes = set().union(*money.values())
-            limits = [value for place, currency in amounts.items() if currency in codes for value in _limits(card, entries[place]["column"])]
+            limits = [value for place, currency in amounts.items() if currency in codes for value in _limits(card, entries[place]["column"], entries[place].get("times"))]
             if number["value"] in limits or any(number["value"] == value and codes & named for value, named in asked):
                 continue                                     # "over GBP 50": a limit you set
             other = [place for place, currency in amounts.items() if currency not in codes]
@@ -481,11 +514,11 @@ def _in_another_currency(text, card):
                 continue
             if not held and number["value"] in _other_limits(card, [entries[place]["column"] for place in other]):
                 continue                                     # "budgets over GBP 50", of a column that is only filtered on
-            rest = card.result.iloc[:, [place for place in range(len(entries)) if place not in other]]
+            rest = result.iloc[:, [place for place in range(len(entries)) if place not in other]]
             worked_out = [v for column in rest.columns for v in (whole.get(str(column)) or {}).values() if isinstance(v, Real)]
-            cells = [card.result.iloc[:, place].dropna().astype(float) for place in other]
+            cells = [result.iloc[:, place].dropna().astype(float) for place in other]
             theirs = any((abs(values - number["value"]) <= number["tolerance"]).any() for values in cells) or not unsourced_numbers(
-                number["written"], card.result.iloc[:, other], [v for place in other for v in (whole.get(str(card.result.columns[place])) or {}).values() if isinstance(v, Real)])
+                number["written"], result.iloc[:, other], [v for place in other for v in (whole.get(str(result.columns[place])) or {}).values() if isinstance(v, Real)])
             if theirs and unsourced_numbers(number["written"], rest, worked_out):
                 found.append(f"{next(iter(money))} {number['written']}")
     return found
@@ -1102,9 +1135,18 @@ def result_notes(card):
     if table is None or result is None or not card.sql:
         return []
     notes = []
+    asked = {value for _, value, _, percent in numbers_in(str(card.question or "")) if not percent}
+    for column in table.columns:                             # "over AED 200 million" written as 200000000 for a column in thousands
+        size = scale.of_column(table, column) if asked else None
+        for limit in sorted(asked & set(compared_with(card.sql, [column], as_they_are=True))) if (size or 1) > 1 else ():
+            if limit >= size:
+                said = [str(column), f"{limit:,.0f}", scale.in_words(size), f"{limit / size:,.10g}"]
+                notes.append(Check("scale_unread", LIMIT_IN_FULL.format(column=said[0], limit=said[1], scale=said[2], right=said[3]), said))
     for entry in quantity.record(card):   # worked out from a column in thousands, in a way that was not followed
         if entry.get("kept_in"):
-            notes.append(Check("scale_unread", SCALE_UNREAD.format(name=entry["column"], column=", ".join(entry["kept_in"])), [entry["column"], ", ".join(entry["kept_in"])]))
+            named = [entry["column"], ", ".join(entry["kept_in"])]
+            notes.append(Check("scale_unread", (UNIT_UNREAD if entry.get("unread") else SCALE_UNREAD).format(name=named[0], column=named[1]),
+                               named + ["documentation"] if entry.get("unread") else named))
     for position in range(result.shape[1]):
         name = str(result.columns[position])
         for column, counting in averaging(card.sql, table, name, position, scoped=True):
@@ -1131,6 +1173,8 @@ def word_problems(card):
             missing += missing_numbers(part, card)
         points = point_problems(card)                      # numbers said in percentage points: {as written: a line, or None when right}
         missing = [written for written in missing if written not in points]
+        for part in (card.title, card.subtitle, card.text):
+            missing += [written for written in _a_count_as_money(part, card) if written not in missing]
         if missing:
             problems += number_problems(card, missing)
         problems += [line for line in points.values() if line is not None]

@@ -25,7 +25,7 @@ _MONEY = r"(?:(?<![^\W\d_])[بل]?(?:ال)?(?:" + _one_of([w for w in words.MONE
 _L, _ANY = f"(?P<scale>{_one_of(_LONG)})", f"(?P<scale>{_one_of({**_LONG, **_SHORT})})"
 _LISTS = {name: {str(w).lower() for w in listed} for name, listed in words.WORDS["numbers"]["kept_in"].items() if isinstance(listed, list)}
 _THINGS = _one_of(words.WORDS["numbers"]["kept_in"]["things"])
-_OF = r"(?:(?-i:[A-Z][a-z]+|US|U\.S\.)\s+)?"                    # one capitalised word before the currency: thousand US dollars
+_OF = r"(?:(?-i:[A-Z][A-Za-z.]*)\s+)?"                    # one capitalised word before the currency: thousand US dollars
 _START, _STOP = r"(?:^|[,;:.()\[\]/–—-])\s*", r"(?=\s*(?:$|[,;:.()\[\]/–—-]))"
 _AR = f"(?P<scale>{_one_of(_ARABIC)})"
 _SAID = [re.compile(pattern, re.I) for pattern in (
@@ -41,6 +41,7 @@ _SAID = [re.compile(pattern, re.I) for pattern in (
 _ANY_SCALE = re.compile(rf"(?<![\w']){_one_of(_LONG)}(?!\w)|(?<![\u0621-\u064A])(?:ب)?(?:ال)?(?:{_one_of(_ARABIC)})(?![\u0621-\u064A])", re.I)
 _IN_FIGURES = re.compile(r"(?<![\d.,])1,?000(?:,?000)*(?![\d.,])")      # "multiply by 1000": a scale, told in words of its own
 _ARABIC_MONEY = _one_of([w for w in words.MONEY if re.search("[\u0621-\u064A]", w)])
+_FIGURES_AS_A_SCALE = re.compile(rf"(?:(?<![^\W\d_])(?:{_one_of(words.WORDS['numbers']['kept_in']['figures_after'])})\s*|(?:^|[,;:(])\s*)1,?000(?:,?000)*(?![\d.,])(?:\s*{_MONEY}|\s*(?:$|[,;:.)]))", re.I)
 _BARE_MONEY = re.compile(rf"(?:^|\bin\s+|\bب(?:ال)?){_MONEY}{_STOP}|(?<![^\W\d_])بال(?:{_ARABIC_MONEY})", re.I)
 _BREAK = re.compile(r"[,;:.()\[\]؛،–—]")
 _IN_A_UNIT = re.compile(rf"(?<![^\W\d_])(?:of\s+)?(?:{_one_of({**_LONG, **_SHORT, **{str(w).lower(): 1 for w in words.SCALES}})})(?![^\W\d_])(?:\s+of(?!\w))?", re.I)
@@ -68,37 +69,53 @@ def _words(text):
 
 
 def said(text):
-    """What one number in the column stands for, by what is written about the column: 1000 for "in thousands of AED".
-    1 when it names a currency and no scale, None when nothing is said or it cannot be told: two scales, or a scale
+    """What read() finds, without whether something was left unread."""
+    return read(text)[0]
+
+
+def read(text):
+    """(what one number in the column stands for, whether a scale is mentioned that could not be read), by what is written
+    about the column: 1000 for "in thousands of AED". 1 when it names a currency and no scale, None when nothing is said or it cannot be told: two scales, or a scale
     word in a sentence about something else ("projects above one million dirhams", "in AED, not in thousands")."""
     text = _plain(text)
-    found = set()
+    found, settled = set(), set()                            # settled: the scale words that are known not to be the column's own
     counts = re.match(rf"\s*(?:the\s+|total\s+)?(?:{_one_of(_LISTS['counts'])})(?![^\W\d_])", text, re.I)
     for pattern in _SAID:
         for match in pattern.finditer(text):
             size = _size(match.group("scale"))
-            earlier = text[:match.start("scale")]
-            before = _words(earlier)[-1:]
+            lead, clause = _clause(text, match)
+            before = _words(lead)[-1:]
             if before and (before[0][-1].isdigit() or before[0] in _NOT_AFTER):
+                settled.add(match.start("scale"))
                 continue                                     # "per thousand", "one million dirhams", "5 million AED"
             if _words(text[:match.start()])[-1:] in (["per"], ["لكل"]) or re.search(r"/\s*$", text[:match.start()]) or match.group(0).startswith("/"):
+                settled.add(match.start("scale"))
                 continue                                     # "tax per AED thousand of value", "tCO2e/$M"
             if set([word for word in _words(text[match.end("scale"):])[:2] if word != "of"][:1]) & _LISTS["not_before"]:
+                settled.add(match.start("scale"))
                 continue
-            lead, clause = _clause(text, match)
             if _LISTS["denied_by"] & set(_words(lead)):
+                settled.add(match.start("scale"))
                 continue
             if counts and re.search(_MONEY, clause, re.I):   # the number of deals worth millions is a number of deals
+                settled.add(match.start("scale"))
                 continue
             if any(not (money.start() <= match.end() and money.end() >= match.start()) and re.sub(r"\bin\b", "", clause, flags=re.I).strip(" '").lower() not in _SIZES_SAID
                    for money in _BARE_MONEY.finditer(text)) and _BREAK.search(text):
                 continue                                     # "Price in AED, usually in millions": two things are said
             found.add(size)
     if found:
-        return found.pop() if len(found) == 1 else None
+        return (found.pop(), False) if len(found) == 1 else (None, True)
+    if _FIGURES_AS_A_SCALE.search(text):
+        return None, True
+    for match in _ANY_SCALE.finditer(text):
+        before, lead = _words(text[:match.start()])[-1:], text[:match.start()][-60:]
+        if not (settled & set(range(match.start(), match.end())) or counts or before and (before[0][-1].isdigit() or before[0] in _NOT_AFTER)
+                or _LISTS["denied_by"] & set(_words(re.split(_BREAK, lead)[-1])) or _words(text[match.end():])[:1] and _words(text[match.end():])[0] in _LISTS["not_before"]):
+            return None, True
     if _ANY_SCALE.search(text) or _IN_FIGURES.search(text):
-        return None
-    return 1.0 if re.search(_MONEY, text, re.I) else None
+        return None, False
+    return (1.0 if re.search(_MONEY, text, re.I) else None), False
 
 
 _SIZES_SAID = {*_LONG, *_SHORT, *_ARABIC}
@@ -129,6 +146,20 @@ def named(name, divided=False):
         if not after or re.fullmatch(r"(?:19|20)\d\d", after) or re.fullmatch(_MONEY, after, re.I) or re.fullmatch(_THINGS, after, re.I):
             return size
     return None
+
+
+def unread(table, column):
+    """Whether a column's documentation mentions thousands or millions in a way that could not be read."""
+    from .table import _documentation_words
+    entry = (getattr(table, "documentation", None) or {}).get(column)
+    return of_column(table, column) is None and read(_documentation_words(entry) if isinstance(entry, dict) else str(entry or ""))[1]
+
+
+def in_base_words(text):
+    """"Revenue in thousands of AED" is "Revenue in AED": for a heading above numbers that are shown in full."""
+    text = re.sub(rf"(?<!\w)(?:{_one_of(_LONG)})\s+of\s+(?={_OF}{_MONEY})", "", text, flags=re.I)
+    text = re.sub(rf"(?<!\w)(?:{_one_of(_LONG)})\s+(?={_MONEY})", "", text, flags=re.I)
+    return re.sub(rf"({_MONEY})\s+(?:{_one_of(_LONG)})(?!\w)", r"\1", text, flags=re.I)
 
 
 def plainly_described(table, column):

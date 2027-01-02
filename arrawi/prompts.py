@@ -45,6 +45,8 @@ Rules:
 - sql: one SELECT on the table {table} (WITH is fine). Nothing that changes data.
 - Return every group. Do not cut the result with LIMIT unless the person asked for a number of items; the chart cuts long lists itself.
 - Give the result columns short, readable snake_case names. Do not round; code writes the numbers.
+- When a column's description says its numbers are in thousands or millions, leave them so: never multiply or divide to change
+  that, code shows them in full. Write a limit in the column's own scale: "over 200 million" is > 200000 in a column in thousands.
 - Write text values exactly as they appear in the data (the listed values show the spelling and capitals).
   A column's "values:" line is every value it has, unless it ends with "..."; "most common:" is only some of them.
 - A single number is one row. Time goes in time order; other groups largest first.

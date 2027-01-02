@@ -133,18 +133,21 @@ def of_result(card):
     sizes = {str(c).lower(): kept_in.of_column(table, c) for c in table.columns if table.kind(c) == "number"}
     written = {str(c).lower() for c in table.columns if kept_in.plainly_described(table, c)}
     sizes = {column: size or 1.0 for column, size in sizes.items() if size is not None or column in written}
+    sizes.update({str(c).lower(): 1.0 for c in table.columns if table.kind(c) == "number" and table.kinds.get(c, ("",))[0] == "percentage"})   # a rate has no scale
+    unread = {str(c).lower() for c in table.columns if table.kind(c) == "number" and str(c).lower() not in sizes and kept_in.unread(table, c)}
     names = [str(c) for c in card.result.columns] if card.result is not None else []
     for position, entry in enumerate(found):
-        if entry["what"] in (AMOUNT, NUMBER):
+        if entry["what"] in (AMOUNT, NUMBER, UNREAD):
             by_name = kept_in.named(names[position])
             if not card.sql:
                 entry["times"] = sizes.get(names[position].lower())
                 continue
             entry["times"], scaled = times(card.sql, table, names[position], sizes, position, names.count(names[position]) == 1,
-                                            by_name or kept_in.named(names[position], divided=True))
+                                            by_name or kept_in.named(names[position], divided=True), unread)
             if entry["times"] is None:                       # not followed: what the query itself calls it, or a line for the author
                 entry["times"] = by_name
                 entry["kept_in"] = None if by_name else scaled or None
+                entry["unread"] = bool(set(scaled) & unread)
     return found
 
 

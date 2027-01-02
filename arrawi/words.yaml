@@ -64,9 +64,9 @@ numbers:
     ar: "{} نقطة مئوية"
   point_words: [percentage point, percentage points, point, points, pp, pt, pts, نقطة, نقاط, نقطتين, نقطتان]
   scales:
-    1000: [k, thousand, ألف, آلاف]
-    1000000: [m, mn, million, millions, مليون, ملايين]
-    1000000000: [b, bn, billion, billions, مليار, مليارات]
+    1000: [k, thousand, thousands, ألف, الف, ألفا, الفا, ألفاً, الفاً, آلاف, الاف]
+    1000000: [m, mn, million, millions, مليون, مليونا, مليوناً, ملايين]
+    1000000000: [b, bn, billion, billions, مليار, مليارا, ملياراً, مليارات]
   scale_names:
     1000: {en: thousand, ar: ألف}
     1000000: {en: million, ar: مليون}
@@ -93,6 +93,7 @@ numbers:
     # thousands". And what follows a word that is no scale: "thousands separator".
     denied_by: [not, never, no, previously, formerly, originally, converted, usually, often, typically, rounded, nearest, divide, divided, multiply, worth, ليس, وليس, سابقا, عادة]
     not_before: [separator, separators, rows]
+    figures_after: [by, x, ×, in]         # "multiply by 1000", "x 1000"
     # A column of these holds no amounts, whatever the amounts in its description are.
     counts: [number of, count of, no. of, flag, rank, ranking, whether, عدد]
     # In a column's name: what a scale word may stand after (gdp_bn, revenue_millions; not region_mn, is_million), and

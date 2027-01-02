@@ -374,8 +374,8 @@ def _is_a_place(function):
     return name.replace("_", "").lower() in {place.lower() for place in _PLACES}
 
 
-def compared_with(sql, columns):
-    """The numbers a query compares the named columns with (WHERE revenue > 200000, HAVING SUM(revenue) BETWEEN 1 AND 5)."""
+def compared_with(sql, columns, as_they_are=False):
+    """as_they_are: only where the column is not multiplied or divided first. The numbers a query compares the named columns with (WHERE revenue > 200000, HAVING SUM(revenue) BETWEEN 1 AND 5)."""
     try:
         tree, wanted = sqlglot.parse_one(str(sql or "").strip().rstrip(";"), read="duckdb"), {str(c).lower() for c in columns}
     except Exception:
@@ -383,6 +383,8 @@ def compared_with(sql, columns):
     found = []
     for test in tree.find_all(exp.GT, exp.GTE, exp.LT, exp.LTE, exp.EQ, exp.NEQ, exp.Between):
         sides = [test.this, *(test.args.get(part) for part in ("expression", "low", "high") if test.args.get(part) is not None)]
+        if as_they_are and any(side.find(exp.Mul, exp.Div, exp.IntDiv) for side in sides if _number(side) is None):
+            continue
         if any(column.name.lower() in wanted for side in sides for column in side.find_all(exp.Column) if not column.find_ancestor(exp.Count)):
             found += [number for number in map(_number, sides) if number is not None]
     return found
@@ -400,31 +402,35 @@ _SCALES = (1.0, 1e3, 1e6, 1e9, 1e12)
 class _Sizes(dict):
     """{column: what its numbers stand for}, which remembers the columns a result was worked out from."""
 
-    def __init__(self, sizes):
+    def __init__(self, sizes, named=None):
         super().__init__(sizes)
         self.read = set()
+        self.named = named                                   # the scale the result column's own name gives
+        self.as_units = False                                # read a 0.001 as a change of unit, not as a rate
+        self.guessed = False                                 # a number in full was divided by 1000: a change of unit, or a thousandth
 
     def of(self, column):
         self.read.add(column)
         return self.get(column)
 
 
-def times(sql, table, name, sizes, position=None, starred=False, named=None):
+def times(sql, table, name, sizes, position=None, starred=False, named=None, unread=()):
     """(what one number of a result column stands for, [columns it comes from that are not kept in full]), by what the
     query does to the table's columns. sizes: {a column in lower case: what its numbers stand for}, for those that are
     known. SUM(revenue) of a column in thousands is in thousands, SUM(revenue) * 1000 is in full, and revenue / flats
     is still in thousands. None when it cannot be followed for certain. named: the scale the result column's own name
     gives. A column in full that is divided by 1000 is in thousands only when its new name says so: a price for a
-    kilogram divided by 1000 is the price of a gram."""
-    if not sql or table is None or not sizes:
+    kilogram divided by 1000 is the price of a gram. unread: columns whose description mentions a scale that could not
+    be read; they are listed with the others when the result uses them."""
+    if not sql or table is None or not sizes and not unread:
         return None, []
-    sizes = _Sizes(sizes)
+    sizes = _Sizes(sizes, named)
     with _ONE_AT_A_TIME:
         node = _top(str(sql).strip().rstrip(";"), str(table.name), tuple(str(c) for c in table.columns), str(name), position, bool(starred))
         size = _times_of(node, sizes) if node is not None else None
     size = next((known for known in _SCALES if size is not None and math.isclose(size, known, rel_tol=1e-9)), None)
-    scaled = sorted(column for column in sizes.read if (sizes.get(column) or 1) != 1)
-    if size not in (None, 1) and not scaled and size != named:
+    scaled = sorted(column for column in sizes.read if (sizes.get(column) or 1) != 1 or column in unread)
+    if sizes.guessed and size != named:
         size = None
     return size, scaled
 
@@ -469,24 +475,47 @@ def _constant(expression, node):
     return None
 
 
-def _product(expression, node):
-    """(the numbers written in a product or a division multiplied together: the powers of ten, and the rest; [(another
-    part, whether it divides)]; whether a power of ten multiplies something that was already divided)."""
+class _Numbers:
+    """The numbers written in a product or a division. up, down: the powers of ten it is multiplied and divided by;
+    the rest of them (a tax, a twelfth) change nothing, unless one is over 1,000 (mixed); small: a 0.001 or a 0.000001 it is multiplied by, which is a rate (0.1%) or a
+    change of unit; late: whether a power of ten multiplies something that was already divided."""
+
+    def __init__(self):
+        self.up = self.down = self.small = 1.0
+        self.late = self.mixed = False
+        self.parts = []                                      # [(another part, whether it divides)]
+
+
+def _product(expression, node, found=None, below=False):
+    """The numbers and the other parts of a product or a division (_Numbers). None when it divides by zero."""
+    found = found or _Numbers()
     while isinstance(expression, (exp.Paren, exp.Cast, exp.TryCast)):
         expression = expression.this
+    if isinstance(expression, (exp.Mul, exp.Div, exp.IntDiv)):
+        divides = not isinstance(expression, exp.Mul)
+        if _product(expression.this, node, found, below) is None:
+            return None
+        return _product(expression.expression, node, found, below != divides)
     number = _constant(expression, node)
-    if number is not None:
-        number = abs(number)
-        ten = number > 0 and math.isclose(math.log10(number), round(math.log10(number)), abs_tol=1e-9)
-        return ((number, 1.0) if ten else (1.0, number)), [], False
-    if not isinstance(expression, (exp.Mul, exp.Div, exp.IntDiv)):
-        return (1.0, 1.0), [(expression, False)], False
-    (left, parts, late), (right, others, later) = _product(expression.this, node), _product(expression.expression, node)
-    divides = not isinstance(expression, exp.Mul)
-    if left is None or right is None or divides and not right[1]:
-        return None, [], False
-    late = late or later or not divides and (right[0] != 1 and any(below for _, below in parts) or left[0] != 1 and any(below for _, below in others))
-    return tuple(a / b if divides else a * b for a, b in zip(left, right)), parts + [(part, below != divides) for part, below in others], late
+    if number is None:
+        found.parts.append((expression, below))
+        return found
+    number = abs(number)
+    if number == 0:
+        return None if below else found
+    if below and number < 1:                                 # / 0.001 is * 1000
+        number, below = 1 / number, False
+    power = math.log10(number)
+    if not math.isclose(power, round(power), abs_tol=1e-9):
+        found.mixed = found.mixed or number >= 1e3           # / 3672.5: an exchange rate and a change of unit in one
+    elif below:
+        found.down *= number
+    elif number >= 1:
+        found.up *= number
+        found.late = found.late or number > 1 and any(divides for _, divides in found.parts)
+    elif round(power) % 3 == 0:
+        found.small *= number
+    return found
 
 
 def _times(expression, node, sizes):
@@ -521,21 +550,43 @@ def _times(expression, node, sizes):
         else:
             parts = [expression.this, *expression.expressions]
         parts = [part for part in parts if part is not None and not isinstance(part, exp.Null)]
-        known = [_times(part, node, sizes) for part in parts if _constant(part, node) is None]     # a number written beside them is in
-        return _same(known) if known else 1.0                                                       # the column's own scale
+        known, guessed, sure = [], sizes.guessed, False
+        for part in parts:
+            if _constant(part, node) is None:                # a number written beside them is in the column's own scale
+                sizes.guessed = False
+                known.append(_times(part, node, sizes))
+                sure, guessed = sure or not sizes.guessed, guessed or sizes.guessed
+        if len(known) > 1 and _same(known) is None and not sizes.as_units:
+            sizes.as_units = True
+            again = [_times(part, node, sizes) for part in parts if _constant(part, node) is None]
+            sizes.as_units = False
+            known = again if _same(again) is not None else known
+        sizes.guessed = guessed and not (sure and len(known) > 1)      # revenue - cost / 1000: the other side settles it
+        return _same(known) if known else 1.0
     if isinstance(expression, (exp.Mul, exp.Div, exp.IntDiv)):
-        number, parts, late = _product(expression, node)
+        numbers = _product(expression, node)
+        if numbers is None:
+            return None
         size = 1.0
-        for part, below in parts:
+        for part, below in numbers.parts:
             one = _times(part, node, sizes)
             size = None if one is None or size is None else size / one if below else size * one
-        if number is None or size is None or not 1e-3 < number[1] < 1e3 and number[1] != 0:
+        if size is None or numbers.mixed:
             return None
-        number = number[0]                                   # the rest is a tax, an exchange rate, a twelfth
+        number = numbers.up / numbers.down
+        if sizes.as_units:                                   # beside an amount in thousands: cost * 0.001 is cost in thousands
+            number, numbers.small = number * numbers.small, 1.0
+        if numbers.small != 1 and number < 5e2:              # 0.001: with a number in full, a rate. Else 0.1% of an amount in
+            if sizes.named and math.isclose(size / (number * numbers.small), sizes.named, rel_tol=1e-9):      # thousands or the
+                return sizes.named                           # amount in millions: only the new name tells
+            if size != 1:
+                return None
         if 2e-3 < number < 5e2:
-            return size                                      # a percentage
-        if not any(math.isclose(number, known, rel_tol=1e-9) or math.isclose(number, 1 / known, rel_tol=1e-9) for known in _SCALES) or number > 1 and late:
+            return None if numbers.up >= 1e3 else size       # a percentage. * 1000 / 1000: a thousandth of it, or nothing at all
+        if not any(math.isclose(number, known, rel_tol=1e-9) or math.isclose(number, 1 / known, rel_tol=1e-9) for known in _SCALES) or number > 1 and numbers.late:
             return None                                      # revenue / people * 1000: for each thousand people, not in full
+        if number < 1 and math.isclose(size, 1, rel_tol=1e-9):
+            sizes.guessed = True
         return size / number
     return 1.0 if _constant(expression, node) is not None else _unread(expression, node, sizes)
 

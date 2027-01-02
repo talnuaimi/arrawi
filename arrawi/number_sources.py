@@ -42,6 +42,8 @@ WORDS = {
            "currency": "راجع العملة {numbers}: لا تذكرها البيانات.",
            "chart_measure": "راجع الرسم: يعرض الآن {now}، والنص كُتب عندما كان يعرض {before}.",
            "averaging_rule": "راجع طريقة حساب المتوسط في {name}: يقسم الحساب على كل الصفوف التي يأخذها، ومنها {empty} من {rows} لا تتوفر فيها قيمة للعمود {column}.",
+           "limit_in_full": "راجع الحد {limit}: يقارن به الاستعلام العمود {column}، وأرقام هذا العمود محفوظة بالآلاف أو الملايين، فالحد الصحيح {right}. قد تكون بعض الصفوف ناقصة.",
+           "unit_unread": "راجع مقياس {name}: يذكر توثيق العمود {column} الآلاف أو الملايين، ولم يتضح إن كانت أرقامه محفوظة بها. الأرقام معروضة كما هي. اكتب في التوثيق «بآلاف الدراهم» أو «بالدرهم».",
            "scale_unread": "راجع مقياس {name}: حُسب من {column}، وهو محفوظ بالآلاف أو الملايين، بطريقة لا يستطيع أراوي تتبعها. الأرقام معروضة كما أعطاها الاستعلام.",
            "averaging_maybe": "راجع طريقة حساب المتوسط في {name}: يقسم الحساب على كل الصفوف التي يأخذها، سواء توفرت فيها قيمة للعمود {column} أم لا.",
            "point_scale": "النص يذكر {said} نقطة مئوية، والقيمة المحسوبة {value} نقطة مئوية ({column}).",
@@ -409,9 +411,12 @@ def review_lines(card):
         elif arabic and code == "chart_measure" and listed and len(listed) == 2:
             now, before = ("، ".join(f"<bdi dir='ltr'>{html.escape(str(c))}</bdi>" for c in columns) for columns in listed)
             lines.append(arabic["chart_measure"].format(now=now, before=before))
-        elif arabic and code == "scale_unread" and listed and len(listed) == 2:
-            name, column = (f"<bdi dir='ltr'>{html.escape(str(v))}</bdi>" for v in listed)
-            lines.append(arabic["scale_unread"].format(name=name, column=column))
+        elif arabic and code == "scale_unread" and listed and len(listed) == 4:
+            column, limit, _, right = (f"<bdi dir='ltr'>{html.escape(str(v))}</bdi>" for v in listed)
+            lines.append(arabic["limit_in_full"].format(column=column, limit=limit, right=right))
+        elif arabic and code == "scale_unread" and listed and len(listed) in (2, 3):
+            name, column = (f"<bdi dir='ltr'>{html.escape(str(v))}</bdi>" for v in listed[:2])
+            lines.append(arabic["scale_unread" if len(listed) == 2 else "unit_unread"].format(name=name, column=column))
         elif arabic and code == "averaging_rule" and listed and len(listed) == 4:
             name, column, empty, rows = (f"<bdi dir='ltr'>{html.escape(str(v) if isinstance(v, str) else f'{v:,}')}</bdi>" for v in listed)
             lines.append(arabic["averaging_rule"].format(name=name, column=column, empty=empty, rows=rows))

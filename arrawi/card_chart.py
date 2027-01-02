@@ -58,6 +58,10 @@ def column_units(card, lang="en"):
             units[name] = PERCENT if entry["what"] == quantity.PERCENTAGE else WORDS["numbers"]["percentage_points"]["ar" if lang == "ar" else "en"]
         elif entry["what"] == quantity.AMOUNT and entry["unit"] and str(entry["unit"]).count("{}") == 1:
             units[name] = str(entry["unit"])
+        elif entry["what"] == quantity.AMOUNT and isinstance(getattr(card, "unit", None), str) and card.unit.count("{}") == 1:
+            codes = set().union(*currencies_in(card.unit).values()) if currencies_in(card.unit) else set()
+            if entry["currency"] in codes:                   # the words' own way to write it, on the amounts alone: never on 52 flats
+                units[name] = scale.without(card.unit) if entry.get("times") else card.unit
     return units
 
 

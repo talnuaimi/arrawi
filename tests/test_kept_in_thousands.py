@@ -70,8 +70,10 @@ def test_the_line_gives_the_right_number(table):
     assert numbers_line(ask(table, text="Sharjah made 212,400 AED.")) == ["Text says 212,400; the calculated value is 212,400,000 (revenue)."]
 
 
-def test_the_scale_may_be_said_once_for_all(table):
-    assert numbers_line(ask(table, text="Sharjah made 212,400.", subtitle="Revenue, in thousands of AED")) == []
+def test_the_scale_may_be_said_beside_the_number_but_not_only_in_a_heading(table):
+    assert numbers_line(ask(table, text="Sharjah made 212,400 (in thousands of AED).")) == []
+    headed = ask(table, text="Sharjah made 212,400.", subtitle="Revenue in thousands of AED")
+    assert numbers_line(headed) and headed.subtitle == "Revenue in AED"                      # the chart below it is in full
 
 
 def test_a_large_number_is_written_in_one_scale():
@@ -254,7 +256,9 @@ def answered(data, sql, described, text="x.", unit="", sent=None, **switches):
 
 @pytest.mark.parametrize("worked_out, size", [
     ("SUM(revenue) * POWER(10, 3)", 1), ("SUM(revenue) * 10 * 100", 1), ("SUM(revenue) / 0.001", 1), ("SUM(revenue) * 1000 / 3.6725", 1),
-    ("SUM(revenue) * 1000 * 0.95", 1), ("SUM(revenue) * 0.001", 1e6), ("SUM(revenue) * 5 / 100", 1e3), ("SUM(revenue) / SUM(visits)", 1e3),
+    ("SUM(revenue) * 1000 * 0.95", 1), ("SUM(revenue) * 0.001", None), ("SUM(revenue) * 1000 * 0.001", 1), ("1000 * 0.001 * SUM(revenue)", 1),
+    ("SUM(revenue) * 1000 / 1000", None), ("SUM(revenue) * 0.0025", 1e3), ("SUM(revenue) * 1000 * 0.0025", 1), ("SUM(revenue) * (1 + 0.05)", 1e3),
+    ("SUM(revenue) / 1000", 1e6), ("SUM(revenue) * 5 / 100", 1e3), ("SUM(revenue) / SUM(visits)", 1e3),
     ("QUANTILE_CONT(revenue, 0.9)", 1e3), ("PERCENTILE_CONT(0.9) WITHIN GROUP (ORDER BY revenue * 1000)", 1), ("ARG_MAX(revenue, visits)", 1e3),
     ("SUM(revenue) + 1", 1e3), ("(SELECT AVG(revenue) FROM sales)", 1e3), ("1.5 * MAX(revenue) / MIN(revenue)", 1),
     ("SUM(revenue) / SUM(visits) * 1000", None), ("SUM(revenue) / 3672.5", None), ("SUM(revenue) / SUM(cost)", None), ("LN(SUM(revenue))", None),
