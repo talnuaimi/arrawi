@@ -42,6 +42,7 @@ WORDS = {
            "currency": "راجع العملة {numbers}: لا تذكرها البيانات.",
            "chart_measure": "راجع الرسم: يعرض الآن {now}، والنص كُتب عندما كان يعرض {before}.",
            "averaging_rule": "راجع طريقة حساب المتوسط في {name}: يقسم الحساب على كل الصفوف التي يأخذها، ومنها {empty} من {rows} لا تتوفر فيها قيمة للعمود {column}.",
+           "scale_unread": "راجع مقياس {name}: حُسب من {column}، وهو محفوظ بالآلاف أو الملايين، بطريقة لا يستطيع أراوي تتبعها. الأرقام معروضة كما أعطاها الاستعلام.",
            "averaging_maybe": "راجع طريقة حساب المتوسط في {name}: يقسم الحساب على كل الصفوف التي يأخذها، سواء توفرت فيها قيمة للعمود {column} أم لا.",
            "point_scale": "النص يذكر {said} نقطة مئوية، والقيمة المحسوبة {value} نقطة مئوية ({column}).",
            "text_says": "النص يذكر {said}، والقيمة المحسوبة {calculated} ({column}).",
@@ -383,7 +384,7 @@ def _find_in_text(text_html, written, start):
     return best
 
 
-REVIEW_CODES = ("numbers", "percent_unread", "percentage_points", "averaging_rule", "chart_measure", "currency")
+REVIEW_CODES = ("numbers", "percent_unread", "percentage_points", "averaging_rule", "scale_unread", "chart_measure", "currency")
 _TEXT_SAYS = re.compile(re.escape(TEXT_SAYS).replace(r"\{said\}", "(?P<said>.+?)").replace(r"\{calculated\}", "(?P<calculated>.+?)")
                         .replace(r"\{column\}", "(?P<column>.+)") + "$")   # the checks said under the words, in the author's view
 
@@ -408,6 +409,9 @@ def review_lines(card):
         elif arabic and code == "chart_measure" and listed and len(listed) == 2:
             now, before = ("، ".join(f"<bdi dir='ltr'>{html.escape(str(c))}</bdi>" for c in columns) for columns in listed)
             lines.append(arabic["chart_measure"].format(now=now, before=before))
+        elif arabic and code == "scale_unread" and listed and len(listed) == 2:
+            name, column = (f"<bdi dir='ltr'>{html.escape(str(v))}</bdi>" for v in listed)
+            lines.append(arabic["scale_unread"].format(name=name, column=column))
         elif arabic and code == "averaging_rule" and listed and len(listed) == 4:
             name, column, empty, rows = (f"<bdi dir='ltr'>{html.escape(str(v) if isinstance(v, str) else f'{v:,}')}</bdi>" for v in listed)
             lines.append(arabic["averaging_rule"].format(name=name, column=column, empty=empty, rows=rows))

@@ -11,7 +11,7 @@ from .words import WORDS
 from .charts import draw
 from .charts.carry import measures
 from .kinds import for_chart
-from .lineage import ordered_by
+from .lineage import ordered_by, ranks
 from .charts.layout import card_size
 from .charts.plan import ChartProblem
 
@@ -89,7 +89,8 @@ def _measures(chart):
     plan, table = chart.plan, chart.table
     def numeric(names):
         names = [names] if isinstance(names, str) else list(names or [])
-        return [n for n in names if n in table.columns and pd.api.types.is_numeric_dtype(table[n]) and not pd.api.types.is_bool_dtype(table[n])]
+        kinds = getattr(chart, "kinds", None) or {}          # a floor or a month is a name on the chart, though it is written in digits
+        return [n for n in names if n in table.columns and kinds.get(n, "N") == "N" and pd.api.types.is_numeric_dtype(table[n]) and not pd.api.types.is_bool_dtype(table[n])]
     if plan.chart_type == "table":
         return numeric([str(c) for c in table.columns if chart.kinds.get(c) == "N"] if getattr(chart, "kinds", None) else list(table.columns))
     if plan.chart_type == "histogram":
@@ -265,6 +266,7 @@ def main_number(card):
     neither says."""
     numeric = [str(c) for c in card.result.columns if pd.api.types.is_numeric_dtype(card.result[c]) and not pd.api.types.is_bool_dtype(card.result[c])] \
         if card.result.columns.is_unique else []
+    numeric = [name for name in numeric if name not in ranks(card.sql, [str(c) for c in card.result.columns])]
     if len(numeric) < 2:
         return None
     first = ordered_by(card.sql, [str(c) for c in card.result.columns])

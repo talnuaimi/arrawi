@@ -358,45 +358,130 @@ def ordered_by(sql, columns):
     return None
 
 
+def ranks(sql, columns):
+    """The result columns that are a place in an order (RANK, ROW_NUMBER, NTILE ...): never what an answer measures."""
+    try:
+        chosen = sqlglot.parse_one(str(sql or "").strip().rstrip(";"), read="duckdb").expressions
+    except Exception:
+        return []
+    kinds = tuple(kind for kind in (getattr(exp, name, None) for name in _PLACES) if kind)
+    return [name for name, part in zip(columns, chosen) if isinstance(_bare(part.unalias()), exp.Window) and isinstance(_bare(part.unalias()).this, kinds)] \
+        if len(chosen) == len(columns) else []
+
+
+def compared_with(sql, columns):
+    """The numbers a query compares the named columns with (WHERE revenue > 200000, HAVING SUM(revenue) BETWEEN 1 AND 5)."""
+    try:
+        tree, wanted = sqlglot.parse_one(str(sql or "").strip().rstrip(";"), read="duckdb"), {str(c).lower() for c in columns}
+    except Exception:
+        return []
+    found = []
+    for test in tree.find_all(exp.GT, exp.GTE, exp.LT, exp.LTE, exp.EQ, exp.NEQ, exp.Between):
+        sides = [test.this, *(test.args.get(part) for part in ("expression", "low", "high") if test.args.get(part) is not None)]
+        if any(column.name.lower() in wanted for side in sides for column in side.find_all(exp.Column) if not column.find_ancestor(exp.Count)):
+            found += [number for number in map(_number, sides) if number is not None]
+    return found
+
+
+_PLACES = ("Rank", "DenseRank", "RowNumber", "Ntile", "PercentRank", "CumeDist")
 _KEEPS_ITS_SCALE = tuple(kind for kind in (getattr(exp, name, None) for name in (
     "Alias", "Paren", "Cast", "TryCast", "Round", "Filter", "Floor", "Ceil", "Neg", "Abs", "Sum", "Avg", "Min", "Max", "Median", "AnyValue", "First",
-    "Last", "Window", "Lag", "Lead", "FirstValue", "LastValue", "Quantile", "ApproxQuantile", "Distinct", "Trunc", "IgnoreNulls")) if kind)
+    "Last", "Window", "Lag", "Lead", "FirstValue", "LastValue", "Quantile", "ApproxQuantile", "PercentileCont", "PercentileDisc", "Distinct", "Trunc",
+    "IgnoreNulls", "Stddev", "StddevPop", "StddevSamp", "Mode", "ArgMax", "ArgMin", "Order", "Ordered")) if kind)
+_HAS_NO_SCALE = tuple(kind for kind in (getattr(exp, name, None) for name in _PLACES + ("Count", "CountIf", "ApproxDistinct", "Corr", "Sign")) if kind)
 _SCALES = (1.0, 1e3, 1e6, 1e9, 1e12)
 
 
-def times(sql, table, name, sizes, position=None, starred=False):
-    """What one number of a result column stands for (1000 when it is in thousands), by what the query does to the
-    table's columns. sizes: {a column in lower case: what its numbers stand for}, for those that are known. None when
-    the query does not say. SUM(revenue) of a column in thousands is in thousands, SUM(revenue) * 1000 is in full, and
-    revenue / flats is still in thousands."""
+class _Sizes(dict):
+    """{column: what its numbers stand for}, which remembers the columns a result was worked out from."""
+
+    def __init__(self, sizes):
+        super().__init__(sizes)
+        self.read = set()
+
+    def of(self, column):
+        self.read.add(column)
+        return self.get(column)
+
+
+def times(sql, table, name, sizes, position=None, starred=False, named=None):
+    """(what one number of a result column stands for, [columns it comes from that are not kept in full]), by what the
+    query does to the table's columns. sizes: {a column in lower case: what its numbers stand for}, for those that are
+    known. SUM(revenue) of a column in thousands is in thousands, SUM(revenue) * 1000 is in full, and revenue / flats
+    is still in thousands. None when it cannot be followed for certain. named: the scale the result column's own name
+    gives. A column in full that is divided by 1000 is in thousands only when its new name says so: a price for a
+    kilogram divided by 1000 is the price of a gram."""
     if not sql or table is None or not sizes:
-        return None
+        return None, []
+    sizes = _Sizes(sizes)
     with _ONE_AT_A_TIME:
         node = _top(str(sql).strip().rstrip(";"), str(table.name), tuple(str(c) for c in table.columns), str(name), position, bool(starred))
         size = _times_of(node, sizes) if node is not None else None
-    return next((known for known in _SCALES if size is not None and abs(size - known) <= known * 1e-9), None)
+    size = next((known for known in _SCALES if size is not None and math.isclose(size, known, rel_tol=1e-9)), None)
+    scaled = sorted(column for column in sizes.read if (sizes.get(column) or 1) != 1)
+    if size not in (None, 1) and not scaled and size != named:
+        size = None
+    return size, scaled
 
 
 def _times_of(node, sizes):
     if isinstance(node.expression, exp.Table):
-        return sizes.get(str(node.name).split(".")[-1].strip('"').lower())
+        return sizes.of(str(node.name).split(".")[-1].strip('"').lower())
     if isinstance(node.source, _SETS) or isinstance(node.expression, _SETS):
         return _same([_times_of(inner, sizes) for inner in node.downstream])
     return _times(node.expression, node, sizes)
 
 
 def _same(found):
-    return found[0] if found and all(size is not None and size == found[0] for size in found) else None
+    return found[0] if found and all(size is not None and math.isclose(size, found[0], rel_tol=1e-9) for size in found) else None
 
 
 def _number(expression):
-    """A number written in the query, or None."""
-    while isinstance(expression, (exp.Paren, exp.Cast, exp.TryCast)):
+    """A number written in the query (1000, 1e3, 10 * 100, POWER(10, 3)), or None."""
+    return _constant(expression, None)
+
+
+def _constant(expression, node):
+    """As _number, also through a step of the query that only names a number (WITH c AS (SELECT 1000 AS k))."""
+    while isinstance(expression, (exp.Paren, exp.Cast, exp.TryCast, exp.Alias)):
         expression = expression.this
     try:
-        return float(expression.this) if isinstance(expression, exp.Literal) and not expression.is_string else None
-    except (TypeError, ValueError):
-        return None
+        if isinstance(expression, exp.Literal):
+            return None if expression.is_string else float(expression.this)
+        if isinstance(expression, exp.Column) and node is not None:
+            inner = _step_inside(expression, node)
+            return None if inner is None or isinstance(inner.expression, exp.Table) else _constant(inner.expression, inner)
+        if isinstance(expression, exp.Neg):
+            value = _constant(expression.this, node)
+            return None if value is None else -value
+        if isinstance(expression, (exp.Mul, exp.Div, exp.Pow)):
+            left, right = _constant(expression.this, node), _constant(expression.expression, node)
+            if left is None or right is None:
+                return None
+            return left * right if isinstance(expression, exp.Mul) else left / right if isinstance(expression, exp.Div) else float(left ** right)
+    except (TypeError, ValueError, ZeroDivisionError, OverflowError):
+        pass
+    return None
+
+
+def _product(expression, node):
+    """(the numbers written in a product or a division multiplied together: the powers of ten, and the rest; [(another
+    part, whether it divides)]; whether a power of ten multiplies something that was already divided)."""
+    while isinstance(expression, (exp.Paren, exp.Cast, exp.TryCast)):
+        expression = expression.this
+    number = _constant(expression, node)
+    if number is not None:
+        number = abs(number)
+        ten = number > 0 and math.isclose(math.log10(number), round(math.log10(number)), abs_tol=1e-9)
+        return ((number, 1.0) if ten else (1.0, number)), [], False
+    if not isinstance(expression, (exp.Mul, exp.Div, exp.IntDiv)):
+        return (1.0, 1.0), [(expression, False)], False
+    (left, parts, late), (right, others, later) = _product(expression.this, node), _product(expression.expression, node)
+    divides = not isinstance(expression, exp.Mul)
+    if left is None or right is None or divides and not right[1]:
+        return None, [], False
+    late = late or later or not divides and (right[0] != 1 and any(below for _, below in parts) or left[0] != 1 and any(below for _, below in others))
+    return tuple(a / b if divides else a * b for a, b in zip(left, right)), parts + [(part, below != divides) for part, below in others], late
 
 
 def _times(expression, node, sizes):
@@ -408,42 +493,54 @@ def _times(expression, node, sizes):
         if len(sides) > 1 and all(str(side.name).isdigit() for side in sides) and len(list(node.expression.find_all(exp.Column))) == 1:
             return _same([_times_of(side, sizes) for side in sides])
         return None
+    if isinstance(expression, exp.Subquery):                 # (SELECT AVG(revenue) FROM sales), written as a number
+        chosen = getattr(expression.this, "selects", [])
+        inner = [step for step in node.downstream if len(chosen) == 1 and step.expression.unalias().sql() == chosen[0].unalias().sql()]
+        return _times_of(inner[0], sizes) if inner else _unread(expression, node, sizes)
+    if isinstance(expression, _HAS_NO_SCALE) or isinstance(expression, exp.Window) and isinstance(expression.this, _HAS_NO_SCALE):
+        return 1.0
     if isinstance(expression, _KEEPS_ITS_SCALE) or type(expression).__name__ == "Nullif":
         inner = expression.this
         if isinstance(expression, exp.Distinct):
             inner = expression.expressions[0] if len(expression.expressions) == 1 else None
         return _times(inner, node, sizes) if isinstance(inner, exp.Expression) else None
     if type(expression).__name__ == "WithinGroup":           # QUANTILE_CONT(0.5) WITHIN GROUP (ORDER BY revenue)
-        columns = list(expression.expression.find_all(exp.Column))
-        return _times(columns[0], node, sizes) if len(columns) == 1 else None
-    if isinstance(expression, (exp.Coalesce, exp.Greatest, exp.Least, exp.Case, exp.If)):
+        ordered = expression.expression.expressions
+        return _times(ordered[0], node, sizes) if len(ordered) == 1 else None
+    if isinstance(expression, (exp.Coalesce, exp.Greatest, exp.Least, exp.Case, exp.If, exp.Add, exp.Sub)):
         if isinstance(expression, (exp.Case, exp.If)):       # what it gives, not what it asks
             parts = [part.args.get("true") for part in expression.args.get("ifs") or [expression]]
             parts.append(expression.args.get("default") or expression.args.get("false"))
+        elif isinstance(expression, (exp.Add, exp.Sub)):
+            parts = [expression.this, expression.expression]
         else:
             parts = [expression.this, *expression.expressions]
-        return _same([_times(part, node, sizes) for part in parts if part is not None and not isinstance(part, exp.Null) and _number(part) != 0])
-    if isinstance(expression, (exp.Add, exp.Sub)):
-        return _same([_times(side, node, sizes) for side in (expression.this, expression.expression) if _number(side) != 0])
+        parts = [part for part in parts if part is not None and not isinstance(part, exp.Null)]
+        known = [_times(part, node, sizes) for part in parts if _constant(part, node) is None]     # a number written beside them is in
+        return _same(known) if known else 1.0                                                       # the column's own scale
     if isinstance(expression, (exp.Mul, exp.Div, exp.IntDiv)):
-        above, below = expression.this, expression.expression
-        by_division = not isinstance(expression, exp.Mul)
-        if not by_division and _number(above) is not None:
-            above, below = below, above
-        number = _number(below)
-        size = _times(above, node, sizes)
-        if number is not None:
-            if size is None or number not in _SCALES:
-                return size                                  # + 5% tax: * 1.05
-            if not by_division and any(_number(part.expression) is None for part in above.find_all(exp.Div, exp.IntDiv)):
-                return None                                  # revenue / people * 1000: for each thousand people, not in full
-            return size * number if by_division else size / number
-        other = _times(below, node, sizes)
-        if size is None and other is None:
+        number, parts, late = _product(expression, node)
+        size = 1.0
+        for part, below in parts:
+            one = _times(part, node, sizes)
+            size = None if one is None or size is None else size / one if below else size * one
+        if number is None or size is None or not 1e-3 < number[1] < 1e3 and number[1] != 0:
             return None
-        if by_division:
-            return (size or 1.0) / (other or 1.0)
-        return (size or 1.0) * (other or 1.0)
+        number = number[0]                                   # the rest is a tax, an exchange rate, a twelfth
+        if 2e-3 < number < 5e2:
+            return size                                      # a percentage
+        if not any(math.isclose(number, known, rel_tol=1e-9) or math.isclose(number, 1 / known, rel_tol=1e-9) for known in _SCALES) or number > 1 and late:
+            return None                                      # revenue / people * 1000: for each thousand people, not in full
+        return size / number
+    return 1.0 if _constant(expression, node) is not None else _unread(expression, node, sizes)
+
+
+def _unread(expression, node, sizes):
+    """A step Arrawi cannot follow: the columns in it are noted, and nothing is said of its scale."""
+    for column in expression.find_all(exp.Column):
+        _times(column, node, sizes)
+    for step in node.downstream if isinstance(expression, exp.Subquery) else ():
+        _times_of(step, sizes)
     return None
 
 

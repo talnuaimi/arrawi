@@ -9,16 +9,16 @@ import pandas as pd
 import sqlglot
 from sqlglot import exp
 
-from . import guard, markup, quantity
-from .checks import AVERAGING_MAYBE, AVERAGING_RULE, NO_TEXT, NOT_FOUND, PERCENT_UNREAD, POINT_CHANGE, POINT_SCALE, TEXT_SAYS, not_matched, NO_ROWS_CODES, TOO_MANY, WORD_CODES, Check, _named_share, code_of, currencies_in, language_of, money_said, numbers_in, sentences, unsourced_currencies, unsourced_numbers
+from . import guard, markup, quantity, scale
+from .checks import AVERAGING_MAYBE, AVERAGING_RULE, NO_TEXT, NOT_FOUND, PERCENT_UNREAD, POINT_CHANGE, POINT_SCALE, SCALE_UNREAD, TEXT_SAYS, not_matched, NO_ROWS_CODES, TOO_MANY, WORD_CODES, Check, _named_share, code_of, currencies_in, language_of, money_said, numbers_in, sentences, unsourced_currencies, unsourced_numbers
 from .model import call
 from .problem import ArrawiProblem
 from .table import _documentation_words, clip, number_for_model
 from .prompts import ANALYST, LANGUAGE_NAMES, WRITER, analyst_form, task_list, writer_form
 from . import words
 from .kinds import for_chart, of_result
-from .lineage import averaging, distinct_values_query
-from .scale import beside_money, mentioned
+from .lineage import averaging, compared_with, distinct_values_query
+from .scale import beside_money
 from .terms import glossary, place_terms, steady, term_problems
 
 ROWS_TO_WRITER = 60
@@ -172,12 +172,15 @@ def tidy(text, card):
 
 
 _THOUSANDS_OF = re.compile(r"(?<![\d.,])(\d{1,3}(?:,\d{3})+(?:\.\d+)?)\s?(" + "|".join(
-    re.escape(w) for w in sorted((w for w in words.SCALES if len(w) > 2), key=len, reverse=True)) + r")(?![^\W\d_])", re.I)
+    re.escape(w) for w in sorted((w for w in words.SCALES if len(w) > 2), key=len, reverse=True)) + r")(?![^\W\d_]|[-\u2010\u2011][^\W\d_])", re.I)
+_A_RANGE = re.compile(r"\d\s*(?:-|\u2013|\u2014|(?<![^\W\d_])(?:" + "|".join(re.escape(str(w)) for listed in words.WORDS["numbers"]["between_years"].values() for w in listed) + r"))\s*$", re.I)
 
 
 def one_scale(text):
     """"212,400 thousand" is 212.4 million: a number of a thousand or more with a scale word is written in the next one."""
     def better(match):
+        if _A_RANGE.search(text[:match.start()]):            # "between 1,200 and 1,300 thousand": the word is for both
+            return match.group(0)
         value = float(match.group(1).replace(",", "")) * words.SCALES[match.group(2).lower()]
         steps = [(size, names) for size, names in words.SCALE_WORDS.items() if size <= value]
         if not steps or value >= 1e15:
@@ -365,7 +368,8 @@ def missing_numbers(text, card, more=(), more_percent=(), years=True, counts=Tru
     sizes = quantity.times_of(card)
     given = extra_numbers(card, counts=counts) + asked + list(more) + shown
     if sizes and card.sql:                                  # WHERE revenue > 200000 of a column in thousands: "above 200 million"
-        given += [int(n) * size for n in re.findall(r"\d{1,9}", card.sql) for size in set(sizes.values())]
+        scaled = {size: [c for c in card.source.columns if scale.of_column(card.source, c) == size] for size in set(sizes.values())} if card.source is not None else {}
+        given += [n * size for size, columns in scaled.items() for n in compared_with(card.sql, [*columns, *(c for c, of in sizes.items() if of == size)])]
 
     def not_in(result, text):
         return unsourced_numbers(text, result, given, counts=asked,
@@ -381,7 +385,8 @@ def missing_numbers(text, card, more=(), more_percent=(), years=True, counts=Tru
 
 
 def kept_in_words(card, text=""):
-    return any(mentioned(markup.plain(str(part or ""))) for part in (text, card.title, card.subtitle, card.text))
+    sizes = set(quantity.times_of(card).values())           # the scale the words say must be the column's own
+    return any(scale.said(markup.plain(str(part or ""))) in sizes for part in (text, card.title, card.subtitle, card.text))
 
 
 def _like_a_year(number):
@@ -1097,6 +1102,9 @@ def result_notes(card):
     if table is None or result is None or not card.sql:
         return []
     notes = []
+    for entry in quantity.record(card):   # worked out from a column in thousands, in a way that was not followed
+        if entry.get("kept_in"):
+            notes.append(Check("scale_unread", SCALE_UNREAD.format(name=entry["column"], column=", ".join(entry["kept_in"])), [entry["column"], ", ".join(entry["kept_in"])]))
     for position in range(result.shape[1]):
         name = str(result.columns[position])
         for column, counting in averaging(card.sql, table, name, position, scoped=True):

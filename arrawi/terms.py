@@ -93,7 +93,7 @@ MOST_PLACES = 300
 def mixed_words(text):
     """Words written half in one alphabet and half in the other (الفujيرة). A Latin name with و or ال written onto its front is not one."""
     return [word for word in dict.fromkeys(re.findall(r"[^\W\d_]+", str(text or ""))) if re.search(f"[A-Za-z][{_ARABIC_LETTER}]", word)
-            or re.search(f"[{_ARABIC_LETTER}][A-Za-z]", word) and not re.fullmatch(f"{_JOINED}[A-Za-z]+", word)]
+            or re.search(f"[{_ARABIC_LETTER}][A-Za-z]", word) and not re.fullmatch(f"{_JOINED}\u0640?[A-Za-z]+", word)]
 
 
 def _empty(value):
@@ -134,13 +134,14 @@ def steady(arabic, english, terms):
             if " " in wrong:
                 arabic = arabic.replace(wrong, term["arabic"])
     for term in sorted((term for term in terms or () if term.get("place")), key=lambda term: -len(term["english"])):
-        name = re.compile(rf"(?<![A-Za-z\d])({_JOINED})(?<![A-Za-z]){re.escape(term['english'])}(?![A-Za-z\d]|[-'’][A-Za-z])", re.I)
-        arabic = name.sub(lambda found: _joined(found.group(1), term["arabic"]), arabic or "")      # a place left in English
+        name = re.compile(rf"(?<![A-Za-z\d])(?<![A-Za-z][ -])({_JOINED}\u0640?)(?<![A-Za-z]){re.escape(term['english'])}(?![A-Za-z\d]|[-'’.][A-Za-z]|\s+[A-Za-z])", re.I)
+        arabic = name.sub(lambda found: _joined(found.group(1), term["arabic"]), arabic or "")      # a place left in English, not "Dubai Mall"
     return arabic
 
 
 def _joined(front, name):
     """و, ب or ل written onto the front of a name: ل and الشارقة are للشارقة."""
+    front = front.rstrip("\u0640")                           # the line that joins ب to a name in Latin letters
     front = re.sub("ال$", "", front) if name.startswith("ال") else front
     return front[:-1] + "لل" + name[2:] if front.endswith("ل") and name.startswith("ال") else front + name
 

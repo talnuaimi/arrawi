@@ -86,8 +86,21 @@ numbers:
       1000: [الف, الاف, الوف]
       1000000: [مليون, ملايين]
       1000000000: [مليار, مليارات]
-    not_after: [per, a, an, one, two, three, four, five, ten, hundred, half, few, several, every, each, than, over, under, above, below, multi, كل, لكل, مئة, مائة, نصف]
-    things: [units, people, persons, visitors, tonnes, tons, barrels, litres, metres, square metres, employees, passengers, households, residents, items, flats, homes]
+    not_after: [per, a, an, one, two, three, four, five, ten, hundred, half, few, several, every, each, than, over, under, above, below, multi, to, for, first, top, كل, لكل, مئة, مائة, نصف]
+    things: [units, people, persons, visitors, tonnes, tons, barrels, litres, metres, square metres, cubic metres, square feet, employees, passengers, households,
+             residents, items, flats, homes, trips, kwh, mwh, kg, metric tons, metric tonnes, hectares, teu, gallons, cubic feet, sq ft, sqm, m3, نسمة, شخص, زائر, وحدة, طن, اطنان, الاطنان, برميل, السكان]
+    # What is said before a scale that is not the column's own: "in AED, not in thousands", "originally reported in
+    # thousands". And what follows a word that is no scale: "thousands separator".
+    denied_by: [not, never, no, previously, formerly, originally, converted, usually, often, typically, rounded, nearest, divide, divided, multiply, worth, ليس, وليس, سابقا, عادة]
+    not_before: [separator, separators, rows]
+    # A column of these holds no amounts, whatever the amounts in its description are.
+    counts: [number of, count of, no. of, flag, rank, ranking, whether, عدد]
+    # In a column's name: what a scale word may stand after (gdp_bn, revenue_millions; not region_mn, is_million), and
+    # the words of a name that is about a limit, a rate or a yes or no.
+    measures: [gdp, gnp, revenue, revenues, sales, value, values, amount, amounts, price, prices, cost, costs, budget, income, profit, profits, population, trade, exports,
+               imports, spending, spend, turnover, assets, debt, investment, total, production, output, consumption, demand, supply, capital, wages, tax, fees, paid]
+    not_in_a_name: [is, has, was, per, pct, percent, share, rate, count, number, rank, flag, top, first, rounded, nearest, gt, lt, gte, lte, over, under, above, below, min,
+                    up, to, than, limit, threshold, فوق, تحت, لكل, اكثر, اقل, عدد]
   # "about" before a number written out to its last digit is dropped: "about 4,197,837" is not about.
   about_before_a_number:
     en: [about, around, roughly, approximately]

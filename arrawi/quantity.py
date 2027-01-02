@@ -16,6 +16,7 @@ One entry for each column of the result, in the result's order:
               settle it (a share known only by its name)
     currency  for an amount: the currency's code
     unit      for an amount whose file writes the unit ("AED 1200"): how it is written, with {} for the number
+    kept_in   the table's columns in thousands it comes from, when its own scale could not be followed (shown as it is)
     times     what one of its numbers stands for, when the table keeps the column in thousands, millions or billions (1000
               for "in thousands of AED"), 1 when it is known to be in full, None when nothing says (scale.py)
     by        where this comes from: "data" (the file and the query), "documentation" or "guess" (a name)
@@ -130,12 +131,20 @@ def of_result(card):
     if table is None:                                       # a file with no table: nothing is known that it does not say
         return found
     sizes = {str(c).lower(): kept_in.of_column(table, c) for c in table.columns if table.kind(c) == "number"}
-    sizes = {column: size for column, size in sizes.items() if size is not None}
+    written = {str(c).lower() for c in table.columns if kept_in.plainly_described(table, c)}
+    sizes = {column: size or 1.0 for column, size in sizes.items() if size is not None or column in written}
     names = [str(c) for c in card.result.columns] if card.result is not None else []
     for position, entry in enumerate(found):
         if entry["what"] in (AMOUNT, NUMBER):
-            entry["times"] = (times(card.sql, table, names[position], sizes, position, names.count(names[position]) == 1) if card.sql
-                              else sizes.get(names[position].lower())) or kept_in.named(names[position])
+            by_name = kept_in.named(names[position])
+            if not card.sql:
+                entry["times"] = sizes.get(names[position].lower())
+                continue
+            entry["times"], scaled = times(card.sql, table, names[position], sizes, position, names.count(names[position]) == 1,
+                                            by_name or kept_in.named(names[position], divided=True))
+            if entry["times"] is None:                       # not followed: what the query itself calls it, or a line for the author
+                entry["times"] = by_name
+                entry["kept_in"] = None if by_name else scaled or None
     return found
 
 

@@ -31,7 +31,7 @@ LABELS = {
 OMITTED = "Author review notes are omitted from this reader layout; see each card in the notebook or its card.checks."
 
 
-LABELLED = {"currency": "a currency the data does not name", "chart_measure": "the chart shows another number than the words"}      # how the note names a line that lists no number
+LABELLED = {"scale_unread": "a number whose scale could not be followed", "currency": "a currency the data does not name", "chart_measure": "the chart shows another number than the words"}      # how the note names a line that lists no number
 
 
 def to_review(named, without=()):

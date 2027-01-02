@@ -20,21 +20,28 @@ def _one_of(listed):
     return "|".join(re.escape(w) for w in sorted(listed, key=len, reverse=True))
 
 
-_MONEY = r"(?:(?<![^\W\d_])[بل]?(?:ال)?(?:" + _one_of([w for w in words.MONEY if re.match(r"\w", w)]) + r")(?![^\W\d_])|(?:" + \
+_MONEY = r"(?:(?<![^\W\d_])[بل]?(?:ال)?(?:" + _one_of([w for w in words.MONEY if re.match(r"\w", w)]) + r")(?![^\W\d_])|(?:US\s?)?(?:" + \
     _one_of([w for w in words.MONEY if not re.match(r"\w", w)] or ["$"]) + "))"
 _L, _ANY = f"(?P<scale>{_one_of(_LONG)})", f"(?P<scale>{_one_of({**_LONG, **_SHORT})})"
+_LISTS = {name: {str(w).lower() for w in listed} for name, listed in words.WORDS["numbers"]["kept_in"].items() if isinstance(listed, list)}
 _THINGS = _one_of(words.WORDS["numbers"]["kept_in"]["things"])
+_OF = r"(?:(?-i:[A-Z][a-z]+|US|U\.S\.)\s+)?"                    # one capitalised word before the currency: thousand US dollars
 _START, _STOP = r"(?:^|[,;:.()\[\]/–—-])\s*", r"(?=\s*(?:$|[,;:.()\[\]/–—-]))"
 _AR = f"(?P<scale>{_one_of(_ARABIC)})"
 _SAID = [re.compile(pattern, re.I) for pattern in (
-    rf"\bin\s+(?:{_MONEY}\s*)?{_L}(?:{_STOP}|(?=\s+(?:of\s+)?(?:{_MONEY}|(?:{_THINGS})\b)))",     # in thousands; in thousands of AED; in AED millions
-    rf"{_MONEY}\s*[(\[]?\s*{_ANY}(?![\w])(?!\s*\d)",                                              # AED thousands, AED (millions), AED '000, $m
-    rf"(?<![\w']){_ANY}\s+{_MONEY}",                                                                 # thousand AED, mn USD
-    rf"{_START}{_L}(?:\s+of\s+(?:{_MONEY}|(?:{_THINGS})\b)|{_STOP})",                            # (thousands), unit: millions of dirhams
-    rf"(?<![\u0621-\u064A])ب(?:ال)?{_AR}(?:{_STOP}|(?=\s+(?:من\s+)?{_MONEY}))",                 # بآلاف الدراهم، بالمليون
-    rf"{_START}(?:ال)?{_AR}(?:\s+{_MONEY}|{_STOP})",                                               # (ألف درهم)
+    rf"\bin\s+(?:{_MONEY}\s*)?{_L}(?:{_STOP}|(?=\s+(?:of\s+)?(?:{_OF}{_MONEY}|(?:{_THINGS})\b)))",     # in thousands; in thousands of AED; in AED millions
+    rf"{_MONEY}\s*[(\[]?\s*{_ANY}(?![\w])(?!\s*[\d:=])",                                              # AED thousands, AED (millions), AED '000, $m
+    rf"(?<![\w']){_ANY}\s+(?:of\s+)?{_OF}{_MONEY}",                                                                 # thousand AED, mn USD
+    rf"{_START}{_L}(?:\s+(?:of\s+)?(?:{_OF}{_MONEY}|(?:{_THINGS})\b))?(?:{_STOP}|(?=\s+(?:per|a)\s))",                            # (thousands), unit: millions of dirhams
+    rf"(?<![\u0621-\u064A])ب(?:ال)?{_AR}(?:{_STOP}|(?=\s+(?:من\s+)?(?:{_MONEY}|(?:{_THINGS})(?![^\W\d_]))))",                 # بآلاف الدراهم، بالمليون
+    rf"{_START}(?:ال)?{_AR}(?:\s+(?:{_MONEY}|(?:{_THINGS}))(?![^\W\d_])|{_STOP})",
+    r"\(\s*(?P<scale>'?000)\s*\)",                                                                     # Population (000)
+    rf"(?<![^\W\d_])(?-i:{_one_of(words.CURRENCY_CODES)})(?-i:(?P<scale>m|mn|bn|k))(?![^\W\d_])",   # AEDm                                             # (ألف درهم)
 )]
 _ANY_SCALE = re.compile(rf"(?<![\w']){_one_of(_LONG)}(?!\w)|(?<![\u0621-\u064A])(?:ب)?(?:ال)?(?:{_one_of(_ARABIC)})(?![\u0621-\u064A])", re.I)
+_IN_FIGURES = re.compile(r"(?<![\d.,])1,?000(?:,?000)*(?![\d.,])")      # "multiply by 1000": a scale, told in words of its own
+_BARE_MONEY = re.compile(rf"(?:^|\bin\s+|\bب(?:ال)?){_MONEY}{_STOP}|(?<![^\W\d_])بال(?:{_one_of([w for w in words.MONEY if re.search('[\u0621-\u064A]', w)])})", re.I)
+_BREAK = re.compile(r"[,;:.()\[\]؛،–—]")
 _IN_A_UNIT = re.compile(rf"(?<![^\W\d_])(?:of\s+)?(?:{_one_of({**_LONG, **_SHORT, **{str(w).lower(): 1 for w in words.SCALES}})})(?![^\W\d_])(?:\s+of(?!\w))?", re.I)
 
 
@@ -48,41 +55,87 @@ def _size(scale):
     return _LONG.get(scale) or _SHORT.get(scale) or _ARABIC.get(scale)
 
 
+def _clause(text, match):
+    """(the words before a scale in its own part of the sentence, that whole part)."""
+    start = max((found.end() for found in _BREAK.finditer(text, 0, match.start("scale")) if found.end() <= match.start("scale")), default=0)
+    stop = _BREAK.search(text, match.end("scale"))
+    return text[start:match.start("scale")], text[start:stop.start() if stop else len(text)]
+
+
+def _words(text):
+    return [w.lower() for w in re.findall(r"[^\W_]+", text)]
+
+
 def said(text):
     """What one number in the column stands for, by what is written about the column: 1000 for "in thousands of AED".
     1 when it names a currency and no scale, None when nothing is said or it cannot be told: two scales, or a scale
-    word in a sentence about something else ("projects above one million dirhams")."""
+    word in a sentence about something else ("projects above one million dirhams", "in AED, not in thousands")."""
     text = _plain(text)
     found = set()
+    counts = re.match(rf"\s*(?:the\s+|total\s+)?(?:{_one_of(_LISTS['counts'])})(?![^\W\d_])", text, re.I)
     for pattern in _SAID:
         for match in pattern.finditer(text):
-            before = re.findall(r"[^\W_]+", text[:match.start("scale")])[-1:]
-            if before and (before[0][-1].isdigit() or before[0].lower() in _NOT_AFTER):
+            size = _size(match.group("scale"))
+            earlier = text[:match.start("scale")]
+            before = _words(earlier)[-1:]
+            if before and (before[0][-1].isdigit() or before[0] in _NOT_AFTER):
                 continue                                     # "per thousand", "one million dirhams", "5 million AED"
-            found.add(_size(match.group("scale")))
+            if _words(text[:match.start()])[-1:] in (["per"], ["لكل"]) or re.search(r"/\s*$", text[:match.start()]) or match.group(0).startswith("/"):
+                continue                                     # "tax per AED thousand of value", "tCO2e/$M"
+            if set([word for word in _words(text[match.end("scale"):])[:2] if word != "of"][:1]) & _LISTS["not_before"]:
+                continue
+            lead, clause = _clause(text, match)
+            if _LISTS["denied_by"] & set(_words(lead)):
+                continue
+            if counts and re.search(_MONEY, clause, re.I):   # the number of deals worth millions is a number of deals
+                continue
+            if any(not (money.start() <= match.end() and money.end() >= match.start()) and re.sub(r"\bin\b", "", clause, flags=re.I).strip(" '").lower() not in _SIZES_SAID
+                   for money in _BARE_MONEY.finditer(text)) and _BREAK.search(text):
+                continue                                     # "Price in AED, usually in millions": two things are said
+            found.add(size)
     if found:
         return found.pop() if len(found) == 1 else None
-    if _ANY_SCALE.search(text):
+    if _ANY_SCALE.search(text) or _IN_FIGURES.search(text):
         return None
     return 1.0 if re.search(_MONEY, text, re.I) else None
 
 
-def named(name):
-    """The scale a column's own name gives: revenue_millions, "GDP (bn USD)", population_thousands. None for none."""
-    if re.search("[\u0621-\u064A]", str(name)):
-        size = said(str(name).replace("_", " "))
+_SIZES_SAID = {*_LONG, *_SHORT, *_ARABIC}
+
+
+def named(name, divided=False):
+    """The scale a column's own name gives: revenue_millions, "GDP (bn USD)", population_thousands. None for none.
+    divided: also by a last letter (cost_k), for a column a query divides by 1000."""
+    spaced = str(name).replace("_", " ")
+    parts = [part for part in words.words_of(name) if part != "in"]
+    if divided and len(parts) > 1 and parts[-1] in _SHORT:
+        return _SHORT[parts[-1]]
+    if _LISTS["not_in_a_name"] & {_plain(part) for part in parts}:
+        return None
+    if re.search("[\u0621-\u064A]", spaced):
+        size = said(spaced) or next((_ARABIC[w] for w in _plain(spaced).split() if w in _ARABIC), None)
         return size if size != 1 else None
-    parts = words.words_of(name)
+    size = said(re.sub(r"\s(?:19|20)\d\d$", "", spaced))
+    if size not in (None, 1) and re.search(_MONEY + r"|[(,]", spaced, re.I):
+        return size
     for place, part in enumerate(parts):
         size = _LONG.get(part)
         if size is None:
             continue
         before, after = parts[place - 1] if place else "", parts[place + 1] if place + 1 < len(parts) else ""
-        if before.isdigit() or before in _NOT_AFTER or after.isdigit() or not before:
+        if not (before in _LISTS["measures"] or re.fullmatch(_MONEY, before, re.I) or re.fullmatch(_THINGS, before, re.I)):
             continue
-        if not after or re.fullmatch(_MONEY, after, re.I) or re.fullmatch(_MONEY, before, re.I):
+        if not after or re.fullmatch(r"(?:19|20)\d\d", after) or re.fullmatch(_MONEY, after, re.I) or re.fullmatch(_THINGS, after, re.I):
             return size
     return None
+
+
+def plainly_described(table, column):
+    """Whether a column's documentation tells what it holds and no scale: its numbers are as they are written."""
+    from .table import _documentation_words
+    entry = (getattr(table, "documentation", None) or {}).get(column)
+    about = _plain(_documentation_words(entry) if isinstance(entry, dict) else str(entry or ""))
+    return bool(about.strip()) and not _ANY_SCALE.search(about) and not _IN_FIGURES.search(about) and of_column(table, column) is None
 
 
 def of_column(table, column):
@@ -93,7 +146,7 @@ def of_column(table, column):
     size = said(about)
     if size is not None and size != 1:
         return size
-    if size is None and about and _ANY_SCALE.search(_plain(about)):
+    if size is None and about and (_ANY_SCALE.search(_plain(about)) or _IN_FIGURES.search(_plain(about))):
         return None                                          # a scale is mentioned, and what it says cannot be told
     return named(column) or size or (1.0 if words.words_of(column) and re.search(_MONEY, " ".join(words.words_of(column)), re.I) else None)
 
@@ -111,11 +164,6 @@ def without(unit):
 
 def has_scale(unit):
     return isinstance(unit, str) and without(unit) != unit
-
-
-def mentioned(text):
-    """Whether the words say a scale of their own somewhere ("Revenue in thousands of AED")."""
-    return (said(text) or 1) != 1
 
 
 def beside_money(text, written):

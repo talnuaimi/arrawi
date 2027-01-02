@@ -24,7 +24,8 @@ Added
 - A column your documentation says is "in thousands of AED" (or in millions or billions, in English or Arabic, or by its name:
   `revenue_millions`) is shown in full everywhere: 212,400 is 212.4 million AED in the words, charts, tables and maps. The check on
   the numbers reads it too. `card.result` still holds the table's own numbers. Before, a card could say "212,400 thousand AED",
-  flag the right amount, and pass one that was 1,000 times too small.
+  flag the right amount, and pass one that was 1,000 times too small. When the scale of a worked out number cannot be followed,
+  a line says "Review the scale" (`scale_unread`).
 - Cities and countries in an Arabic answer are written in Arabic when Arrawi's lists have them. A word written in two alphabets gets a review line.
 - The bubbles on a map are larger, and each city shows its number where there is room.
 - `lang="Arabic"` and `lang="English"` work on pages, as `"ar"` and `"en"` do.

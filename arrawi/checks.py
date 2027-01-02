@@ -23,6 +23,8 @@ PERCENT_UNREAD = "Review percentage format for '{column}': Arrawi could not dete
 TEXT_SAYS = "Text says {said}; the calculated value is {calculated} ({column})."
 AVERAGING_RULE = ("Review averaging rule for '{name}': the calculation divides by every row it takes, including rows with no {column} "
                   "({empty} of the {rows} rows it takes). AVG({column}) would take only the rows that have one.")
+SCALE_UNREAD = ("Review the scale of {name}: it is worked out from {column}, which is kept in thousands or millions, in a way Arrawi "
+                "cannot follow. Its numbers are shown as the query gave them.")
 AVERAGING_MAYBE = ("Review averaging rule for '{name}': the calculation divides by every row it takes, with or without a {column}. "
                    "If any of those rows has none, AVG({column}) would give a different answer.")
 POINT_SCALE = "Text says {said} percentage points; the calculated value is {calculated} percentage points ({column})."
@@ -53,7 +55,7 @@ class Check(str):
 # saved before lines carried codes.
 CODES = {"numbers": "Numbers not found", "length": TOO_MANY, "language": "The text is not in", "ending": "Last sentence",
          "currency": "Currency not in the data", "wording": "Arabic wording", "percent_unread": ("A percentage could not be confirmed", "Review percentage format"),
-         "averaging_rule": "Review averaging rule", "chart_measure": "Review the chart", "empty": "The text is empty",
+         "averaging_rule": "Review averaging rule", "scale_unread": "Review the scale", "chart_measure": "Review the chart", "empty": "The text is empty",
          "chart": ("The chart ", "No chart", "Not drawn as parts of a whole"), "data": "The data is not the data", "documentation": "The table's documentation was not sent", "no_rows": "the query returned no rows"}
 WORD_CODES = ("numbers", "percent_unread", "percentage_points", "length", "language", "ending", "currency", "wording", "empty", "chart_measure")     # the checks on a card's words
 NO_ROWS_CODES = ("no_match", "no_rows")                                               # a query that found nothing

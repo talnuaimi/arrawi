@@ -136,7 +136,7 @@ def held_words(item):
 
 
 def _result_text(card):
-    result = quantity.in_full(card)                         # a column kept in thousands is multiplied out
+    result = quantity.in_full(as_sent(card))                # a column kept in thousands is multiplied out
     half = ROWS_PER_CARD // 2
     shown = (pd.concat([result.head(half), result.tail(half)]) if len(result) > ROWS_PER_CARD else result).copy()
     for column in shown.columns:

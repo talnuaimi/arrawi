@@ -219,6 +219,7 @@ gives no error, only wrong totals, so check the row count before you ask anythin
    If every amount is in one currency, say so on the `(table)` line of the documentation.
    If a column is kept in thousands, millions or billions, say so in its description ("in thousands of AED"): Arrawi then shows and
    checks its numbers in full (212,400 is 212.4 million AED). `card.result` keeps the numbers as they are in your table.
+   When a query does something to them that Arrawi cannot follow, they stay as the query gave them and a line says "Review the scale".
    The check catches most amounts and counts that come from nowhere. It does not know which name a number belongs to, so
    read the words against the chart. It is weaker for percentages: it accepts any share, difference or ratio of the result's
    numbers, and a result of twenty rows has so many that most whole percentages match one. A percentage that passes may
@@ -355,7 +356,7 @@ scatter, bubble, pie (donut=True), interval, histogram, heatmap (labels=True pri
 
 - **Cities**, one dot for each, found by name in English or Arabic. Arrawi knows about 7,300 larger cities. When two cities have
   one name the larger is drawn and a note says which; a column of countries, or "London, Canada", settles it. A city's name is
-  left off, with a note, when it has no room beside its dot.
+  left off, with a note, when it has no room beside its dot. Its number is written there too, where there is room.
 - **Countries** shaded by a number, from names in English or Arabic, or two-letter or three-letter codes. When some numbers are
   below zero, one colour is below zero and another above, paler nearer zero, and a country at zero has an outline.
 - **Places** from a longitude and a latitude. Areas inside a city, such as Deira, need these: they are not found by name.
@@ -365,7 +366,7 @@ Arrawi takes a column for cities or countries when its name or its `dataType` in
 the cities; `y="country"` shades the countries instead. Look at the map before you share it: a small town that is not in the list
 can share its name with a city elsewhere that is.
 
-On all three, `value=` is the number to show. On the dots, size shows the number and `breakdown=` gives the colour. When some
+On all three, `value=` is the number to show. On the dots, size shows the number (twice the number, twice the area) and `breakdown=` gives the colour. When some
 numbers are below zero, size shows how far the number is from zero, whatever its sign, and colour shows the side: one below zero, another above
 (`colours=["teal", "white", "orange"]` or the style's `diverging_colours` changes them), and `breakdown=` cannot be used.
 When none of the cities is found but the result has their countries, the countries are shaded instead, with a note. A name that is not found is said under
