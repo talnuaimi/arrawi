@@ -40,7 +40,8 @@ _SAID = [re.compile(pattern, re.I) for pattern in (
 )]
 _ANY_SCALE = re.compile(rf"(?<![\w']){_one_of(_LONG)}(?!\w)|(?<![\u0621-\u064A])(?:ب)?(?:ال)?(?:{_one_of(_ARABIC)})(?![\u0621-\u064A])", re.I)
 _IN_FIGURES = re.compile(r"(?<![\d.,])1,?000(?:,?000)*(?![\d.,])")      # "multiply by 1000": a scale, told in words of its own
-_BARE_MONEY = re.compile(rf"(?:^|\bin\s+|\bب(?:ال)?){_MONEY}{_STOP}|(?<![^\W\d_])بال(?:{_one_of([w for w in words.MONEY if re.search('[\u0621-\u064A]', w)])})", re.I)
+_ARABIC_MONEY = _one_of([w for w in words.MONEY if re.search("[\u0621-\u064A]", w)])
+_BARE_MONEY = re.compile(rf"(?:^|\bin\s+|\bب(?:ال)?){_MONEY}{_STOP}|(?<![^\W\d_])بال(?:{_ARABIC_MONEY})", re.I)
 _BREAK = re.compile(r"[,;:.()\[\]؛،–—]")
 _IN_A_UNIT = re.compile(rf"(?<![^\W\d_])(?:of\s+)?(?:{_one_of({**_LONG, **_SHORT, **{str(w).lower(): 1 for w in words.SCALES}})})(?![^\W\d_])(?:\s+of(?!\w))?", re.I)
 
